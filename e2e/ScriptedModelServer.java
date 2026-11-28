@@ -230,6 +230,32 @@ public class ScriptedModelServer {
 
     static final Pattern REPLY_ID = Pattern.compile("\\[reply to request (\\S+?),");
 
+    /** A work frame patch with twelve open topics, the first with twelve steps: more than a short pane can show. */
+    static String tallFrame() {
+        StringBuilder b = new StringBuilder("{\"overview\":\"A conversation with many topics.\",\"topics\":[");
+        for (int i = 1; i <= 12; i++) {
+            b.append(i > 1 ? "," : "").append("{\"title\":\"TALL topic ").append(i)
+                    .append("\",\"summary\":\"Topic ").append(i).append(" of twelve.\",\"work_type\":\"implement\",\"status\":\"open\"}");
+        }
+        b.append("],\"steps\":[");
+        for (int i = 1; i <= 12; i++) {
+            b.append(i > 1 ? "," : "").append("{\"topic_id\":1,\"title\":\"Step number ").append(i)
+                    .append("\",\"progress\":\"not-started\"}");
+        }
+        return b.append("]}").toString();
+    }
+
+    /** Twelve long instructions in a fenced JSON array, each long enough to wrap over several lines. */
+    static String tallInstructions() {
+        StringBuilder b = new StringBuilder("```json\n[");
+        for (int i = 1; i <= 12; i++) {
+            b.append(i > 1 ? ", " : "").append("\"TALL-").append(i)
+                    .append(" go through every changed file one by one, explain why each change was needed, name the test that covers it, ")
+                    .append("and list anything that is still open, because I want to read the whole report before I decide what to merge.\"");
+        }
+        return b.append("]\n```").toString();
+    }
+
     static String text(JsonNode message) {
         JsonNode c = message.get("content");
         if (c == null || c.isNull()) return "";
@@ -260,6 +286,7 @@ public class ScriptedModelServer {
         }
         // Work frame update (SuggestPromptKeeper): two open topics, the first with two steps and a term, whatever the messages say.
         if (last.startsWith("You keep a work frame of a conversation")) {
+            if (last.contains("TALL-FRAME")) return tallFrame();   // many topics and steps, taller than the pane
             if (last.contains("SLOW-ANALYZE")) Thread.sleep(8_000);   // a long update, so a check can close and reopen the dialog mid-run
             return "{\"overview\":\"Rebuilding the connector in small steps.\","
                     + "\"topics\":[{\"title\":\"Rebuild the connector\",\"summary\":\"Rework the connector.\",\"work_type\":\"implement\",\"status\":\"open\"},"
@@ -271,6 +298,7 @@ public class ScriptedModelServer {
         // Suggest prompt (SuggestPromptCheck): stage 2 asks for follow-ups, stage 1 asks what the last message asks
         if (last.contains("different instructions the person is likely to give next")) {
             if (last.contains("PQ-BADFOLLOW")) return "Sorry, I cannot predict that.";
+            if (last.contains("TALL")) return tallInstructions();   // many long instructions, taller than the pane
             boolean decided = last.contains("The person has decided: B");
             String lead = decided ? "On design B, " : "";
             return "```json\n[\"" + lead + "PREDICT-ONE run the whole test suite and show me the failures grouped by cause, because I need to see them before merging.\", "
@@ -289,6 +317,7 @@ public class ScriptedModelServer {
             }
             return "{\"question\":\"Should the work continue?\",\"choices\":[]}";
         }
+        if (last.contains("ASK-TALL")) return "PQ-TALL The work is done so far. Should I continue?";
         if (last.contains("ASK-CHOICES")) return "PQ-CHOICES There are three ways. A: keep one actor. B: split it into two actors. C: leave it. Which do you want?";
         if (last.contains("ASK-OPEN")) return "PQ-OPEN The work is done so far. Should I continue?";
         if (last.contains("ASK-BADFOLLOW")) return "PQ-BADFOLLOW Should I continue?";

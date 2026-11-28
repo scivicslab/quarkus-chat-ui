@@ -27,6 +27,9 @@ import java.util.List;
  * button disabled) when they come back, also after a page reload, and ends with "Analyzed." No request is made while
  * another view is shown.</li>
  * <li>The view follows the conversation shown in the centre pane.</li>
+ * <li>Content taller than the pane scrolls inside the view: with a short window, twelve long instructions, twelve topics
+ * and twelve steps make {@code #suggest-body} scroll, the buttons above it stay in place, the page does not scroll, and the
+ * last "Put in box" can be reached and pressed, in the last-message list and in every stage of the big picture.</li>
  * </ol>
  *
  * <pre>
@@ -95,6 +98,31 @@ public class SuggestFrameCheck {
     static void waitStatus(Page page, String startsWith, int ms) {
         page.waitForFunction("p => document.getElementById('suggest-analyze-status').textContent.startsWith(p)", startsWith,
                 new Page.WaitForFunctionOptions().setTimeout(ms));
+    }
+
+    /** The state of the view's scroll: whether the body scrolls, whether the part above it stays, whether the page stays. */
+    @SuppressWarnings("unchecked")
+    static void scrollCheck(Page page, String what, String lastSelector, String shotName) {
+        page.waitForSelector(lastSelector);
+        String headTop = "() => ['suggest-analyze-btn','suggest-nav'].map(i => Math.round(document.getElementById(i).getBoundingClientRect().top)).join(',')";
+        Object before = page.evaluate(headTop);
+        Object[] m = ((java.util.List<Object>) page.evaluate("() => { const b = document.getElementById('suggest-body');"
+                + " return [b.scrollHeight, b.clientHeight, getComputedStyle(b).overflowY]; }")).toArray();
+        long sh = ((Number) m[0]).longValue(), ch = ((Number) m[1]).longValue();
+        check(sh > ch, what + ": the body is taller than its box and scrolls (scrollHeight " + sh + " > clientHeight " + ch + ", overflow-y " + m[2] + ")");
+        long top = ((Number) page.evaluate("() => { const b = document.getElementById('suggest-body'); b.scrollTop = b.scrollHeight;"
+                + " return Math.round(b.scrollTop); }")).longValue();
+        check(top > 0 && top >= sh - ch - 2, what + ": scrollTop moves to the bottom (" + top + " of " + (sh - ch) + ")");
+        check(before.equals(page.evaluate(headTop)), what + ": the buttons above the body stay in place while it scrolls: " + before);
+        check(((Number) page.evaluate("() => Math.round(document.scrollingElement.scrollTop)")).intValue() == 0,
+                what + ": the page itself does not scroll");
+        // The last button is inside the body's box, and the element at its centre is the button itself.
+        Object inView = page.evaluate("sel => { const els = document.querySelectorAll(sel); const e = els[els.length - 1];"
+                + " const r = e.getBoundingClientRect(), b = document.getElementById('suggest-body').getBoundingClientRect();"
+                + " const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+                + " return r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && (at === e || e.contains(at)); }", lastSelector);
+        check(Boolean.TRUE.equals(inView), what + ": the last button is inside the body's box and nothing covers it");
+        shot(page, shotName);
     }
 
     @SuppressWarnings("unchecked")
@@ -269,6 +297,49 @@ public class SuggestFrameCheck {
                     && sup.locator("#suggest-body .pp-row").count() == 0,
                     "6. switching to chat-02 shows chat-02's frame and clears the lists");
             shot(sup, "12-view-follows-the-centre-pane.png");
+
+
+            // ---- 7. content taller than the pane scrolls inside the view ----
+            // A third conversation whose reply, work frame and instructions are all long, in a short window.
+            rest("POST", "/api/projects/project1/chats/03", null);
+            BrowserContext ctx3 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1400, 560));
+            Page tall = open(ctx3, "03", errors, new ArrayList<>());
+            tall.fill("#prompt-input", "ASK-TALL TALL-FRAME please go on");
+            tall.click("#send-btn");
+            waitIdle("03");
+            pane(tall, "suggest");
+            tall.click("#suggest-last-btn");
+            scrollCheck(tall, "7. last-message list", "#suggest-body .pp-use", "13-tall-last-message-list-scrolled-to-bottom.png");
+            String lastText = tall.locator("#suggest-body .pp-text").last().textContent().strip();
+            tall.locator("#suggest-body .pp-use").last().click();
+            check(lastText.length() > 40 && tall.inputValue("#prompt-input").contains(lastText),
+                    "7. the last \"Put in box\" of the list can be pressed after scrolling: " + tall.inputValue("#prompt-input").substring(0, 40));
+
+            tall.click("#suggest-analyze-btn");
+            waitStatus(tall, "Analyzed", 60000);
+            tall.waitForFunction("() => !document.getElementById('suggest-picture-btn').disabled");
+            tall.click("#suggest-picture-btn");
+            scrollCheck(tall, "7. topic stage", "#suggest-body .pp-topic", "14-tall-topic-stage-scrolled-to-bottom.png");
+            check(tall.locator("#suggest-body .pp-topic").count() == 12, "7. twelve topics are listed: " + tall.locator("#suggest-body .pp-topic").count());
+            tall.locator("#suggest-body .pp-topic").last().click();
+            // The last topic has no steps, so the view goes straight to the fixed questions.
+            tall.waitForSelector("#suggest-body .pp-fixed");
+            check(tall.locator("#suggest-body .pp-fixed").count() >= 1, "7. the last topic can be pressed after scrolling");
+            // Back to the first topic, which has twelve steps.
+            tall.click("#suggest-picture-btn");
+            tall.waitForSelector("#suggest-body .pp-topic");
+            tall.locator("#suggest-body .pp-topic").first().click();
+            tall.waitForSelector("#suggest-body .pp-step");
+            scrollCheck(tall, "7. step stage", "#suggest-body .pp-step", "15-tall-step-stage-scrolled-to-bottom.png");
+            tall.locator("#suggest-body .pp-step").last().click();
+            tall.waitForSelector("#suggest-body .pp-fixed");
+            tall.locator("#suggest-body .pp-fixed").first().click();
+            tall.waitForSelector("#suggest-body .pp-preamble");
+            scrollCheck(tall, "7. instruction stage", "#suggest-body .pp-use", "16-tall-instruction-stage-scrolled-to-bottom.png");
+            String lastInstruction = tall.locator("#suggest-body .pp-text").last().textContent().strip();
+            tall.locator("#suggest-body .pp-use").last().click();
+            check(tall.inputValue("#prompt-input").contains(lastInstruction) && tall.isVisible("#tab-suggest"),
+                    "7. the last \"Put in box\" of the instruction stage fills the input box and the view stays open");
 
             check(errors.isEmpty(), "no page error: " + errors);
             browser.close();
