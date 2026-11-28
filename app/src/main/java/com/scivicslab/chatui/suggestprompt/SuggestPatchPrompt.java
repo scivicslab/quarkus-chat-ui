@@ -72,7 +72,7 @@ public final class SuggestPatchPrompt {
      * @param newMessages  messages of finished turns, oldest first
      * @param finishedTurn the number of the last finished turn
      */
-    public static Built build(SuggestFrame frame, List<Message> newMessages, int finishedTurn) {
+    public static Built build(SuggestFrame frame, List<Message> newMessages, int finishedTurn, SuggestRelation relation) {
         List<Message> readable = new ArrayList<>();
         for (Message m : newMessages) {
             if (m.turn() > frame.digestedTurn() && m.turn() <= finishedTurn && m.text() != null
@@ -106,7 +106,7 @@ public final class SuggestPatchPrompt {
                 break;
             }
         }
-        return new Built(instructions(frame) + body, allTaken ? Math.max(finishedTurn, lastWhole) : lastWhole);
+        return new Built(instructions(frame, relation) + body, allTaken ? Math.max(finishedTurn, lastWhole) : lastWhole);
     }
 
     /**
@@ -131,6 +131,10 @@ public final class SuggestPatchPrompt {
      * step; empty for a frame with no topic, which has nothing to update.
      */
     private static String updateExample(SuggestFrame frame) {
+        return updateExample(frame, nextTopicId(frame));
+    }
+
+    private static String updateExample(SuggestFrame frame, int next) {
         if (frame.topics().isEmpty()) return "";
         SuggestFrame.Topic t = frame.topics().get(0);
         StringBuilder steps = new StringBuilder();
@@ -140,12 +144,14 @@ public final class SuggestPatchPrompt {
         }
         steps.append("{\"topic_id\": ").append(t.topicId())
                 .append(", \"title\": \"...\", \"progress\": \"not-started\"}");
-        return "{\"topics\": [{\"topic_id\": " + t.topicId() + ", \"summary\": \"...\", \"status\": \"done\"}],\n"
-                + " \"steps\": [" + steps + "],\n"
+        return "{\"topics\": [{\"topic_id\": " + t.topicId() + ", \"summary\": \"...\", \"status\": \"done\"},\n"
+                + "            {\"title\": \"...\", \"work_type\": \"verify\", \"status\": \"open\"}],\n"
+                + " \"steps\": [" + steps + ",\n"
+                + "         {\"topic_id\": " + next + ", \"title\": \"...\", \"progress\": \"not-started\"}],\n"
                 + " \"terms\": [{\"topic_id\": " + t.topicId() + ", \"term\": \"...\"}]}";
     }
 
-    private static String instructions(SuggestFrame frame) {
+    private static String instructions(SuggestFrame frame, SuggestRelation relation) {
         int next = nextTopicId(frame);
         String update = updateExample(frame);
         return "You keep a work frame of a conversation between a person and an AI assistant: the topics being worked on, "
@@ -157,8 +163,9 @@ public final class SuggestPatchPrompt {
                 + "\"topic_id\": " + next + " (a second new topic gets " + (next + 1) + ", and so on, in the order you write them):\n"
                 + newTopicExample(next) + "\n\n"
                 + (update.isEmpty() ? ""
-                        : "Example 2, a change to a topic that is ALREADY in the current work frame. Use the topic_id and seq "
-                                + "that the frame shows:\n" + update + "\n\n")
+                        : "Example 2, changes to a topic that is ALREADY in the current work frame (use the topic_id and seq "
+                                + "that the frame shows), together with a NEW topic (the second element of \"topics\", which has no "
+                                + "topic_id; the last step points to it by the number " + next + "):\n" + update + "\n\n")
                 + "Rules:\n"
                 + "- Write topic_id on a topic ONLY to update a topic that is in the current work frame. Never write topic_id "
                 + "on a new topic. Write seq on a step ONLY to update a step that is in the current work frame. Never write "
@@ -174,7 +181,7 @@ public final class SuggestPatchPrompt {
                 + "- work_type is one of: investigate, design, implement, verify, operate, write.\n"
                 + "- status is one of: open, done, dropped.\n"
                 + "- progress is one of: not-started, in-progress, blocked, done.\n"
-                + "- Do not write role, delegate_squad or turn numbers; they are not yours to set.\n"
+                + "- Do not write has_superior, has_subordinates, delegate_squad or turn numbers; they are not yours to set.\n"
                 + "- Terms are words a reader may need explained; add only what came up in the new messages.\n"
                 + "- Limits (anything longer is thrown away, not cut): overview " + SuggestFrame.MAX_OVERVIEW
                 + " characters; title " + SuggestFrame.MAX_TITLE + "; summary " + SuggestFrame.MAX_SUMMARY
@@ -182,7 +189,7 @@ public final class SuggestPatchPrompt {
                 + SuggestFrame.MAX_OPEN_TOPICS + " open topics, " + SuggestFrame.MAX_STEPS_PER_TOPIC
                 + " steps and " + SuggestFrame.MAX_TERMS_PER_TOPIC + " terms per topic.\n"
                 + "- Write in the language the person has been using.\n\n"
-                + "Current work frame:\n" + SuggestDigest.of(frame) + "\n\n"
+                + "Current work frame:\n" + SuggestDigest.of(frame, relation) + "\n\n"
                 + "New messages:\n";
     }
 

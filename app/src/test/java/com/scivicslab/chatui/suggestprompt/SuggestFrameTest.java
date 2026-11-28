@@ -17,7 +17,7 @@ class SuggestFrameTest {
     private static final String SQUAD = "project1/chat-01";
 
     private static SuggestFrame empty() {
-        return SuggestFrame.empty(SQUAD, 1, SuggestFrame.SUPERIOR);
+        return SuggestFrame.empty(SQUAD, 1);
     }
 
     private static TopicPatch newTopic(String title, String workType) {
@@ -201,22 +201,21 @@ class SuggestFrameTest {
     }
 
     @Test
-    void roleAndDelegateAreNotInAPatchAndStay() {
-        SuggestFrame withDelegate = new SuggestFrame(SQUAD, 1, SuggestFrame.SUPERIOR, "", 7, 3, 5L,
+    void delegateIsNotInAPatchAndStays() {
+        SuggestFrame withDelegate = new SuggestFrame(SQUAD, 1, "", 7, 3, 5L,
                 List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", "project1/chat-33", "open", 2, List.of(), List.of())));
         SuggestFrame g = withDelegate.apply(topics(new TopicPatch(1, "Rename 2", null, null, null)), 8, 6L).frame();
         assertEquals("project1/chat-33", g.topics().get(0).delegateSquad());
-        assertEquals(SuggestFrame.SUPERIOR, g.role());
         assertEquals(7, g.digestedTurn());
         assertEquals(4, g.revision());
     }
 
     @Test
     void nextEpochIsEmptyWithRevisionAndDigestedTurnZeroAndTheOldFrameIsUntouched() {
-        SuggestFrame f = new SuggestFrame(SQUAD, 3, SuggestFrame.SUPERIOR, "o", 9, 5, 77L,
+        SuggestFrame f = new SuggestFrame(SQUAD, 3, "o", 9, 5, 77L,
                 List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", null, "open", 2, List.of(), List.of())));
-        SuggestFrame n = f.nextEpoch(SuggestFrame.STANDALONE);
-        assertEquals(new SuggestFrame(SQUAD, 4, SuggestFrame.STANDALONE, "", 0, 0, 0L, List.of()), n);
+        SuggestFrame n = f.nextEpoch();
+        assertEquals(new SuggestFrame(SQUAD, 4, "", 0, 0, 0L, List.of()), n);
         assertTrue(n.isEmpty());
         assertEquals(3, f.epoch());
         assertEquals(1, f.topics().size());

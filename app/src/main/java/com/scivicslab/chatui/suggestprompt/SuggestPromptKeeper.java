@@ -53,7 +53,7 @@ public class SuggestPromptKeeper {
     private final Turns turns;
     private final Model model;
     private final Launcher launcher;
-    private final Supplier<String> role;
+    private final Supplier<SuggestRelation> relation;
     private final LongSupplier clock;
     private Consumer<Consumer<SuggestPromptKeeper>> self = action -> {
         throw new IllegalStateException("the keeper was not bound to its actor");
@@ -75,17 +75,17 @@ public class SuggestPromptKeeper {
      * @param turns      where the finished turns are read
      * @param model      the local LLM
      * @param launcher   how the LLM call is kept off the message loop
-     * @param role       the conversation's role ({@link SuggestFrame#SUPERIOR} and the others), read when a frame starts
+     * @param relation   the conversation's place in the organization, read live each time it is used, never stored
      * @param clock      the time in milliseconds since the epoch
      */
     public SuggestPromptKeeper(String squad, SuggestRepository repository, Turns turns, Model model, Launcher launcher,
-                               Supplier<String> role, LongSupplier clock) {
+                               Supplier<SuggestRelation> relation, LongSupplier clock) {
         this.squad = squad;
         this.repository = repository;
         this.turns = turns;
         this.model = model;
         this.launcher = launcher;
-        this.role = role;
+        this.relation = relation;
         this.clock = clock;
     }
 
@@ -102,7 +102,7 @@ public class SuggestPromptKeeper {
     public void restore() {
         restored = true;
         try {
-            frame = repository.loadCurrent(squad).orElseGet(() -> SuggestFrame.empty(squad, Math.max(1, repository.maxEpoch(squad)), roleNow()));
+            frame = repository.loadCurrent(squad).orElseGet(() -> SuggestFrame.empty(squad, Math.max(1, repository.maxEpoch(squad))));
         } catch (RuntimeException e) {
             LOG.log(Level.WARNING, squad + ": the work frame could not be loaded", e);
         }
@@ -124,7 +124,7 @@ public class SuggestPromptKeeper {
     public void startNewFrame() {
         try {
             running = false;
-            frame = SuggestFrame.empty(squad, repository.maxEpoch(squad) + 1, roleNow());
+            frame = SuggestFrame.empty(squad, repository.maxEpoch(squad) + 1);
             repository.save(frame);
         } catch (RuntimeException e) {
             LOG.log(Level.WARNING, squad + ": a new work frame could not be started", e);
@@ -149,7 +149,7 @@ public class SuggestPromptKeeper {
                 return;
             }
             List<SuggestPatchPrompt.Message> messages = turns.read(frame.digestedTurn(), finished);
-            SuggestPatchPrompt.Built built = SuggestPatchPrompt.build(frame, messages, finished);
+            SuggestPatchPrompt.Built built = SuggestPatchPrompt.build(frame, messages, finished, relationNow());
             if (!built.needsModel()) {
                 // Only cancelled or failed turns, or turns without a reply: nothing to learn, so only the mark moves.
                 advanceTo(built.digestedUpTo());
@@ -230,7 +230,7 @@ public class SuggestPromptKeeper {
                 LOG.warning(squad + ": patch element unreadable: " + r.element() + ": " + r.reason());
             }
             SuggestFrame f = applied.frame();
-            frame = new SuggestFrame(f.squad(), f.epoch(), f.role(), f.overview(), built.digestedUpTo(), f.revision(),
+            frame = new SuggestFrame(f.squad(), f.epoch(), f.overview(), built.digestedUpTo(), f.revision(),
                     f.updatedAt(), f.topics());
             repository.save(frame);
         } catch (RuntimeException e) {
@@ -251,7 +251,7 @@ public class SuggestPromptKeeper {
     /** Moves {@code digested_turn} without a patch, saves, and goes on if turns remain. */
     private void advanceTo(int turn) {
         if (turn <= frame.digestedTurn()) return;
-        frame = new SuggestFrame(frame.squad(), frame.epoch(), frame.role(), frame.overview(), turn, frame.revision(),
+        frame = new SuggestFrame(frame.squad(), frame.epoch(), frame.overview(), turn, frame.revision(),
                 frame.updatedAt(), frame.topics());
         repository.save(frame);
         continueIfBehind();
@@ -281,9 +281,9 @@ public class SuggestPromptKeeper {
         return running ? new Progress(calling, true, runStartedAt, runFromTurn) : new Progress(calling, false, 0, 0);
     }
 
-    private String roleNow() {
-        String r = role.get();
-        return r == null ? SuggestFrame.STANDALONE : r;
+    private SuggestRelation relationNow() {
+        SuggestRelation r = relation.get();
+        return r == null ? SuggestRelation.NONE : r;
     }
 
     /** @return the frame in hand, or {@code null} before one was loaded or started; for tests */

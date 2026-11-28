@@ -12,20 +12,14 @@ import java.util.Set;
  *
  * @param squad         the qualified name of the ConversationSquad actor
  * @param epoch         the generation; one more after every {@code /clear}
- * @param role          {@link #SUPERIOR}, {@link #SUBORDINATE} or {@link #STANDALONE}; decided by code
  * @param overview      one to two sentences; empty when none is recorded
  * @param digestedTurn  the last turn of the conversation read into this frame
  * @param revision      increases with every apply
  * @param updatedAt     milliseconds since the epoch of the last apply; 0 when never applied
  * @param topics        in {@code topicId} order
  */
-public record SuggestFrame(String squad, int epoch, String role, String overview, int digestedTurn, int revision,
+public record SuggestFrame(String squad, int epoch, String overview, int digestedTurn, int revision,
                            long updatedAt, List<Topic> topics) {
-
-    public static final String SUPERIOR = "superior";
-    public static final String SUBORDINATE = "subordinate";
-    public static final String STANDALONE = "standalone";
-    public static final Set<String> ROLES = Set.of(SUPERIOR, SUBORDINATE, STANDALONE);
 
     /** The {@code work_type} of a question every work type gets. */
     public static final String COMMON = "common";
@@ -72,13 +66,13 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
     }
 
     /** An empty frame: no topics, revision 0, nothing read yet. */
-    public static SuggestFrame empty(String squad, int epoch, String role) {
-        return new SuggestFrame(squad, epoch, role, "", 0, 0, 0L, List.of());
+    public static SuggestFrame empty(String squad, int epoch) {
+        return new SuggestFrame(squad, epoch, "", 0, 0, 0L, List.of());
     }
 
     /** @return the frame of the next generation: {@code epoch} one more, empty, revision and digested turn 0 */
-    public SuggestFrame nextEpoch(String newRole) {
-        return empty(squad, epoch + 1, newRole);
+    public SuggestFrame nextEpoch() {
+        return empty(squad, epoch + 1);
     }
 
     /** @return whether nothing is recorded: no overview and no topic */
@@ -90,7 +84,7 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
      * Applies a patch. Each element is checked alone; one that fails is left out and reported, the rest are applied.
      * {@code revision} goes up by one and {@code updatedAt} becomes {@code now} even if every element was left out.
      * {@code lastTurn} becomes {@code turn} for the topics the patch changed. {@code digestedTurn} is not moved.
-     * {@code role} and {@code delegateSquad} are not in a patch and stay as they are.
+     * {@code delegateSquad} is not in a patch and stay as they are.
      */
     public Applied apply(SuggestPatch patch, int turn, long now) {
         SuggestPatch p = patch == null ? SuggestPatch.empty() : patch;
@@ -132,7 +126,7 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
                     : t);
         }
         out.sort(Comparator.comparingInt(Topic::topicId));
-        return new Applied(new SuggestFrame(squad, epoch, role, newOverview, digestedTurn, revision + 1, now, out),
+        return new Applied(new SuggestFrame(squad, epoch, newOverview, digestedTurn, revision + 1, now, out),
                 List.copyOf(rejected));
     }
 

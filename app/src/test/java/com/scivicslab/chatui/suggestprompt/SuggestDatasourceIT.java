@@ -62,7 +62,7 @@ class SuggestDatasourceIT {
 
     @Test
     void theRepositoryBeanSavesAndLoadsOnIt() {
-        SuggestFrame frame = new SuggestFrame("project1/it", 1, "standalone", "o", 1, 1, 1L, List.of());
+        SuggestFrame frame = new SuggestFrame("project1/it", 1, "o", 1, 1, 1L, List.of());
         repository.save(frame);
         assertEquals(frame, repository.loadCurrent("project1/it").orElseThrow());
         assertEquals(1, repository.maxEpoch("project1/it"));

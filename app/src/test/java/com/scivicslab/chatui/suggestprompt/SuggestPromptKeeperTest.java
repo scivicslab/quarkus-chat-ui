@@ -28,7 +28,7 @@ class SuggestPromptKeeperTest {
     private final HandDrivenModel model = new HandDrivenModel();
     private final Mailbox mailbox = new Mailbox();
     private final SuggestPromptKeeper keeper = new SuggestPromptKeeper(SQUAD, repo, turns, model, model,
-            () -> SuggestFrame.STANDALONE, () -> 1000L);
+            () -> SuggestRelation.NONE, () -> 1000L);
 
     SuggestPromptKeeperTest() {
         mailbox.bind(keeper);
@@ -328,8 +328,8 @@ class SuggestPromptKeeperTest {
 
     @Test
     void aRecreatedConversationWithTheNameOfADeletedOneStartsANewEpoch() {
-        repo.save(SuggestFrame.empty(SQUAD, 1, SuggestFrame.STANDALONE));
-        repo.save(SuggestFrame.empty(SQUAD, 2, SuggestFrame.STANDALONE));
+        repo.save(SuggestFrame.empty(SQUAD, 1));
+        repo.save(SuggestFrame.empty(SQUAD, 2));
 
         keeper.startIfNew();
 
@@ -339,7 +339,7 @@ class SuggestPromptKeeperTest {
 
     @Test
     void aRestoredConversationContinuesTheNewestEpochAndStartIfNewDoesNothing() {
-        SuggestFrame saved = new SuggestFrame(SQUAD, 4, SuggestFrame.SUPERIOR, "kept", 7, 3, 5L, java.util.List.of());
+        SuggestFrame saved = new SuggestFrame(SQUAD, 4, "kept", 7, 3, 5L, java.util.List.of());
         repo.save(saved);
         int saves = repo.saves.size();
 
@@ -351,13 +351,44 @@ class SuggestPromptKeeperTest {
     }
 
     @Test
-    void theRoleIsTheOneOfTheOrganizationWhenAFrameStarts() {
-        SuggestPromptKeeper asSuperior = new SuggestPromptKeeper(SQUAD, repo, turns, model, model,
-                () -> SuggestFrame.SUPERIOR, () -> 1L);
+    void aFrameMadeWhileTheOrganizationWasEmptyReportsTheLiveFactsOnceItIsRestored() {
+        java.util.concurrent.atomic.AtomicReference<SuggestRelation> organization =
+                new java.util.concurrent.atomic.AtomicReference<>(SuggestRelation.NONE);
+        SuggestPromptKeeper k = new SuggestPromptKeeper(SQUAD, repo, turns, model, model, organization::get, () -> 1000L);
+        mailbox.bind(k);
+        k.startNewFrame(); // at startup the Organization is still empty
+        turns.finish(2);
+        organization.set(new SuggestRelation(true, true)); // restored: a superior and a subordinate
 
-        asSuperior.startNewFrame();
+        k.bringUpToDate();
+        model.finishOneCall();
+        mailbox.drain();
 
-        assertEquals(SuggestFrame.SUPERIOR, asSuperior.frame().role());
+        String prompt = model.prompts.get(0);
+        assertTrue(prompt.contains("\"has_superior\":true,\"has_subordinates\":true"), prompt);
+        assertFalse(prompt.contains("\"has_superior\":false"), "what the empty Organization said was not kept");
+    }
+
+    @Test
+    void theFactsAreAskedAgainForEveryPrompt() {
+        java.util.concurrent.atomic.AtomicReference<SuggestRelation> organization =
+                new java.util.concurrent.atomic.AtomicReference<>(new SuggestRelation(false, true));
+        SuggestPromptKeeper k = new SuggestPromptKeeper(SQUAD, repo, turns, model, model, organization::get, () -> 1000L);
+        mailbox.bind(k);
+        k.startNewFrame();
+        turns.finish(1);
+        k.bringUpToDate();
+        model.finishOneCall();
+        mailbox.drain();
+        turns.finish(2);
+        organization.set(new SuggestRelation(true, false));
+
+        k.bringUpToDate();
+        model.finishOneCall();
+        mailbox.drain();
+
+        assertTrue(model.prompts.get(0).contains("\"has_superior\":false,\"has_subordinates\":true"));
+        assertTrue(model.prompts.get(1).contains("\"has_superior\":true,\"has_subordinates\":false"));
     }
 
     @Test

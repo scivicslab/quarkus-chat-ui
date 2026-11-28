@@ -21,7 +21,7 @@ public final class SuggestFrameView {
      *         an open topic); {@code newTurns} is how many turns have finished since {@code digestedTurn}.
      */
     public static Map<String, Object> of(SuggestFrame frame, int finishedTurn) {
-        return of(frame, finishedTurn, SuggestPromptKeeper.Progress.IDLE);
+        return of(frame, finishedTurn, SuggestPromptKeeper.Progress.IDLE, SuggestRelation.NONE);
     }
 
     /**
@@ -29,11 +29,13 @@ public final class SuggestFrameView {
      * the turns the update set out to read are read, and {@code totalTurns} how many it has to read now (turns that
      * finished during the update count); both are 0 when no update is running.
      */
-    public static Map<String, Object> of(SuggestFrame frame, int finishedTurn, SuggestPromptKeeper.Progress progress) {
+    public static Map<String, Object> of(SuggestFrame frame, int finishedTurn, SuggestPromptKeeper.Progress progress,
+                                         SuggestRelation relation) {
         StagedSuggestions.TopicStage stage = StagedSuggestions.topicStage(frame);
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("available", !stage.choices().isEmpty());
-        root.put("role", frame.role());
+        root.put("hasSuperior", relation.hasSuperior());
+        root.put("hasSubordinates", relation.hasSubordinates());
         root.put("epoch", frame.epoch());
         root.put("overview", frame.overview());
         root.put("revision", frame.revision());

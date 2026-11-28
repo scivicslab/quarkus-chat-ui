@@ -27,7 +27,7 @@ class SuggestPromptKeeperProgressTest {
     private final Mailbox mailbox = new Mailbox();
     private final AtomicLong now = new AtomicLong(5000L);
     private final SuggestPromptKeeper keeper = new SuggestPromptKeeper(SQUAD, repo, turns, model, model,
-            () -> SuggestFrame.STANDALONE, now::get);
+            () -> SuggestRelation.NONE, now::get);
 
     SuggestPromptKeeperProgressTest() {
         mailbox.bind(keeper);
@@ -135,11 +135,11 @@ class SuggestPromptKeeperProgressTest {
 
     @Test
     void theViewCountsTurnsReadOutOfTurnsToRead() {
-        SuggestFrame frame = new SuggestFrame(SQUAD, 1, SuggestFrame.STANDALONE, "", 12, 3, 0L, java.util.List.of());
+        SuggestFrame frame = new SuggestFrame(SQUAD, 1, "", 12, 3, 0L, java.util.List.of());
         SuggestPromptKeeper.Progress running = new SuggestPromptKeeper.Progress(true, true, 7000L, 4);
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> a = (Map<String, Object>) SuggestFrameView.of(frame, 30, running).get("analysis");
+        Map<String, Object> a = (Map<String, Object>) SuggestFrameView.of(frame, 30, running, SuggestRelation.NONE).get("analysis");
 
         assertEquals(true, a.get("calling"));
         assertEquals(true, a.get("running"));
@@ -151,7 +151,7 @@ class SuggestPromptKeeperProgressTest {
 
     @Test
     void theViewReportsNothingToReadWhenNoUpdateRuns() {
-        SuggestFrame frame = new SuggestFrame(SQUAD, 1, SuggestFrame.STANDALONE, "", 12, 3, 0L, java.util.List.of());
+        SuggestFrame frame = new SuggestFrame(SQUAD, 1, "", 12, 3, 0L, java.util.List.of());
 
         @SuppressWarnings("unchecked")
         Map<String, Object> a = (Map<String, Object>) SuggestFrameView.of(frame, 30).get("analysis");

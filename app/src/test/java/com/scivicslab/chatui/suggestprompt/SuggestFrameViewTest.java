@@ -17,12 +17,26 @@ class SuggestFrameViewTest {
     }
 
     private static SuggestFrame frame(int revision, SuggestFrame.Topic... topics) {
-        return new SuggestFrame("project1/chat-01", 1, "superior", "An overview.", 3, revision, 1000L, List.of(topics));
+        return new SuggestFrame("project1/chat-01", 1, "An overview.", 3, revision, 1000L, List.of(topics));
+    }
+
+    @Test
+    void theViewCarriesTheLiveFactsAndNoRole() {
+        SuggestFrame f = frame(1, topic(1, "Rename", "open", List.of()));
+
+        Map<String, Object> both = SuggestFrameView.of(f, 1, SuggestPromptKeeper.Progress.IDLE, new SuggestRelation(true, true));
+        Map<String, Object> none = SuggestFrameView.of(f, 1);
+
+        assertEquals(true, both.get("hasSuperior"));
+        assertEquals(true, both.get("hasSubordinates"));
+        assertEquals(false, none.get("hasSuperior"));
+        assertEquals(false, none.get("hasSubordinates"));
+        assertFalse(both.containsKey("role"));
     }
 
     @Test
     void anEmptyFrameHasNothingToShow() {
-        Map<String, Object> view = SuggestFrameView.of(SuggestFrame.empty("project1/chat-01", 1, "standalone"), 0);
+        Map<String, Object> view = SuggestFrameView.of(SuggestFrame.empty("project1/chat-01", 1), 0);
 
         assertEquals(false, view.get("available"));
         assertEquals(0, view.get("revision"));

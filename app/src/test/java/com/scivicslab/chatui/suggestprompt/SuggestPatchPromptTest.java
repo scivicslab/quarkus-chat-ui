@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SuggestPatchPromptTest {
 
     private static SuggestFrame frame(int digested) {
-        return new SuggestFrame("project1/chat-01", 1, "standalone", "Rebuilding the connector.", digested, 2, 5L,
+        return new SuggestFrame("project1/chat-01", 1, "Rebuilding the connector.", digested, 2, 5L,
                 List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", null, "open", 2,
                         List.of(new SuggestFrame.Step(1, "Move classes", "done", "")), List.of())));
     }
@@ -28,13 +28,13 @@ class SuggestPatchPromptTest {
     void theRequestHoldsTheFrameJsonTheMessagesTheVocabulariesTheShapeAndTheLimits() {
         SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(2),
                 List.of(m(3, true, "Please add the queue tools."), m(3, false, "Done, three tools added."),
-                        m(4, true, "Now verify them.")), 4);
+                        m(4, true, "Now verify them.")), 4, SuggestRelation.NONE);
         System.out.println(b.prompt());
         System.out.println("digestedUpTo=" + b.digestedUpTo());
         assertTrue(b.needsModel());
         assertEquals(4, b.digestedUpTo());
         String p = b.prompt();
-        assertTrue(p.contains(SuggestDigest.of(frame(2))), "the current frame JSON");
+        assertTrue(p.contains(SuggestDigest.of(frame(2), SuggestRelation.NONE)), "the current frame JSON");
         assertTrue(p.contains("[turn 3]\nPERSON: Please add the queue tools.\n\nASSISTANT: Done, three tools added."));
         assertTrue(p.contains("[turn 4]\nPERSON: Now verify them."));
         assertTrue(p.indexOf("[turn 3]") < p.indexOf("[turn 4]"), "oldest first");
@@ -64,8 +64,8 @@ class SuggestPatchPromptTest {
 
     @Test
     void theNewTopicExampleHasNoTopicIdOnTheTopicNoSeqOnTheStepAndSurvivesApplyOnAnEmptyFrame() {
-        SuggestFrame empty = SuggestFrame.empty("project1/chat-01", 1, "superior");
-        String p = SuggestPatchPrompt.build(empty, List.of(m(1, true, "hello")), 1).prompt();
+        SuggestFrame empty = SuggestFrame.empty("project1/chat-01", 1);
+        String p = SuggestPatchPrompt.build(empty, List.of(m(1, true, "hello")), 1, SuggestRelation.NONE).prompt();
         String example = exampleAfter(p, "Example 1, a NEW topic");
         System.out.println(example);
         assertTrue(p.contains("The next new topic gets the number 1 in this frame"), "the number is told");
@@ -85,11 +85,11 @@ class SuggestPatchPromptTest {
     @Test
     void inAFrameWithTopicsTheNextNumberAndTheUpdateExampleUseTheNumbersOfThatFrame() {
         // Topic 7 is dropped, so it does not show in the digest, but the next new topic still gets 8.
-        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "superior", "Rebuilding.", 2, 2, 5L,
+        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "Rebuilding.", 2, 2, 5L,
                 List.of(new SuggestFrame.Topic(4, "Rename", "", "implement", null, "open", 2,
                                 List.of(new SuggestFrame.Step(3, "Move classes", "in-progress", "")), List.of()),
                         new SuggestFrame.Topic(7, "Old idea", "", "design", null, "dropped", 1, List.of(), List.of())));
-        String p = SuggestPatchPrompt.build(f, List.of(m(3, true, "go on")), 3).prompt();
+        String p = SuggestPatchPrompt.build(f, List.of(m(3, true, "go on")), 3, SuggestRelation.NONE).prompt();
         assertTrue(p.contains("The next new topic gets the number 8 in this frame"), p);
 
         SuggestFrame.Applied added = f.apply(SuggestPatchPrompt.parse(filled(exampleAfter(p, "Example 1, a NEW topic")))
@@ -98,27 +98,31 @@ class SuggestPatchPromptTest {
         assertEquals(8, added.frame().topics().get(2).topicId());
         assertEquals(1, added.frame().topics().get(2).steps().size());
 
-        String update = exampleAfter(p, "Example 2, a change to a topic that is ALREADY in the current work frame");
+        String update = exampleAfter(p, "Example 2, changes to a topic that is ALREADY in the current work frame");
         System.out.println(update);
         assertTrue(update.contains("\"topic_id\": 4, \"seq\": 3"), "the numbers are the first topic's and its first step's: " + update);
         SuggestFrame.Applied changed = f.apply(SuggestPatchPrompt.parse(filled(update)).patch().orElseThrow(), 3, 10L);
         assertEquals(List.of(), changed.rejected());
         assertEquals("done", changed.frame().topics().get(0).status());
         assertEquals(2, changed.frame().topics().get(0).steps().size(), "the seq-3 step was updated, the one with no seq was added");
+        assertEquals(8, changed.frame().topics().get(2).topicId(), "the new topic of the example gets the number the prompt names");
+        assertEquals(1, changed.frame().topics().get(2).steps().size(), "and the last step of the example reaches it");
     }
 
     @Test
     void theUpdateExampleOfATopicWithNoStepNamesNoSeq() {
-        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "superior", "x", 0, 1, 5L,
+        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "x", 0, 1, 5L,
                 List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", null, "open", 1, List.of(), List.of())));
-        String update = exampleAfter(SuggestPatchPrompt.build(f, List.of(m(1, true, "go")), 1).prompt(), "Example 2");
+        String update = exampleAfter(SuggestPatchPrompt.build(f, List.of(m(1, true, "go")), 1, SuggestRelation.NONE).prompt(), "Example 2");
         assertFalse(update.contains("seq"), update);
-        assertEquals(List.of(), f.apply(SuggestPatchPrompt.parse(filled(update)).patch().orElseThrow(), 1, 10L).rejected());
+        SuggestFrame.Applied applied = f.apply(SuggestPatchPrompt.parse(filled(update)).patch().orElseThrow(), 1, 10L);
+        assertEquals(List.of(), applied.rejected());
+        assertEquals(2, applied.frame().topics().size(), "the example's new topic is added next to the updated one");
     }
 
     @Test
     void theRulesSayPlainlyWhereTopicIdAndSeqAreWrittenAndWhatOverviewIs() {
-        String p = SuggestPatchPrompt.build(frame(2), List.of(m(3, true, "go")), 3).prompt();
+        String p = SuggestPatchPrompt.build(frame(2), List.of(m(3, true, "go")), 3, SuggestRelation.NONE).prompt();
         assertTrue(p.contains("Write topic_id on a topic ONLY to update a topic that is in the current work frame. "
                 + "Never write topic_id on a new topic. Write seq on a step ONLY to update a step that is in the current "
                 + "work frame. Never write seq on a new step."), p);
@@ -131,7 +135,7 @@ class SuggestPatchPromptTest {
     @Test
     void messagesAlreadyDigestedOrNotYetFinishedOrBlankAreNotRead() {
         SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(2),
-                List.of(m(2, true, "OLD-ONE"), m(3, true, "kept"), m(3, false, "   "), m(5, true, "RUNNING-ONE")), 4);
+                List.of(m(2, true, "OLD-ONE"), m(3, true, "kept"), m(3, false, "   "), m(5, true, "RUNNING-ONE")), 4, SuggestRelation.NONE);
         System.out.println(b.prompt());
         assertTrue(b.prompt().contains("kept"));
         assertFalse(b.prompt().contains("OLD-ONE"));
@@ -141,11 +145,11 @@ class SuggestPatchPromptTest {
 
     @Test
     void whenNothingIsLeftToReadNoModelIsNeededAndTheTurnStillAdvances() {
-        SuggestPatchPrompt.Built none = SuggestPatchPrompt.build(frame(2), List.of(), 4);
+        SuggestPatchPrompt.Built none = SuggestPatchPrompt.build(frame(2), List.of(), 4, SuggestRelation.NONE);
         assertFalse(none.needsModel());
         assertEquals("", none.prompt());
         assertEquals(4, none.digestedUpTo());
-        SuggestPatchPrompt.Built stale = SuggestPatchPrompt.build(frame(4), List.of(m(3, true, "x")), 4);
+        SuggestPatchPrompt.Built stale = SuggestPatchPrompt.build(frame(4), List.of(m(3, true, "x")), 4, SuggestRelation.NONE);
         assertFalse(stale.needsModel());
         assertEquals(4, stale.digestedUpTo());
     }
@@ -153,7 +157,7 @@ class SuggestPatchPromptTest {
     @Test
     void oneLongMessageIsCutToThreeThousandCharacters() {
         SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(0),
-                List.of(m(1, true, "a".repeat(2999) + "bc" + "z".repeat(500))), 1);
+                List.of(m(1, true, "a".repeat(2999) + "bc" + "z".repeat(500))), 1, SuggestRelation.NONE);
         String p = b.prompt();
         int at = p.indexOf("PERSON: ");
         String text = p.substring(at + 8, p.indexOf("\n\n", at));
@@ -169,7 +173,7 @@ class SuggestPatchPromptTest {
             messages.add(m(turn, true, ("t" + turn + " ").repeat(1000).substring(0, 2900)));
             messages.add(m(turn, false, ("a" + turn + " ").repeat(1000).substring(0, 2900)));
         }
-        SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(0), messages, 6);
+        SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(0), messages, 6, SuggestRelation.NONE);
         String body = b.prompt().substring(b.prompt().indexOf("New messages:\n") + 14);
         System.out.println("body length " + body.length() + ", digestedUpTo " + b.digestedUpTo());
         assertTrue(body.length() <= SuggestPatchPrompt.MAX_INPUT_CHARS);
@@ -183,7 +187,7 @@ class SuggestPatchPromptTest {
         List<SuggestPatchPrompt.Message> messages = new ArrayList<>();
         for (int k = 0; k < 6; k++) messages.add(m(7, k % 2 == 0, "x".repeat(2900)));
         messages.add(m(8, true, "next"));
-        SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(6), messages, 8);
+        SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(6), messages, 8, SuggestRelation.NONE);
         String body = b.prompt().substring(b.prompt().indexOf("New messages:\n") + 14);
         System.out.println("body length " + body.length() + ", digestedUpTo " + b.digestedUpTo());
         assertEquals(SuggestPatchPrompt.MAX_INPUT_CHARS, body.length());

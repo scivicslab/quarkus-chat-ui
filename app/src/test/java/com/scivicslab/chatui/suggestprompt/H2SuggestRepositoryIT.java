@@ -57,7 +57,7 @@ class H2SuggestRepositoryIT {
     }
 
     private static SuggestFrame frame(int epoch, int revision) {
-        return new SuggestFrame(SQUAD, epoch, "superior", "Rebuilding the connector, 日本語も。", 7, revision, 1234L, List.of(
+        return new SuggestFrame(SQUAD, epoch, "Rebuilding the connector, 日本語も。", 7, revision, 1234L, List.of(
                 new SuggestFrame.Topic(1, "Rename", "rename step", "implement", "project1/chat-33", "open", 6,
                         List.of(new SuggestFrame.Step(1, "Move classes", "done", "n1"),
                                 new SuggestFrame.Step(2, "Fix tests", "not-started", "")),
@@ -78,7 +78,7 @@ class H2SuggestRepositoryIT {
     void aSavedFrameIsLoadedBackAsItWasIncludingTheOrderOfTheTerms() {
         repository.save(frame(1, 3));
         SuggestFrame loaded = repository.loadCurrent(SQUAD).orElseThrow();
-        System.out.println(SuggestDigest.of(loaded));
+        System.out.println(SuggestDigest.of(loaded, SuggestRelation.NONE));
         assertEquals(frame(1, 3), loaded);
         assertEquals(List.of("epoch", "zeta", "alpha"),
                 loaded.topics().get(0).terms().stream().map(SuggestFrame.Term::term).toList());
@@ -93,7 +93,7 @@ class H2SuggestRepositoryIT {
     @Test
     void saveReplacesTheRowsOfThatGenerationOnlyAndTheOlderOnesStay() throws Exception {
         repository.save(frame(1, 3));
-        repository.save(SuggestFrame.empty(SQUAD, 2, "subordinate"));
+        repository.save(SuggestFrame.empty(SQUAD, 2));
         assertEquals(2, repository.maxEpoch(SQUAD));
         SuggestFrame current = repository.loadCurrent(SQUAD).orElseThrow();
         assertEquals(2, current.epoch());
@@ -102,7 +102,7 @@ class H2SuggestRepositoryIT {
         assertEquals(2, count("suggest_step"));
         assertEquals(3, count("suggest_term"));
 
-        SuggestFrame smaller = new SuggestFrame(SQUAD, 1, "superior", "", 8, 4, 2L, List.of(
+        SuggestFrame smaller = new SuggestFrame(SQUAD, 1, "", 8, 4, 2L, List.of(
                 new SuggestFrame.Topic(1, "Only", "", "write", null, "open", 8, List.of(), List.of())));
         repository.save(smaller);
         assertEquals(1, count("suggest_topic"), "generation 1 now has 1 topic; generation 2 has none");
@@ -113,8 +113,8 @@ class H2SuggestRepositoryIT {
     @Test
     void otherSquadsAreNotTouched() {
         repository.save(frame(1, 3));
-        repository.save(new SuggestFrame("project1/chat-02", 1, "standalone", "other", 1, 1, 1L, List.of()));
-        repository.save(SuggestFrame.empty(SQUAD, 1, "standalone"));
+        repository.save(new SuggestFrame("project1/chat-02", 1, "other", 1, 1, 1L, List.of()));
+        repository.save(SuggestFrame.empty(SQUAD, 1));
         assertEquals("other", repository.loadCurrent("project1/chat-02").orElseThrow().overview());
         assertTrue(repository.loadCurrent(SQUAD).orElseThrow().topics().isEmpty());
     }
@@ -122,7 +122,7 @@ class H2SuggestRepositoryIT {
     @Test
     void aFailedSaveLeavesTheOldRowsInPlace() {
         repository.save(frame(1, 3));
-        SuggestFrame bad = new SuggestFrame(SQUAD, 1, "superior", "x".repeat(5000), 9, 9, 9L, List.of());
+        SuggestFrame bad = new SuggestFrame(SQUAD, 1, "x".repeat(5000), 9, 9, 9L, List.of());
         try {
             repository.save(bad);
         } catch (IllegalStateException expected) {

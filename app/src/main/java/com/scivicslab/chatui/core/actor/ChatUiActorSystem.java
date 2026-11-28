@@ -1142,7 +1142,8 @@ public class ChatUiActorSystem implements ConversationControls {
      */
     public record SuggestFrameRead(Kind kind, com.scivicslab.chatui.suggestprompt.SuggestFrame frame, int finishedTurn,
                                    java.util.List<com.scivicslab.chatui.suggestprompt.SuggestQuestion> questions,
-                                   com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper.Progress progress) {
+                                   com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper.Progress progress,
+                                   com.scivicslab.chatui.suggestprompt.SuggestRelation relation) {
         public enum Kind { DONE, UNKNOWN_CHAT, NO_REPOSITORY }
     }
 
@@ -1150,18 +1151,19 @@ public class ChatUiActorSystem implements ConversationControls {
     public SuggestFrameRead suggestFrame(String projectId, String chatId) {
         String conversation = chatActorName(projectId, chatId);
         if (!chats.containsKey(conversation)) {
-            return new SuggestFrameRead(SuggestFrameRead.Kind.UNKNOWN_CHAT, null, 0, java.util.List.of(), IDLE_PROGRESS);
+            return new SuggestFrameRead(SuggestFrameRead.Kind.UNKNOWN_CHAT, null, 0, java.util.List.of(), IDLE_PROGRESS,
+                    com.scivicslab.chatui.suggestprompt.SuggestRelation.NONE);
         }
         if (suggestRepository == null) {
-            return new SuggestFrameRead(SuggestFrameRead.Kind.NO_REPOSITORY, null, 0, java.util.List.of(), IDLE_PROGRESS);
+            return new SuggestFrameRead(SuggestFrameRead.Kind.NO_REPOSITORY, null, 0, java.util.List.of(), IDLE_PROGRESS,
+                    com.scivicslab.chatui.suggestprompt.SuggestRelation.NONE);
         }
         com.scivicslab.chatui.suggestprompt.SuggestFrame frame = suggestRepository.loadCurrent(conversation)
-                .orElseGet(() -> com.scivicslab.chatui.suggestprompt.SuggestFrame.empty(conversation, 1,
-                        suggestRoleOf(projectId, chatId)));
+                .orElseGet(() -> com.scivicslab.chatui.suggestprompt.SuggestFrame.empty(conversation, 1));
         ChatSessionIIAR session = chatSessions.get(conversation);
         int finished = session == null ? 0 : session.finishedTurnDirect();
         return new SuggestFrameRead(SuggestFrameRead.Kind.DONE, frame, finished, suggestRepository.questions(),
-                suggestProgress(conversation));
+                suggestProgress(conversation), suggestRelationOf(projectId, chatId));
     }
 
     private static final com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper.Progress IDLE_PROGRESS =
@@ -1782,7 +1784,7 @@ public class ChatUiActorSystem implements ConversationControls {
                         chatSessionIIAR::finishedTurnDirect),
                 prompt -> askLocalOnly(prompt),
                 call -> actorSystem.getManagedThreadPool().execute(call),
-                () -> suggestRoleOf(projectId, chatId), System::currentTimeMillis);
+                () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
         long minutes = minutesSetting("chat-ui.suggest-prompt.update-interval-minutes", DEFAULT_SUGGEST_UPDATE_MINUTES);
@@ -1802,16 +1804,16 @@ public class ChatUiActorSystem implements ConversationControls {
         return translator().ask(p -> ((OpenAiCompatProvider) p).completeOutsideConversation(prompt)).get(2, TimeUnit.MINUTES);
     }
 
-    /** The conversation's place in the organization, by the organization alone, without creating it. */
-    private String suggestRoleOf(String projectId, String chatId) {
+    /**
+     * The conversation's place in the organization, asked of the live organization every time and never kept: whether it
+     * has a superior and whether it has subordinates, which may both be true. Does not create the organization.
+     */
+    private com.scivicslab.chatui.suggestprompt.SuggestRelation suggestRelationOf(String projectId, String chatId) {
         ActorRef<Organization> org = actorSystem.getActor(organizationActorName(projectId));
-        if (org == null) return com.scivicslab.chatui.suggestprompt.SuggestFrame.STANDALONE;
-        if (!askOrDefault(org, o -> o.subordinatesOf(chatId), List.<String>of()).isEmpty()) {
-            return com.scivicslab.chatui.suggestprompt.SuggestFrame.SUPERIOR;
-        }
-        return askOrDefault(org, o -> o.superiorOf(chatId), (String) null) != null
-                ? com.scivicslab.chatui.suggestprompt.SuggestFrame.SUBORDINATE
-                : com.scivicslab.chatui.suggestprompt.SuggestFrame.STANDALONE;
+        if (org == null) return com.scivicslab.chatui.suggestprompt.SuggestRelation.NONE;
+        boolean hasSubordinates = !askOrDefault(org, o -> o.subordinatesOf(chatId), List.<String>of()).isEmpty();
+        boolean hasSuperior = askOrDefault(org, o -> o.superiorOf(chatId), (String) null) != null;
+        return new com.scivicslab.chatui.suggestprompt.SuggestRelation(hasSuperior, hasSubordinates);
     }
 
     /**
