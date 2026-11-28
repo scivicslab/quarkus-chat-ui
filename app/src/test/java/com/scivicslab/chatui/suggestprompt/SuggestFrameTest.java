@@ -222,4 +222,105 @@ class SuggestFrameTest {
         assertEquals(1, n.apply(topics(newTopic("A", "write")), 1, 1L).frame().topics().get(0).topicId(),
                 "a new generation numbers its topics from 1 again");
     }
+
+    // ---- the ids the code announced (t1059) ----
+
+    private static SuggestFrame.Applied apply(SuggestFrame f, SuggestPatch p) {
+        return f.apply(p, 3, 3L);
+    }
+
+    @Test
+    void theAnnouncedNextTopicIdIsAcceptedAsANewTopicInOrder() {
+        SuggestFrame f = empty().apply(topics(newTopic("Old", "design")), 1, 1L).frame(); // topic 1; next is 2
+        SuggestFrame.Applied a = apply(f, topics(
+                new TopicPatch(2, "First", "s", "implement", null),
+                new TopicPatch(3, "Second", "s", "verify", null)));
+        assertEquals(List.of(), a.rejected());
+        assertEquals(List.of(1, 2, 3), a.frame().topics().stream().map(SuggestFrame.Topic::topicId).toList());
+        assertEquals("First", a.frame().topics().get(1).title());
+        assertEquals("Second", a.frame().topics().get(2).title());
+    }
+
+    @Test
+    void aSkippedOrInventedTopicIdIsRejected() {
+        SuggestFrame f = empty().apply(topics(newTopic("Old", "design")), 1, 1L).frame(); // next is 2
+        SuggestFrame.Applied a = apply(f, topics(
+                new TopicPatch(3, "Skipped", "s", "implement", null),   // 2 was announced first
+                new TopicPatch(9, "Invented", "s", "implement", null)));
+        assertEquals(1, a.frame().topics().size());
+        assertEquals(List.of("topics[0]: no topic with topic_id 3", "topics[1]: no topic with topic_id 9"), reasons(a));
+    }
+
+    @Test
+    void anAnnouncedTopicIdWrittenTwiceIsADuplicateAndTheFirstStays() {
+        SuggestFrame.Applied a = apply(empty(), topics(
+                new TopicPatch(1, "First", "s", "implement", null),
+                new TopicPatch(1, "Again", "s", "verify", null)));
+        assertEquals(List.of("First"), a.frame().topics().stream().map(SuggestFrame.Topic::title).toList());
+        assertEquals(List.of("topics[1]: topic_id 1 was already used by a new topic of this patch"), reasons(a));
+    }
+
+    @Test
+    void anAnnouncedTopicThatCannotBeCreatedUsesNoNumber() {
+        SuggestFrame.Applied a = apply(empty(), topics(
+                new TopicPatch(1, "", "s", "implement", null),           // no title: not created
+                new TopicPatch(2, "Next", "s", "implement", null)));     // 1 is still the next number
+        assertEquals(0, a.frame().topics().size());
+        assertEquals(2, a.rejected().size());
+    }
+
+    @Test
+    void stepsAndTermsPointToANewTopicByItsAnnouncedIdAndAttachToIt() {
+        SuggestFrame.Applied a = apply(empty(), new SuggestPatch(null,
+                List.of(new TopicPatch(1, "First", "s", "implement", null), newTopic("Second", "design")),
+                List.of(new StepPatch(1, null, "a", null, null), new StepPatch(2, 1, "b", null, null)),
+                List.of(new TermPatch(1, "epoch"), new TermPatch(2, "frame"))));
+        assertEquals(List.of(), a.rejected());
+        assertEquals(List.of("a"), a.frame().topics().get(0).steps().stream().map(SuggestFrame.Step::title).toList());
+        assertEquals(List.of("b"), a.frame().topics().get(1).steps().stream().map(SuggestFrame.Step::title).toList());
+        assertEquals("epoch", a.frame().topics().get(0).terms().get(0).term());
+        assertEquals("frame", a.frame().topics().get(1).terms().get(0).term());
+    }
+
+    @Test
+    void theAnnouncedNextSeqIsAcceptedAsANewStep() {
+        SuggestFrame f = empty().apply(new SuggestPatch(null, List.of(newTopic("T", "design")),
+                List.of(new StepPatch(1, null, "one", null, null)), null), 1, 1L).frame(); // next seq is 2
+        SuggestFrame.Applied a = apply(f, new SuggestPatch(null, null,
+                List.of(new StepPatch(1, 2, "two", null, null), new StepPatch(1, null, "three", null, null)), null));
+        assertEquals(List.of(), a.rejected());
+        assertEquals(List.of(1, 2, 3), a.frame().topics().get(0).steps().stream().map(SuggestFrame.Step::seq).toList());
+        assertEquals("two", a.frame().topics().get(0).steps().get(1).title());
+    }
+
+    @Test
+    void aSkippedOrInventedSeqIsRejected() {
+        SuggestFrame f = empty().apply(new SuggestPatch(null, List.of(newTopic("T", "design")),
+                List.of(new StepPatch(1, null, "one", null, null)), null), 1, 1L).frame(); // next seq is 2
+        SuggestFrame.Applied a = apply(f, new SuggestPatch(null, null,
+                List.of(new StepPatch(1, 3, "skipped", null, null), new StepPatch(1, 8, "invented", null, null)), null));
+        assertEquals(1, a.frame().topics().get(0).steps().size());
+        assertEquals(List.of("steps[0]: topic 1 has no step with seq 3", "steps[1]: topic 1 has no step with seq 8"), reasons(a));
+    }
+
+    @Test
+    void seqOneOnEveryStepOfANewTopicKeepsTheFirstAndRejectsTheRestAsDuplicates() {
+        SuggestFrame.Applied a = apply(empty(), new SuggestPatch(null, List.of(newTopic("T", "design")),
+                List.of(new StepPatch(1, 1, "a", null, null), new StepPatch(1, 1, "b", null, null),
+                        new StepPatch(1, 1, "c", null, null)), null));
+        assertEquals(List.of("a"), a.frame().topics().get(0).steps().stream().map(SuggestFrame.Step::title).toList());
+        assertEquals(List.of("steps[1]: topic 1 already got a step with seq 1 in this patch",
+                "steps[2]: topic 1 already got a step with seq 1 in this patch"), reasons(a));
+    }
+
+    @Test
+    void anExistingTopicIdAndSeqStillUpdate() {
+        SuggestFrame f = empty().apply(new SuggestPatch(null, List.of(newTopic("T", "design")),
+                List.of(new StepPatch(1, null, "one", null, null)), null), 1, 1L).frame();
+        SuggestFrame.Applied a = apply(f, new SuggestPatch(null, List.of(new TopicPatch(1, null, null, null, "done")),
+                List.of(new StepPatch(1, 1, null, "done", null)), null));
+        assertEquals(List.of(), a.rejected());
+        assertEquals("done", a.frame().topics().get(0).steps().get(0).progress());
+        assertEquals("done", a.frame().topics().get(0).status());
+    }
 }

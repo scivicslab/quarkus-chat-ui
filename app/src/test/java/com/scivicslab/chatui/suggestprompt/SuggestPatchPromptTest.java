@@ -110,6 +110,29 @@ class SuggestPatchPromptTest {
     }
 
     @Test
+    void thePromptAnnouncesTheNextTopicIdsAndTheNextSeqOfEachTopicAndApplyAcceptsExactlyThose() {
+        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "Rebuilding.", 2, 2, 5L,
+                List.of(new SuggestFrame.Topic(4, "Rename", "", "implement", null, "open", 2,
+                                List.of(new SuggestFrame.Step(3, "Move classes", "in-progress", "")), List.of()),
+                        new SuggestFrame.Topic(7, "Empty", "", "design", null, "open", 1, List.of(), List.of())));
+        String p = SuggestPatchPrompt.build(f, List.of(m(3, true, "go on")), 3, SuggestRelation.NONE).prompt();
+        assertTrue(p.contains("New topics get topic_id 8, 9, 10"), p);
+        assertTrue(p.contains("topic 4 -> 4; topic 7 -> 1;"), p);
+
+        // The model follows the announcement literally: ids 8 and 9, seq 4 on topic 4, seq 1 on the new topic 8.
+        String reply = "{\"topics\":[{\"topic_id\":8,\"title\":\"A\",\"work_type\":\"design\"},"
+                + "{\"topic_id\":9,\"title\":\"B\",\"work_type\":\"verify\"}],"
+                + "\"steps\":[{\"topic_id\":4,\"seq\":4,\"title\":\"s\"},{\"topic_id\":8,\"seq\":1,\"title\":\"t\"}],"
+                + "\"terms\":[{\"topic_id\":9,\"term\":\"x\"}]}";
+        SuggestFrame.Applied a = f.apply(SuggestPatchPrompt.parse(reply).patch().orElseThrow(), 3, 10L);
+        assertEquals(List.of(), a.rejected());
+        assertEquals(List.of(4, 7, 8, 9), a.frame().topics().stream().map(SuggestFrame.Topic::topicId).toList());
+        assertEquals(2, a.frame().topics().get(0).steps().size());
+        assertEquals(1, a.frame().topics().get(2).steps().size());
+        assertEquals(1, a.frame().topics().get(3).terms().size());
+    }
+
+    @Test
     void theUpdateExampleOfATopicWithNoStepNamesNoSeq() {
         SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "x", 0, 1, 5L,
                 List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", null, "open", 1, List.of(), List.of())));

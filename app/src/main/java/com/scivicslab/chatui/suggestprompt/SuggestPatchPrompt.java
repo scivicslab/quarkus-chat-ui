@@ -151,6 +151,27 @@ public final class SuggestPatchPrompt {
                 + " \"terms\": [{\"topic_id\": " + t.topicId() + ", \"term\": \"...\"}]}";
     }
 
+    /**
+     * The numbers the code gives next, told to the model so that it never has to guess them. {@link SuggestFrame#apply}
+     * accepts a new topic or step with exactly these numbers, or with none, and nothing else.
+     */
+    static String announcedNumbers(SuggestFrame frame) {
+        int next = nextTopicId(frame);
+        StringBuilder b = new StringBuilder("- The numbers the code gives next. New topics get topic_id " + next + ", "
+                + (next + 1) + ", " + (next + 2) + " and so on, in the order you write them. The next new step of a "
+                + "topic gets the seq shown here:");
+        if (frame.topics().isEmpty()) {
+            b.append(" (no topic yet; the first step of a new topic is seq 1).");
+        } else {
+            for (SuggestFrame.Topic t : frame.topics()) {
+                b.append(" topic ").append(t.topicId()).append(" -> ").append(SuggestFrame.nextSeq(t.steps())).append(';');
+            }
+            b.append(" a new topic starts at seq 1.");
+        }
+        b.append(" Leaving the number out is always right; any other number is thrown away.\n");
+        return b.toString();
+    }
+
     private static String instructions(SuggestFrame frame, SuggestRelation relation) {
         int next = nextTopicId(frame);
         String update = updateExample(frame);
@@ -170,6 +191,7 @@ public final class SuggestPatchPrompt {
                 + "- Write topic_id on a topic ONLY to update a topic that is in the current work frame. Never write topic_id "
                 + "on a new topic. Write seq on a step ONLY to update a step that is in the current work frame. Never write "
                 + "seq on a new step. A step or a term always carries the topic_id of the topic it belongs to.\n"
+                + announcedNumbers(frame)
                 + "- A topic without topic_id is new and needs title and work_type. A topic with a topic_id of the frame "
                 + "is updated; write only the fields that change.\n"
                 + "- A step with the seq of an existing step updates it. A step without seq is added at the end and needs a title.\n"
