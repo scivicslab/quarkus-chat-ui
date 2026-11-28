@@ -41,8 +41,20 @@ public record ProviderContext(
      * What the turn can cancel while this request runs: a provider that blocks on a connection registers what closes it,
      * so a cancel ends the request at once. {@link CancelScope#NEVER} when the caller has no turn to cancel.
      */
-    CancelScope cancel
+    CancelScope cancel,
+    /**
+     * The start of the reply, already written: a provider that can continue a final {@code assistant} message sends
+     * it as that message, so the model carries on from it. {@code null} writes nothing. The agent loop sets it for the
+     * one request it makes again after the request for an answer in text came back empty or as a tool call.
+     */
+    String prefill
 ) {
+    /** Canonical constructor for callers that write no start of the reply. */
+    public ProviderContext(String apiKey, List<String> imageDataUrls, boolean noThink, Runnable onActivity,
+                           Consumer<String> onRequestBody, boolean handlesCutOff, boolean noToolCalls, CancelScope cancel) {
+        this(apiKey, imageDataUrls, noThink, onActivity, onRequestBody, handlesCutOff, noToolCalls, cancel, null);
+    }
+
     /** Constructor for callers that have no turn to cancel. */
     public ProviderContext(String apiKey, List<String> imageDataUrls, boolean noThink, Runnable onActivity,
                            Consumer<String> onRequestBody, boolean handlesCutOff, boolean noToolCalls) {
@@ -69,7 +81,13 @@ public record ProviderContext(
     /** The same request, ended by {@code scope} when the turn is cancelled. */
     public ProviderContext withCancel(CancelScope scope) {
         return new ProviderContext(apiKey, imageDataUrls, noThink, onActivity, onRequestBody, handlesCutOff,
-                noToolCalls, scope);
+                noToolCalls, scope, prefill);
+    }
+
+    /** The same request, with the reply started by {@code start}. */
+    public ProviderContext withPrefill(String start) {
+        return new ProviderContext(apiKey, imageDataUrls, noThink, onActivity, onRequestBody, handlesCutOff,
+                noToolCalls, cancel, start);
     }
 
     /** Convenience constructor for simple single-turn requests with no images. */

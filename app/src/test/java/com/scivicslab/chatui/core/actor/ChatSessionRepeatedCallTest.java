@@ -83,7 +83,7 @@ class ChatSessionRepeatedCallTest {
 
         assertEquals(4, o.provider().prompts.size(), "three calls, then the one request for an answer in text");
         assertEquals(List.of(false, false, false, true), o.provider().textOnly);
-        assertTrue(o.provider().prompts.get(3).contains("give your answer in text now"), o.provider().prompts.get(3));
+        assertTrue(o.provider().prompts.get(3).contains("Do not call any tool and do not write a tool call."), o.provider().prompts.get(3));
         assertEquals("The file does not exist, so I cannot read it.", o.answer());
         assertEquals("[ended: repeated-call; model calls: 4; tool calls: 3]", o.ending());
     }
@@ -92,18 +92,18 @@ class ChatSessionRepeatedCallTest {
     void aRequestForTextThatReturnsNoTextEndsWithTheErrorTextAfterOneRequest() {
         Outcome o = runTurn((n, textOnly) -> textOnly ? "" : SAME_CALL);
 
-        assertEquals(4, o.provider().prompts.size(), "an empty answer is not retried");
+        assertEquals(5, o.provider().prompts.size(), "an empty answer is asked for once more");
         assertEquals("The model repeated the same call 3 times and gave no answer", o.answer());
-        assertEquals("[ended: repeated-call; model calls: 4; tool calls: 3]", o.ending());
+        assertEquals("[ended: repeated-call; model calls: 5; tool calls: 3]", o.ending());
     }
 
     @Test
     void aCallMadeInTheRequestForTextIsNotRun() {
         Outcome o = runTurn((n, textOnly) -> SAME_CALL);
 
-        assertEquals(4, o.provider().prompts.size());
-        assertEquals("The model repeated the same call 3 times and gave no answer", o.answer());
-        assertEquals("[ended: repeated-call; model calls: 4; tool calls: 3]", o.ending());
+        assertEquals(5, o.provider().prompts.size(), "the request for text and the one made again");
+        assertEquals("The model repeated the same call 3 times and returned a tool call instead of an answer", o.answer());
+        assertEquals("[ended: repeated-call; model calls: 5; tool calls: 3]", o.ending());
     }
 
     @Test

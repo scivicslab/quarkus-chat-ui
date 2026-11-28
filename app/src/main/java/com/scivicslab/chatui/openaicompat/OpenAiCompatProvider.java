@@ -364,6 +364,13 @@ public class OpenAiCompatProvider implements LlmProvider {
         // message is added (OpenAiCompatStandardToolCalling_261120_oo01).
         boolean addsUserMessage = prompt != null && !prompt.isBlank() || !imageDataUrls.isEmpty();
         if (addsUserMessage) { history.addLast(new ChatMessage.User(prompt == null ? "" : prompt, imageDataUrls)); publishHistory(); }
+        // A request that goes on from the start of its reply replaces the reply it asks for again: the one before
+        // is dropped, and the start is sent as the last assistant message (not kept in the history until it is answered).
+        String prefill = ctx.prefill() == null || ctx.prefill().isEmpty() ? null : ctx.prefill();
+        if (prefill != null && !history.isEmpty() && history.peekLast() instanceof ChatMessage.Assistant) {
+            history.pollLast();
+            publishHistory();
+        }
         fitHistoryToBudget();
 
         String requestModel = currentModel();   // one model for the whole request, whatever a setter does meanwhile
@@ -435,7 +442,7 @@ public class OpenAiCompatProvider implements LlmProvider {
                                 return;
                             }
                             if (calls.isEmpty()) {
-                                history.addLast(new ChatMessage.Assistant(response));
+                                history.addLast(new ChatMessage.Assistant(prefill == null ? response : prefill + response));
                                 publishHistory();
                             } else {
                                 // The calls and the text written with them are one message; each call's
@@ -457,7 +464,7 @@ public class OpenAiCompatProvider implements LlmProvider {
                         @Override public void onError(String message) {
                             emitter.accept(ChatEvent.error(message));
                         }
-                    }, ctx.onRequestBody(), ctx.noToolCalls(), ctx.cancel());
+                    }, ctx.onRequestBody(), ctx.noToolCalls(), ctx.cancel(), prefill);
                 return;
             } catch (ContextLengthExceededException e) {
                 retries++;
