@@ -3670,7 +3670,10 @@
     // ---- Analyze conversation, and the progress of an update ----
     function sgBusyText(a) {
         if (!a.totalTurns) return "Analyzing…";
-        return "Analyzing… " + a.readTurns + " of " + a.totalTurns + " turns read";
+        // N of M counts the turns this update reads; the turns read before it are said apart, so that in a long
+        // conversation the line does not look as if the whole conversation were being read for the first time.
+        return "Analyzing… " + a.readTurns + " of " + a.totalTurns + " new turns read"
+                + (a.fromTurn > 0 ? " (" + a.fromTurn + " read before)" : "");
     }
     // Paints what the server says. An update that this view saw running is announced when it ends.
     function sgPaintAnalysis(f) {
@@ -3687,7 +3690,7 @@
         if (sgRunSeen && f) {
             sgRunSeen = false;
             status.textContent = f.revision > sgRevisionBefore
-                    ? "Analyzed. " + sgPlural(f.newTurns, "turn") + " still unread."
+                    ? "Analyzed. " + sgPlural(f.digestedTurn, "turn") + " read in all; " + f.newTurns + " still unread."
                     : "The update ended without a result; it is tried again at the next interval.";
         }
         if (f) sgRevisionBefore = f.revision;

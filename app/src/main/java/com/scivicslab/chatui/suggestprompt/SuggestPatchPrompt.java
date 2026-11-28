@@ -109,20 +109,67 @@ public final class SuggestPatchPrompt {
         return new Built(instructions(frame) + body, allTaken ? Math.max(finishedTurn, lastWhole) : lastWhole);
     }
 
+    /**
+     * The number the next new topic of {@code frame} is given by {@link SuggestFrame#apply}: one more than the largest
+     * {@code topic_id}, dropped topics included. The steps and terms of a new topic in the same patch point to it by this
+     * number, so the request tells it instead of leaving the model to guess.
+     */
+    static int nextTopicId(SuggestFrame frame) {
+        return frame.topics().stream().mapToInt(SuggestFrame.Topic::topicId).max().orElse(0) + 1;
+    }
+
+    /** The example of a new topic: no {@code topic_id} on the topic, no {@code seq} on its step. */
+    private static String newTopicExample(int next) {
+        return "{\"overview\": \"The whole conversation in 1-2 sentences.\",\n"
+                + " \"topics\": [{\"title\": \"...\", \"summary\": \"...\", \"work_type\": \"implement\", \"status\": \"open\"}],\n"
+                + " \"steps\": [{\"topic_id\": " + next + ", \"title\": \"...\", \"progress\": \"in-progress\", \"note\": \"...\"}],\n"
+                + " \"terms\": [{\"topic_id\": " + next + ", \"term\": \"...\"}]}";
+    }
+
+    /**
+     * The example of a change to a topic that is already in the frame, with the numbers of the first topic and its first
+     * step; empty for a frame with no topic, which has nothing to update.
+     */
+    private static String updateExample(SuggestFrame frame) {
+        if (frame.topics().isEmpty()) return "";
+        SuggestFrame.Topic t = frame.topics().get(0);
+        StringBuilder steps = new StringBuilder();
+        if (!t.steps().isEmpty()) {
+            steps.append("{\"topic_id\": ").append(t.topicId()).append(", \"seq\": ").append(t.steps().get(0).seq())
+                    .append(", \"progress\": \"done\"},\n         ");
+        }
+        steps.append("{\"topic_id\": ").append(t.topicId())
+                .append(", \"title\": \"...\", \"progress\": \"not-started\"}");
+        return "{\"topics\": [{\"topic_id\": " + t.topicId() + ", \"summary\": \"...\", \"status\": \"done\"}],\n"
+                + " \"steps\": [" + steps + "],\n"
+                + " \"terms\": [{\"topic_id\": " + t.topicId() + ", \"term\": \"...\"}]}";
+    }
+
     private static String instructions(SuggestFrame frame) {
+        int next = nextTopicId(frame);
+        String update = updateExample(frame);
         return "You keep a work frame of a conversation between a person and an AI assistant: the topics being worked on, "
                 + "their steps and the terms that came up. Below are the current work frame as JSON and the new messages. "
                 + "Reply with the changes the new messages make to the frame.\n\n"
-                + "Reply with ONLY a JSON object, no preamble and no code fence, in this form (every key is optional):\n"
-                + "{\"overview\": \"1-2 sentences\",\n"
-                + " \"topics\": [{\"topic_id\": 3, \"title\": \"...\", \"summary\": \"...\", \"work_type\": \"implement\", \"status\": \"open\"}],\n"
-                + " \"steps\": [{\"topic_id\": 3, \"seq\": 2, \"title\": \"...\", \"progress\": \"in-progress\", \"note\": \"...\"}],\n"
-                + " \"terms\": [{\"topic_id\": 3, \"term\": \"...\"}]}\n\n"
+                + "Reply with ONLY a JSON object, no preamble and no code fence. Every key is optional.\n\n"
+                + "Example 1, a NEW topic. The topic has no topic_id and its step has no seq, because the code numbers them. "
+                + "The next new topic gets the number " + next + " in this frame, so its steps and terms point to it with "
+                + "\"topic_id\": " + next + " (a second new topic gets " + (next + 1) + ", and so on, in the order you write them):\n"
+                + newTopicExample(next) + "\n\n"
+                + (update.isEmpty() ? ""
+                        : "Example 2, a change to a topic that is ALREADY in the current work frame. Use the topic_id and seq "
+                                + "that the frame shows:\n" + update + "\n\n")
                 + "Rules:\n"
-                + "- Write only what changed. Anything you leave out stays as it is. If nothing changed, reply {}.\n"
+                + "- Write topic_id on a topic ONLY to update a topic that is in the current work frame. Never write topic_id "
+                + "on a new topic. Write seq on a step ONLY to update a step that is in the current work frame. Never write "
+                + "seq on a new step. A step or a term always carries the topic_id of the topic it belongs to.\n"
                 + "- A topic without topic_id is new and needs title and work_type. A topic with a topic_id of the frame "
                 + "is updated; write only the fields that change.\n"
                 + "- A step with the seq of an existing step updates it. A step without seq is added at the end and needs a title.\n"
+                + "- overview is the whole conversation in 1-2 sentences, not a summary of the new messages. Rewrite it with "
+                + "the new information, starting from the current overview. If the new messages do not change the whole "
+                + "picture, leave overview out.\n"
+                + "- Write only what changed. Anything you leave out stays as it is. If nothing changed, reply {}.\n"
                 + "- Nothing is deleted. To drop a topic, set its status to \"dropped\".\n"
                 + "- work_type is one of: investigate, design, implement, verify, operate, write.\n"
                 + "- status is one of: open, done, dropped.\n"

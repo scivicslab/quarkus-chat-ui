@@ -47,6 +47,87 @@ class SuggestPatchPromptTest {
         assertTrue(p.indexOf("Current work frame:") < p.indexOf("New messages:"));
     }
 
+    // ---- the examples and the rules (design 340, "patch shape") ----
+
+    /** The JSON object that follows {@code heading} in the prompt, up to the blank line that ends it. */
+    private static String exampleAfter(String prompt, String heading) {
+        int at = prompt.indexOf(heading);
+        assertTrue(at >= 0, "no \"" + heading + "\" in the prompt");
+        int start = prompt.indexOf('\n', at) + 1;
+        return prompt.substring(start, prompt.indexOf("\n\n", start));
+    }
+
+    /** What a model that copies the example literally gets: the example with each "..." filled in by a plain word. */
+    private static String filled(String example) {
+        return example.replace("\"...\"", "\"text\"").replace("\"The whole conversation in 1-2 sentences.\"", "\"All of it.\"");
+    }
+
+    @Test
+    void theNewTopicExampleHasNoTopicIdOnTheTopicNoSeqOnTheStepAndSurvivesApplyOnAnEmptyFrame() {
+        SuggestFrame empty = SuggestFrame.empty("project1/chat-01", 1, "superior");
+        String p = SuggestPatchPrompt.build(empty, List.of(m(1, true, "hello")), 1).prompt();
+        String example = exampleAfter(p, "Example 1, a NEW topic");
+        System.out.println(example);
+        assertTrue(p.contains("The next new topic gets the number 1 in this frame"), "the number is told");
+        SuggestPatchPrompt.Parsed parsed = SuggestPatchPrompt.parse(filled(example));
+        assertTrue(parsed.dropped().isEmpty(), parsed.dropped().toString());
+        SuggestPatch patch = parsed.patch().orElseThrow();
+        assertEquals(null, patch.topics().get(0).topicId(), "a new topic is written without a topic_id");
+        assertEquals(null, patch.steps().get(0).seq(), "a new step is written without a seq");
+        SuggestFrame.Applied applied = empty.apply(patch, 1, 10L);
+        assertEquals(List.of(), applied.rejected());
+        assertEquals(1, applied.frame().topics().size());
+        assertEquals(1, applied.frame().topics().get(0).steps().size());
+        assertEquals(1, applied.frame().topics().get(0).terms().size());
+        assertFalse(p.contains("Example 2"), "an empty frame has nothing to update, so no update example");
+    }
+
+    @Test
+    void inAFrameWithTopicsTheNextNumberAndTheUpdateExampleUseTheNumbersOfThatFrame() {
+        // Topic 7 is dropped, so it does not show in the digest, but the next new topic still gets 8.
+        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "superior", "Rebuilding.", 2, 2, 5L,
+                List.of(new SuggestFrame.Topic(4, "Rename", "", "implement", null, "open", 2,
+                                List.of(new SuggestFrame.Step(3, "Move classes", "in-progress", "")), List.of()),
+                        new SuggestFrame.Topic(7, "Old idea", "", "design", null, "dropped", 1, List.of(), List.of())));
+        String p = SuggestPatchPrompt.build(f, List.of(m(3, true, "go on")), 3).prompt();
+        assertTrue(p.contains("The next new topic gets the number 8 in this frame"), p);
+
+        SuggestFrame.Applied added = f.apply(SuggestPatchPrompt.parse(filled(exampleAfter(p, "Example 1, a NEW topic")))
+                .patch().orElseThrow(), 3, 10L);
+        assertEquals(List.of(), added.rejected());
+        assertEquals(8, added.frame().topics().get(2).topicId());
+        assertEquals(1, added.frame().topics().get(2).steps().size());
+
+        String update = exampleAfter(p, "Example 2, a change to a topic that is ALREADY in the current work frame");
+        System.out.println(update);
+        assertTrue(update.contains("\"topic_id\": 4, \"seq\": 3"), "the numbers are the first topic's and its first step's: " + update);
+        SuggestFrame.Applied changed = f.apply(SuggestPatchPrompt.parse(filled(update)).patch().orElseThrow(), 3, 10L);
+        assertEquals(List.of(), changed.rejected());
+        assertEquals("done", changed.frame().topics().get(0).status());
+        assertEquals(2, changed.frame().topics().get(0).steps().size(), "the seq-3 step was updated, the one with no seq was added");
+    }
+
+    @Test
+    void theUpdateExampleOfATopicWithNoStepNamesNoSeq() {
+        SuggestFrame f = new SuggestFrame("project1/chat-01", 1, "superior", "x", 0, 1, 5L,
+                List.of(new SuggestFrame.Topic(1, "Rename", "", "implement", null, "open", 1, List.of(), List.of())));
+        String update = exampleAfter(SuggestPatchPrompt.build(f, List.of(m(1, true, "go")), 1).prompt(), "Example 2");
+        assertFalse(update.contains("seq"), update);
+        assertEquals(List.of(), f.apply(SuggestPatchPrompt.parse(filled(update)).patch().orElseThrow(), 1, 10L).rejected());
+    }
+
+    @Test
+    void theRulesSayPlainlyWhereTopicIdAndSeqAreWrittenAndWhatOverviewIs() {
+        String p = SuggestPatchPrompt.build(frame(2), List.of(m(3, true, "go")), 3).prompt();
+        assertTrue(p.contains("Write topic_id on a topic ONLY to update a topic that is in the current work frame. "
+                + "Never write topic_id on a new topic. Write seq on a step ONLY to update a step that is in the current "
+                + "work frame. Never write seq on a new step."), p);
+        assertTrue(p.contains("overview is the whole conversation in 1-2 sentences, not a summary of the new messages. "
+                + "Rewrite it with the new information, starting from the current overview."), p);
+        assertTrue(p.indexOf("Write topic_id on a topic ONLY") < p.indexOf("Write only what changed"),
+                "the rule comes near the top of the list");
+    }
+
     @Test
     void messagesAlreadyDigestedOrNotYetFinishedOrBlankAreNotRead() {
         SuggestPatchPrompt.Built b = SuggestPatchPrompt.build(frame(2),
