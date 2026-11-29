@@ -18,7 +18,7 @@ class SuggestPromptKeeperAnalyzeTest {
     private final HandDrivenModel model = new HandDrivenModel();
     private final Mailbox mailbox = new Mailbox();
     private final SuggestPromptKeeper keeper = new SuggestPromptKeeper("project1/chat-02", repo, turns, model, model,
-            () -> SuggestFrame.STANDALONE, () -> 1000L);
+            () -> SuggestRelation.NONE, () -> 1000L);
 
     SuggestPromptKeeperAnalyzeTest() {
         mailbox.bind(keeper);

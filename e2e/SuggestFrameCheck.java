@@ -23,8 +23,8 @@ import java.util.List;
  * <li>On the superior, after "Analyze conversation", the big picture lists the topics; topic, step and fixed question
  * lead to long instructions, and "Put in box" fills the input box, led by the preamble, without sending, with the view
  * still open.</li>
- * <li>An update that is running when the person leaves the view shows its progress ("Analyzing... 0 of 2 turns read",
- * button disabled) when they come back, also after a page reload, and ends with "Analyzed." No request is made while
+ * <li>An update that is running when the person leaves the view shows its progress ("Analyzing... 0 of 2 new turns read (N read before)",
+ * button disabled) when they come back, also after a page reload, and ends with "Analyzed. D turns read in all; 0 still unread." No request is made while
  * another view is shown.</li>
  * <li>The view follows the conversation shown in the centre pane.</li>
  * </ol>
@@ -233,6 +233,11 @@ public class SuggestFrameCheck {
             sup.click("#suggest-analyze-btn");
             waitStatus(sup, "Analyzing\u2026 0 of 2", 10000);
             check(sup.isDisabled("#suggest-analyze-btn"), "5. while it runs the button is disabled: " + status(sup));
+            // The turns read before this update are said apart from the ones it reads (design 340, "Update progress").
+            java.util.regex.Matcher before = java.util.regex.Pattern
+                    .compile("^Analyzing\u2026 0 of 2 new turns read \\((\\d+) read before\\)$").matcher(status(sup));
+            check(before.matches(), "5. the line says how many turns were read before this update: " + status(sup));
+            int readBefore = before.matches() ? Integer.parseInt(before.group(1)) : -1;
             shot(sup, "9-superior-analyzing-progress.png");
 
             pane(sup, "settings");
@@ -244,7 +249,8 @@ public class SuggestFrameCheck {
             pane(sup, "suggest");
             waitStatus(sup, "Analyzing", 5000);
             String back = status(sup);
-            check(back.equals("Analyzing\u2026 0 of 2 turns read") && sup.isDisabled("#suggest-analyze-btn"),
+            check(back.equals("Analyzing\u2026 0 of 2 new turns read (" + readBefore + " read before)")
+                    && sup.isDisabled("#suggest-analyze-btn"),
                     "5. back mid-run: the progress shows and the button is disabled: " + back);
             shot(sup, "10-superior-back-mid-run.png");
 
@@ -256,7 +262,8 @@ public class SuggestFrameCheck {
             check(sup.isDisabled("#suggest-analyze-btn"), "5. after a page reload the running update shows too: " + status(sup));
 
             waitStatus(sup, "Analyzed", 40000);
-            check(status(sup).equals("Analyzed. 0 turns still unread.") && !sup.isDisabled("#suggest-analyze-btn"),
+            check(status(sup).equals("Analyzed. " + (readBefore + 2) + " turns read in all; 0 still unread.")
+                    && !sup.isDisabled("#suggest-analyze-btn"),
                     "5. when it ends the line says Analyzed and the button is enabled: " + status(sup));
             shot(sup, "11-superior-analyzed-after-run.png");
 

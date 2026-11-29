@@ -21,12 +21,15 @@ public final class SuggestDigest {
     }
 
     /**
-     * @return {@code {"role", "overview", "topics": [...]}}; topics in {@code topic_id} order, none with status
-     *         {@code dropped}; {@code delegate_squad} only for a superior that has one set
+     * @param relation the conversation's place in the organization, read live by the caller; never stored in the frame
+     * @return {@code {"has_superior", "has_subordinates", "overview", "topics": [...]}}; topics in {@code topic_id}
+     *         order, none with status {@code dropped}; {@code delegate_squad} only when the conversation has
+     *         subordinates and the topic has one set
      */
-    public static String of(SuggestFrame frame) {
+    public static String of(SuggestFrame frame, SuggestRelation relation) {
         Map<String, Object> root = new LinkedHashMap<>();
-        root.put("role", frame.role());
+        root.put("has_superior", relation.hasSuperior());
+        root.put("has_subordinates", relation.hasSubordinates());
         root.put("overview", frame.overview());
         List<Object> topics = new ArrayList<>();
         frame.topics().stream()
@@ -39,7 +42,7 @@ public final class SuggestDigest {
                     m.put("summary", t.summary());
                     m.put("work_type", t.workType());
                     m.put("status", t.status());
-                    if (SuggestFrame.SUPERIOR.equals(frame.role()) && t.delegateSquad() != null) {
+                    if (relation.hasSubordinates() && t.delegateSquad() != null) {
                         m.put("delegate_squad", t.delegateSquad());
                     }
                     List<Object> steps = new ArrayList<>();

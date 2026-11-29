@@ -18,7 +18,7 @@ class SuggestPreambleTest {
     }
 
     private static SuggestFrame frame(List<SuggestFrame.Topic> topics) {
-        return new SuggestFrame("s", 1, "standalone", "overview", 5, 3, 1L, topics);
+        return new SuggestFrame("s", 1, "overview", 5, 3, 1L, topics);
     }
 
     private static final List<SuggestFrame.Step> STEPS = List.of(
@@ -54,10 +54,10 @@ class SuggestPreambleTest {
 
     @Test
     void anEmptyFrameOrOneWithNoOpenTopicGivesNothing() {
-        assertEquals("", SuggestPreamble.of(SuggestFrame.empty("s", 1, "standalone"), null));
-        assertEquals("", SuggestPreamble.of(SuggestFrame.empty("s", 1, "standalone"), 1));
+        assertEquals("", SuggestPreamble.of(SuggestFrame.empty("s", 1), null));
+        assertEquals("", SuggestPreamble.of(SuggestFrame.empty("s", 1), 1));
         assertEquals("", SuggestPreamble.of(frame(List.of(topic(1, "Done one", "write", "done", 1, STEPS))), 1));
-        assertEquals("", SuggestPreamble.of(new SuggestFrame("s", 1, "standalone", "only an overview", 1, 1, 1L,
+        assertEquals("", SuggestPreamble.of(new SuggestFrame("s", 1, "only an overview", 1, 1, 1L,
                 List.of()), null));
     }
 

@@ -72,7 +72,7 @@ public final class SuggestPatchPrompt {
      * @param newMessages  messages of finished turns, oldest first
      * @param finishedTurn the number of the last finished turn
      */
-    public static Built build(SuggestFrame frame, List<Message> newMessages, int finishedTurn) {
+    public static Built build(SuggestFrame frame, List<Message> newMessages, int finishedTurn, SuggestRelation relation) {
         List<Message> readable = new ArrayList<>();
         for (Message m : newMessages) {
             if (m.turn() > frame.digestedTurn() && m.turn() <= finishedTurn && m.text() != null
@@ -106,28 +106,104 @@ public final class SuggestPatchPrompt {
                 break;
             }
         }
-        return new Built(instructions(frame) + body, allTaken ? Math.max(finishedTurn, lastWhole) : lastWhole);
+        return new Built(instructions(frame, relation) + body, allTaken ? Math.max(finishedTurn, lastWhole) : lastWhole);
     }
 
-    private static String instructions(SuggestFrame frame) {
+    /**
+     * The number the next new topic of {@code frame} is given by {@link SuggestFrame#apply}: one more than the largest
+     * {@code topic_id}, dropped topics included. The steps and terms of a new topic in the same patch point to it by this
+     * number, so the request tells it instead of leaving the model to guess.
+     */
+    static int nextTopicId(SuggestFrame frame) {
+        return frame.topics().stream().mapToInt(SuggestFrame.Topic::topicId).max().orElse(0) + 1;
+    }
+
+    /** The example of a new topic: no {@code topic_id} on the topic, no {@code seq} on its step. */
+    private static String newTopicExample(int next) {
+        return "{\"overview\": \"The whole conversation in 1-2 sentences.\",\n"
+                + " \"topics\": [{\"title\": \"...\", \"summary\": \"...\", \"work_type\": \"implement\", \"status\": \"open\"}],\n"
+                + " \"steps\": [{\"topic_id\": " + next + ", \"title\": \"...\", \"progress\": \"in-progress\", \"note\": \"...\"}],\n"
+                + " \"terms\": [{\"topic_id\": " + next + ", \"term\": \"...\"}]}";
+    }
+
+    /**
+     * The example of a change to a topic that is already in the frame, with the numbers of the first topic and its first
+     * step; empty for a frame with no topic, which has nothing to update.
+     */
+    private static String updateExample(SuggestFrame frame) {
+        return updateExample(frame, nextTopicId(frame));
+    }
+
+    private static String updateExample(SuggestFrame frame, int next) {
+        if (frame.topics().isEmpty()) return "";
+        SuggestFrame.Topic t = frame.topics().get(0);
+        StringBuilder steps = new StringBuilder();
+        if (!t.steps().isEmpty()) {
+            steps.append("{\"topic_id\": ").append(t.topicId()).append(", \"seq\": ").append(t.steps().get(0).seq())
+                    .append(", \"progress\": \"done\"},\n         ");
+        }
+        steps.append("{\"topic_id\": ").append(t.topicId())
+                .append(", \"title\": \"...\", \"progress\": \"not-started\"}");
+        return "{\"topics\": [{\"topic_id\": " + t.topicId() + ", \"summary\": \"...\", \"status\": \"done\"},\n"
+                + "            {\"title\": \"...\", \"work_type\": \"verify\", \"status\": \"open\"}],\n"
+                + " \"steps\": [" + steps + ",\n"
+                + "         {\"topic_id\": " + next + ", \"title\": \"...\", \"progress\": \"not-started\"}],\n"
+                + " \"terms\": [{\"topic_id\": " + t.topicId() + ", \"term\": \"...\"}]}";
+    }
+
+    /**
+     * The numbers the code gives next, told to the model so that it never has to guess them. {@link SuggestFrame#apply}
+     * accepts a new topic or step with exactly these numbers, or with none, and nothing else.
+     */
+    static String announcedNumbers(SuggestFrame frame) {
+        int next = nextTopicId(frame);
+        StringBuilder b = new StringBuilder("- The numbers the code gives next. New topics get topic_id " + next + ", "
+                + (next + 1) + ", " + (next + 2) + " and so on, in the order you write them. The next new step of a "
+                + "topic gets the seq shown here:");
+        if (frame.topics().isEmpty()) {
+            b.append(" (no topic yet; the first step of a new topic is seq 1).");
+        } else {
+            for (SuggestFrame.Topic t : frame.topics()) {
+                b.append(" topic ").append(t.topicId()).append(" -> ").append(SuggestFrame.nextSeq(t.steps())).append(';');
+            }
+            b.append(" a new topic starts at seq 1.");
+        }
+        b.append(" Leaving the number out is always right; any other number is thrown away.\n");
+        return b.toString();
+    }
+
+    private static String instructions(SuggestFrame frame, SuggestRelation relation) {
+        int next = nextTopicId(frame);
+        String update = updateExample(frame);
         return "You keep a work frame of a conversation between a person and an AI assistant: the topics being worked on, "
                 + "their steps and the terms that came up. Below are the current work frame as JSON and the new messages. "
                 + "Reply with the changes the new messages make to the frame.\n\n"
-                + "Reply with ONLY a JSON object, no preamble and no code fence, in this form (every key is optional):\n"
-                + "{\"overview\": \"1-2 sentences\",\n"
-                + " \"topics\": [{\"topic_id\": 3, \"title\": \"...\", \"summary\": \"...\", \"work_type\": \"implement\", \"status\": \"open\"}],\n"
-                + " \"steps\": [{\"topic_id\": 3, \"seq\": 2, \"title\": \"...\", \"progress\": \"in-progress\", \"note\": \"...\"}],\n"
-                + " \"terms\": [{\"topic_id\": 3, \"term\": \"...\"}]}\n\n"
+                + "Reply with ONLY a JSON object, no preamble and no code fence. Every key is optional.\n\n"
+                + "Example 1, a NEW topic. The topic has no topic_id and its step has no seq, because the code numbers them. "
+                + "The next new topic gets the number " + next + " in this frame, so its steps and terms point to it with "
+                + "\"topic_id\": " + next + " (a second new topic gets " + (next + 1) + ", and so on, in the order you write them):\n"
+                + newTopicExample(next) + "\n\n"
+                + (update.isEmpty() ? ""
+                        : "Example 2, changes to a topic that is ALREADY in the current work frame (use the topic_id and seq "
+                                + "that the frame shows), together with a NEW topic (the second element of \"topics\", which has no "
+                                + "topic_id; the last step points to it by the number " + next + "):\n" + update + "\n\n")
                 + "Rules:\n"
-                + "- Write only what changed. Anything you leave out stays as it is. If nothing changed, reply {}.\n"
+                + "- Write topic_id on a topic ONLY to update a topic that is in the current work frame. Never write topic_id "
+                + "on a new topic. Write seq on a step ONLY to update a step that is in the current work frame. Never write "
+                + "seq on a new step. A step or a term always carries the topic_id of the topic it belongs to.\n"
+                + announcedNumbers(frame)
                 + "- A topic without topic_id is new and needs title and work_type. A topic with a topic_id of the frame "
                 + "is updated; write only the fields that change.\n"
                 + "- A step with the seq of an existing step updates it. A step without seq is added at the end and needs a title.\n"
+                + "- overview is the whole conversation in 1-2 sentences, not a summary of the new messages. Rewrite it with "
+                + "the new information, starting from the current overview. If the new messages do not change the whole "
+                + "picture, leave overview out.\n"
+                + "- Write only what changed. Anything you leave out stays as it is. If nothing changed, reply {}.\n"
                 + "- Nothing is deleted. To drop a topic, set its status to \"dropped\".\n"
                 + "- work_type is one of: investigate, design, implement, verify, operate, write.\n"
                 + "- status is one of: open, done, dropped.\n"
                 + "- progress is one of: not-started, in-progress, blocked, done.\n"
-                + "- Do not write role, delegate_squad or turn numbers; they are not yours to set.\n"
+                + "- Do not write has_superior, has_subordinates, delegate_squad or turn numbers; they are not yours to set.\n"
                 + "- Terms are words a reader may need explained; add only what came up in the new messages.\n"
                 + "- Limits (anything longer is thrown away, not cut): overview " + SuggestFrame.MAX_OVERVIEW
                 + " characters; title " + SuggestFrame.MAX_TITLE + "; summary " + SuggestFrame.MAX_SUMMARY
@@ -135,7 +211,7 @@ public final class SuggestPatchPrompt {
                 + SuggestFrame.MAX_OPEN_TOPICS + " open topics, " + SuggestFrame.MAX_STEPS_PER_TOPIC
                 + " steps and " + SuggestFrame.MAX_TERMS_PER_TOPIC + " terms per topic.\n"
                 + "- Write in the language the person has been using.\n\n"
-                + "Current work frame:\n" + SuggestDigest.of(frame) + "\n\n"
+                + "Current work frame:\n" + SuggestDigest.of(frame, relation) + "\n\n"
                 + "New messages:\n";
     }
 

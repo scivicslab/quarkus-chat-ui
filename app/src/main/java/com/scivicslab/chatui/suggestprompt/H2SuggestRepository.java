@@ -21,6 +21,12 @@ import java.util.Optional;
 @ApplicationScoped
 public class H2SuggestRepository implements SuggestRepository {
 
+    /**
+     * What the {@code role} column of {@code suggest_frame} is written with. The column stays, so no DDL runs on a live
+     * database, but nothing reads it: a conversation's place in the organization is read live ({@link SuggestRelation}).
+     */
+    static final String ROLE_PLACEHOLDER = "unused";
+
     private final javax.sql.DataSource dataSource;
 
     @Inject
@@ -79,22 +85,20 @@ public class H2SuggestRepository implements SuggestRepository {
         try (Connection c = dataSource.getConnection()) {
             int epoch = maxEpoch(c, squad);
             if (epoch == 0) return Optional.empty();
-            String role;
             String overview;
             int digested;
             int revision;
             long updatedAt;
-            try (PreparedStatement p = c.prepareStatement("SELECT role, overview, digested_turn, revision, updated_at "
+            try (PreparedStatement p = c.prepareStatement("SELECT overview, digested_turn, revision, updated_at "
                     + "FROM suggest_frame WHERE squad = ? AND epoch = ?")) {
                 p.setString(1, squad);
                 p.setInt(2, epoch);
                 try (ResultSet r = p.executeQuery()) {
                     if (!r.next()) return Optional.empty();
-                    role = r.getString(1);
-                    overview = r.getString(2);
-                    digested = r.getInt(3);
-                    revision = r.getInt(4);
-                    updatedAt = r.getLong(5);
+                    overview = r.getString(1);
+                    digested = r.getInt(2);
+                    revision = r.getInt(3);
+                    updatedAt = r.getLong(4);
                 }
             }
             List<SuggestFrame.Topic> topics = new ArrayList<>();
@@ -111,7 +115,7 @@ public class H2SuggestRepository implements SuggestRepository {
                     }
                 }
             }
-            return Optional.of(new SuggestFrame(squad, epoch, role, overview, digested, revision, updatedAt, topics));
+            return Optional.of(new SuggestFrame(squad, epoch, overview, digested, revision, updatedAt, topics));
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -161,7 +165,7 @@ public class H2SuggestRepository implements SuggestRepository {
                         + "digested_turn, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
                     p.setString(1, f.squad());
                     p.setInt(2, f.epoch());
-                    p.setString(3, f.role());
+                    p.setString(3, ROLE_PLACEHOLDER);
                     p.setString(4, f.overview());
                     p.setInt(5, f.digestedTurn());
                     p.setInt(6, f.revision());

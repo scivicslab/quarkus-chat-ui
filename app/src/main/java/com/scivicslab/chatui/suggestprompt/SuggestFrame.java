@@ -12,20 +12,14 @@ import java.util.Set;
  *
  * @param squad         the qualified name of the ConversationSquad actor
  * @param epoch         the generation; one more after every {@code /clear}
- * @param role          {@link #SUPERIOR}, {@link #SUBORDINATE} or {@link #STANDALONE}; decided by code
  * @param overview      one to two sentences; empty when none is recorded
  * @param digestedTurn  the last turn of the conversation read into this frame
  * @param revision      increases with every apply
  * @param updatedAt     milliseconds since the epoch of the last apply; 0 when never applied
  * @param topics        in {@code topicId} order
  */
-public record SuggestFrame(String squad, int epoch, String role, String overview, int digestedTurn, int revision,
+public record SuggestFrame(String squad, int epoch, String overview, int digestedTurn, int revision,
                            long updatedAt, List<Topic> topics) {
-
-    public static final String SUPERIOR = "superior";
-    public static final String SUBORDINATE = "subordinate";
-    public static final String STANDALONE = "standalone";
-    public static final Set<String> ROLES = Set.of(SUPERIOR, SUBORDINATE, STANDALONE);
 
     /** The {@code work_type} of a question every work type gets. */
     public static final String COMMON = "common";
@@ -72,13 +66,13 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
     }
 
     /** An empty frame: no topics, revision 0, nothing read yet. */
-    public static SuggestFrame empty(String squad, int epoch, String role) {
-        return new SuggestFrame(squad, epoch, role, "", 0, 0, 0L, List.of());
+    public static SuggestFrame empty(String squad, int epoch) {
+        return new SuggestFrame(squad, epoch, "", 0, 0, 0L, List.of());
     }
 
     /** @return the frame of the next generation: {@code epoch} one more, empty, revision and digested turn 0 */
-    public SuggestFrame nextEpoch(String newRole) {
-        return empty(squad, epoch + 1, newRole);
+    public SuggestFrame nextEpoch() {
+        return empty(squad, epoch + 1);
     }
 
     /** @return whether nothing is recorded: no overview and no topic */
@@ -90,7 +84,12 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
      * Applies a patch. Each element is checked alone; one that fails is left out and reported, the rest are applied.
      * {@code revision} goes up by one and {@code updatedAt} becomes {@code now} even if every element was left out.
      * {@code lastTurn} becomes {@code turn} for the topics the patch changed. {@code digestedTurn} is not moved.
-     * {@code role} and {@code delegateSquad} are not in a patch and stay as they are.
+     * {@code delegateSquad} is not in a patch and stay as they are.
+     *
+     * <p>The code allocates every number. A topic with no {@code topic_id} is new. A {@code topic_id} of the frame
+     * updates. A {@code topic_id} equal to the next number the prompt announced is a new topic too (once per number in a
+     * patch); any other unknown one is rejected. A step is new when it has no {@code seq} or the next {@code seq} of its
+     * topic, and nothing the model invents is accepted.
      */
     public Applied apply(SuggestPatch patch, int turn, long now) {
         SuggestPatch p = patch == null ? SuggestPatch.empty() : patch;
@@ -98,6 +97,8 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
         List<Topic> work = new ArrayList<>(topics);
         String newOverview = overview;
         Set<Integer> touched = new java.util.HashSet<>();
+        Set<Integer> announcedTopics = new java.util.HashSet<>();
+        Set<String> announcedSteps = new java.util.HashSet<>();
 
         if (p.overview() != null) {
             String why = textProblem(p.overview().strip(), MAX_OVERVIEW, true);
@@ -108,13 +109,24 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
         int index = 0;
         for (SuggestPatch.TopicPatch t : p.topics()) {
             String name = "topics[" + index++ + "]";
-            String why = t.topicId() == null ? addTopic(work, t, turn, touched) : updateTopic(work, t, touched);
+            String why;
+            if (t.topicId() == null) {
+                why = addTopic(work, t, turn, touched);
+            } else if (announcedTopics.contains(t.topicId())) {
+                why = "topic_id " + t.topicId() + " was already used by a new topic of this patch";
+            } else if (indexOf(work, t.topicId()) < 0 && t.topicId() == nextTopicId(work)) {
+                // The number the prompt announced for the next new topic: the code allocates it, the model only names it.
+                why = addTopic(work, t, turn, touched);
+                if (why == null) announcedTopics.add(t.topicId());
+            } else {
+                why = updateTopic(work, t, touched);
+            }
             if (why != null) rejected.add(new Rejected(name, why));
         }
         index = 0;
         for (SuggestPatch.StepPatch s : p.steps()) {
             String name = "steps[" + index++ + "]";
-            String why = upsertStep(work, s, touched);
+            String why = upsertStep(work, s, touched, announcedSteps);
             if (why != null) rejected.add(new Rejected(name, why));
         }
         index = 0;
@@ -132,7 +144,7 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
                     : t);
         }
         out.sort(Comparator.comparingInt(Topic::topicId));
-        return new Applied(new SuggestFrame(squad, epoch, role, newOverview, digestedTurn, revision + 1, now, out),
+        return new Applied(new SuggestFrame(squad, epoch, newOverview, digestedTurn, revision + 1, now, out),
                 List.copyOf(rejected));
     }
 
@@ -151,7 +163,7 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
         if (status.equals("open") && openCount(work) >= MAX_OPEN_TOPICS) {
             return "there are already " + MAX_OPEN_TOPICS + " open topics";
         }
-        int id = work.stream().mapToInt(Topic::topicId).max().orElse(0) + 1;
+        int id = nextTopicId(work);
         work.add(new Topic(id, title, summary, t.workType(), null, status, turn, List.of(), List.of()));
         touched.add(id);
         return null;
@@ -192,7 +204,8 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
         return null;
     }
 
-    private static String upsertStep(List<Topic> work, SuggestPatch.StepPatch s, Set<Integer> touched) {
+    private static String upsertStep(List<Topic> work, SuggestPatch.StepPatch s, Set<Integer> touched,
+                                     Set<String> announcedSteps) {
         if (s.topicId() == null) return "a step needs a topic_id";
         int at = indexOf(work, s.topicId());
         if (at < 0) return "no topic with topic_id " + s.topicId();
@@ -206,18 +219,32 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
             return "progress is not in the vocabulary: " + quote(s.progress());
         }
         List<Step> steps = new ArrayList<>(topic.steps());
-        if (s.seq() == null) {
+        Integer seqWritten = s.seq();
+        if (seqWritten != null) {
+            String key = topic.topicId() + ":" + seqWritten;
+            if (announcedSteps.contains(key)) {
+                return "topic " + s.topicId() + " already got a step with seq " + seqWritten + " in this patch";
+            }
+            final int written = seqWritten;
+            boolean exists = steps.stream().anyMatch(x -> x.seq() == written);
+            // The seq the prompt announced as the next one of the topic is a new step; any other unknown seq is not.
+            if (!exists && seqWritten == nextSeq(steps)) {
+                seqWritten = null;
+                announcedSteps.add(key);
+            }
+        }
+        if (seqWritten == null) {
             String title = strip(s.title());
             String why = textProblem(title, MAX_TITLE, false);
             if (why != null) return "a new step needs a title: " + why;
             if (steps.size() >= MAX_STEPS_PER_TOPIC) return "the topic already has " + MAX_STEPS_PER_TOPIC + " steps";
-            int seq = steps.stream().mapToInt(Step::seq).max().orElse(0) + 1;
+            int seq = nextSeq(steps);
             steps.add(new Step(seq, title, s.progress() == null ? "not-started" : s.progress(),
                     note == null ? "" : note));
         } else {
             int k = -1;
-            for (int i = 0; i < steps.size(); i++) if (steps.get(i).seq() == s.seq()) k = i;
-            if (k < 0) return "topic " + s.topicId() + " has no step with seq " + s.seq();
+            for (int i = 0; i < steps.size(); i++) if (steps.get(i).seq() == seqWritten) k = i;
+            if (k < 0) return "topic " + s.topicId() + " has no step with seq " + seqWritten;
             Step old = steps.get(k);
             String title = old.title();
             if (s.title() != null) {
@@ -252,6 +279,16 @@ public record SuggestFrame(String squad, int epoch, String role, String overview
                 topic.delegateSquad(), topic.status(), topic.lastTurn(), topic.steps(), terms));
         touched.add(topic.topicId());
         return null;
+    }
+
+    /** The number the next new topic gets: one more than the largest {@code topic_id}, dropped topics included. */
+    static int nextTopicId(List<Topic> work) {
+        return work.stream().mapToInt(Topic::topicId).max().orElse(0) + 1;
+    }
+
+    /** The number the next new step of a topic gets: one more than the largest {@code seq}. */
+    static int nextSeq(List<Step> steps) {
+        return steps.stream().mapToInt(Step::seq).max().orElse(0) + 1;
     }
 
     private static int indexOf(List<Topic> work, int topicId) {

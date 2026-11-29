@@ -17,7 +17,7 @@ class StagedSuggestionsTest {
     }
 
     private static SuggestFrame frame(SuggestFrame.Topic... topics) {
-        return new SuggestFrame("project1/chat-01", 1, "standalone", "", 0, 1, 1L, List.of(topics));
+        return new SuggestFrame("project1/chat-01", 1, "", 0, 1, 1L, List.of(topics));
     }
 
     private static final List<SuggestFrame.Step> TWO_STEPS = List.of(
