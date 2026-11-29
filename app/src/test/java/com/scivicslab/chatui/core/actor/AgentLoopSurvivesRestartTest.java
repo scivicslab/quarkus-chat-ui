@@ -29,20 +29,20 @@ class AgentLoopSurvivesRestartTest {
         try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("loop-file"))) {
             ChatUiActorSystem first = systems.start();
             assertEquals("02", first.createChat("project1"));
-            assertNull(first.setAgentLoopFile("project1", "02", "plain-text-loop.yaml"));
+            assertNull(first.setAgentLoopFile("project1", "02", "plain-text-no-context-loop.yaml"));
 
             ChatUiActorSystem second = systems.start();
-            assertEquals("plain-text-loop.yaml", second.getChatSession("project1", "02").getAgentLoopWorkflowFile());
-            assertEquals("plain-text-loop", loopName(second, "02"));
+            assertEquals("plain-text-no-context-loop.yaml", second.getChatSession("project1", "02").getAgentLoopWorkflowFile());
+            assertEquals("plain-text-no-context-loop", loopName(second, "02"));
         }
     }
 
     @Test
     void aLoopGivenAsYamlComesBack(@TempDir Path dir) throws Exception {
         String yaml;
-        try (InputStream in = AgentLoopSurvivesRestartTest.class.getResourceAsStream("/workflows/plain-text-loop.yaml")) {
+        try (InputStream in = AgentLoopSurvivesRestartTest.class.getResourceAsStream("/workflows/plain-text-no-context-loop.yaml")) {
             yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8)
-                    .replaceFirst("(?m)^name: plain-text-loop$", "name: loop-given-as-yaml");
+                    .replaceFirst("(?m)^name: plain-text-no-context-loop$", "name: loop-given-as-yaml");
         }
         try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("loop-yaml"))) {
             ChatUiActorSystem first = systems.start();
@@ -52,6 +52,47 @@ class AgentLoopSurvivesRestartTest {
 
             ChatUiActorSystem second = systems.start();
             assertEquals("loop-given-as-yaml", loopName(second, "02"), "the YAML put on it came back");
+        }
+    }
+
+    /**
+     * A conversation saved on an agent loop that no longer ships starts on the default loop with the default prompt
+     * construction instead of failing to come back.
+     */
+    @Test
+    void aLoopThatNoLongerShipsFallsBackToTheDefaultLoopAndPrompt(@TempDir Path dir) throws Exception {
+        try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("removed-loop"))) {
+            ChatUiActorSystem first = systems.start();
+            assertEquals("02", first.createChat("project1"));
+            first.getChatSession("project1", "02").recordAgentLoopDirect(ChatSession.AGENT_LOOP_FILE + "plain-text-loop.yaml");
+
+            ChatUiActorSystem second = systems.start();
+            ChatSessionIIAR back = second.getChatSession("project1", "02");
+            assertEquals("chat-session-agent-loop.yaml", back.getAgentLoopWorkflowFile());
+            assertEquals("chat-session-agent-loop", loopName(second, "02"));
+            assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW,
+                    back.asChatSessionRef().ask(ChatSession::getPromptWorkflowFile).get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    /** The same for a recorded loop given as YAML that names a prompt construction that no longer ships. */
+    @Test
+    void aLoopGivenAsYamlThatNamesARemovedPromptConstructionUsesTheDefaultPrompt(@TempDir Path dir) throws Exception {
+        String yaml;
+        try (InputStream in = AgentLoopSurvivesRestartTest.class.getResourceAsStream("/workflows/chat-session-agent-loop.yaml")) {
+            yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                    .replaceFirst("(?m)^name: chat-session-agent-loop$", "name: names-a-removed-prompt")
+                    + "\npromptWorkflow: prompt-construction-plain.yaml\n";
+        }
+        try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("removed-prompt"))) {
+            ChatUiActorSystem first = systems.start();
+            assertEquals("02", first.createChat("project1"));
+            first.getChatSession("project1", "02").recordAgentLoopDirect(ChatSession.AGENT_LOOP_YAML + yaml);
+
+            ChatUiActorSystem second = systems.start();
+            ChatSessionIIAR back = second.getChatSession("project1", "02");
+            assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW,
+                    back.asChatSessionRef().ask(ChatSession::getPromptWorkflowFile).get(5, TimeUnit.SECONDS));
         }
     }
 }

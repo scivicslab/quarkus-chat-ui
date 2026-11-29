@@ -24,20 +24,15 @@ class AgentLoopCatalogTest {
     @Test
     @DisplayName("同梱のループが、指定するプロンプト構築つきで並び、今のものに印が付く")
     void theBundledLoopsAreListedWithTheirPromptConstruction() {
-        List<AgentLoopCatalog.Loop> loops = AgentLoopCatalog.list("plain-text-loop.yaml");
+        List<AgentLoopCatalog.Loop> loops = AgentLoopCatalog.list("plain-text-no-context-loop.yaml");
 
-        AgentLoopCatalog.Loop plain = loops.stream().filter(l -> l.file().equals("plain-text-loop.yaml")).findFirst().orElseThrow();
-        assertEquals("prompt-construction-plain.yaml", plain.promptWorkflow());
+        AgentLoopCatalog.Loop plain = loops.stream().filter(l -> l.file().equals("plain-text-no-context-loop.yaml")).findFirst().orElseThrow();
+        assertEquals("prompt-construction-no-context.yaml", plain.promptWorkflow());
         assertTrue(plain.current());
 
         AgentLoopCatalog.Loop standard = loops.stream().filter(l -> l.file().equals("chat-session-agent-loop.yaml")).findFirst().orElseThrow();
         assertEquals("prompt-construction-default.yaml", standard.promptWorkflow());
         assertFalse(standard.current());
-
-        AgentLoopCatalog.Loop docRetrieval = loops.stream()
-                .filter(l -> l.file().equals("doc-retrieval-prompt-loop.yaml")).findFirst().orElseThrow();
-        assertEquals("prompt-construction-doc-retrieval.yaml", docRetrieval.promptWorkflow(),
-                "型2 is chosen by choosing a loop, since there is no other way to choose a prompt construction");
 
         assertEquals(1, loops.stream().filter(AgentLoopCatalog.Loop::current).count());
         assertFalse(loops.stream().anyMatch(l -> l.file().equals("polish.yaml")), "a workflow without a think state is not a loop");

@@ -86,14 +86,6 @@ class ChatSessionPromptWorkflowTest {
     }
 
     @Test
-    void plainWorkflow_sendsTheTurnsOwnTextAndNothingElse() {
-        RecordingProvider provider = runTurn("prompt-construction-plain.yaml", "hello");
-
-        assertEquals(List.of("hello"), provider.receivedPrompts,
-                "no tool instructions, tool descriptions, skill catalog or project instructions in front");
-    }
-
-    @Test
     void defaultWorkflow_sendsTheThreePartsOfTheOpeningTextThenTheTurnsText() {
         RecordingProvider provider = new RecordingProvider();
         IIActorSystem system = new IIActorSystem("chat-session-prompt-parts-test");

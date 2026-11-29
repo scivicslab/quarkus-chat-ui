@@ -22,7 +22,7 @@ public final class AgentLoopCatalog {
     /**
      * One selectable loop.
      *
-     * @param file           the file to give {@code POST .../agent-loop-workflow}, e.g. {@code plain-text-loop.yaml}
+     * @param file           the file to give {@code POST .../agent-loop-workflow}, e.g. {@code plain-text-no-context-loop.yaml}
      * @param title          the workflow's {@code name:}
      * @param description    the first line of its {@code description:}, or {@code ""}
      * @param promptWorkflow the prompt construction it names, or the default when it names none

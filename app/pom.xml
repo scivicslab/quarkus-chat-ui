@@ -103,7 +103,7 @@
       <artifactId>plugin-log-output</artifactId>
       <version>${turing-workflow-plugins.version}</version>
     </dependency>
-    <!-- Prompt construction (TurnResourceLimits/DocRetrievalAgentLoop): PromptBuilderActor keeps
+    <!-- Prompt construction (TurnResourceLimits): PromptBuilderActor keeps
          the constraints sent with every step in the workflow YAML rather than in Java, which is
          what lets one conversation run under a different set of constraints from another. -->
     <dependency>

@@ -258,8 +258,7 @@ class AskPersonEndsTheTurnTest {
 
     @Test
     void everyBundledAgentLoopEndsTheTurnAtAQuestion() {
-        for (String loop : List.of("chat-session-agent-loop.yaml", "plain-text-loop.yaml",
-                "plain-text-no-context-loop.yaml", "doc-retrieval-prompt-loop.yaml")) {
+        for (String loop : List.of("chat-session-agent-loop.yaml", "plain-text-no-context-loop.yaml")) {
             String yaml = resource("/workflows/" + loop);
             int action = yaml.indexOf("label: think-action");
             int asks = yaml.indexOf("label: think-asks-person");

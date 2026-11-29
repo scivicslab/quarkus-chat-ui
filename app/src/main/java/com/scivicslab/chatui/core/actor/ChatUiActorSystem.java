@@ -1693,8 +1693,7 @@ public class ChatUiActorSystem implements ConversationControls {
 
         // Prompt builder — a child of the ChatSession, so a prompt-construction sub-workflow (also
         // registered as a child of the ChatSession by Interpreter.call) reaches it as its own
-        // sibling and never touches another conversation's buffer
-        // (DocRetrievalAgentLoop_260830_oo01).
+        // sibling and never touches another conversation's buffer.
         PromptBuilderActor promptBuilder =
                 new PromptBuilderActor(chatSessionIIAR.getName() + ".promptBuilder", actorSystem);
         promptBuilder.setParentName(chatSessionIIAR.getName());
@@ -2279,7 +2278,13 @@ public class ChatUiActorSystem implements ConversationControls {
         try {
             if (entry.startsWith(ChatSession.AGENT_LOOP_FILE)) {
                 String error = session.setAgentLoopWorkflowFile(entry.substring(ChatSession.AGENT_LOOP_FILE.length()), false);
-                if (error != null) LOG.warning("Restoring the agent loop of " + conversationSquadName + ": " + error);
+                // A loop file that no longer ships (or whose prompt construction no longer ships) is refused by
+                // putAgentLoopWorkflowFile, which leaves the conversation on the loop it had: the default loop
+                // with the default prompt construction. Say so, since the recorded entry stays as it was.
+                if (error != null) {
+                    LOG.warning("Restoring the agent loop of " + conversationSquadName + ": " + error
+                            + "; the conversation stays on " + session.getAgentLoopWorkflowFile());
+                }
             } else if (entry.startsWith(ChatSession.AGENT_LOOP_YAML)) {
                 byte[] yaml = entry.substring(ChatSession.AGENT_LOOP_YAML.length()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 session.<Void>ask(i -> {

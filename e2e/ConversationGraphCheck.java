@@ -52,7 +52,7 @@ public class ConversationGraphCheck {
                 actions:
                   - actor: chats
                     method: setAgentLoop
-                    arguments: {chat: project1/chat-04, loop: plain-text-loop.yaml}
+                    arguments: {chat: project1/chat-04, loop: plain-text-no-context-loop.yaml}
               - states: ["2", "end"]
                 actions:
                   - {actor: this, method: finish, arguments: ["done"], execution: direct}
@@ -440,7 +440,7 @@ public class ConversationGraphCheck {
             check(tooltip(page, "project1/04").contains(": model-from-workflow"),
                     "the model a project workflow set on chat-04 came back: " + tooltip(page, "project1/04").replace('\n', '|'));
             String loops = rest("GET", "/api/projects/project1/chats/04/agent-loops", null);
-            check(loops.matches("(?s).*\\{\"file\":\"plain-text-loop\\.yaml\"[^}]*\"current\":true.*"),
+            check(loops.matches("(?s).*\\{\"file\":\"plain-text-no-context-loop\\.yaml\"[^}]*\"current\":true.*"),
                     "the agent loop a project workflow set on chat-04 came back as its current loop");
             String project = rest("GET", "/api/projects/project1", null);
             check(project.contains("\"workingDir\":\"" + WORKING_DIR + "\""),

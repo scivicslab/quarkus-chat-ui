@@ -24,13 +24,10 @@ class WorkflowKindTest {
     @Test
     @DisplayName("同梱の YAML を 3 種類に分ける")
     void theBundledFilesFallIntoThreeKinds() {
-        for (String loop : List.of("chat-session-agent-loop", "plain-text-loop", "plain-text-no-context-loop",
-                "doc-retrieval-prompt-loop", "babysitter-loop", "research-babysitter-loop")) {
+        for (String loop : List.of("chat-session-agent-loop", "plain-text-no-context-loop")) {
             assertEquals(WorkflowKind.AGENT_LOOP, kindOfBundled(loop), loop);
         }
-        for (String construction : List.of("prompt-construction-default", "prompt-construction-plain",
-                "prompt-construction-no-context", "prompt-construction-with-context",
-                "prompt-construction-doc-retrieval")) {
+        for (String construction : List.of("prompt-construction-default", "prompt-construction-no-context")) {
             assertEquals(WorkflowKind.PROMPT_CONSTRUCTION, kindOfBundled(construction), construction);
         }
         for (String job : List.of("fill-frame", "polish", "research")) {
@@ -46,8 +43,8 @@ class WorkflowKindTest {
 
         assertTrue(names.contains("fill-frame"), names.toString());
         assertTrue(names.contains("polish"), names.toString());
-        assertFalse(names.contains("plain-text-loop"), "an agent loop is not run as a job: " + names);
-        assertFalse(names.contains("prompt-construction-plain"), "a prompt construction is not run as a job: " + names);
+        assertFalse(names.contains("plain-text-no-context-loop"), "an agent loop is not run as a job: " + names);
+        assertFalse(names.contains("prompt-construction-no-context"), "a prompt construction is not run as a job: " + names);
     }
 
     @Test

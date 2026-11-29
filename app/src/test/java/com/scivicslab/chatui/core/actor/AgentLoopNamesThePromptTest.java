@@ -61,8 +61,8 @@ class AgentLoopNamesThePromptTest {
     @Test
     @DisplayName("ループが promptWorkflow を書いていれば、それが読み取られる")
     void aLoopThatNamesOne_isReadAsNamed() {
-        byte[] yaml = "name: x\npromptWorkflow: prompt-construction-plain.yaml\nsteps: []\n".getBytes(StandardCharsets.UTF_8);
-        assertEquals("prompt-construction-plain.yaml", ChatSessionIIAR.promptWorkflowNamedBy(yaml, "x"));
+        byte[] yaml = "name: x\npromptWorkflow: prompt-construction-no-context.yaml\nsteps: []\n".getBytes(StandardCharsets.UTF_8);
+        assertEquals("prompt-construction-no-context.yaml", ChatSessionIIAR.promptWorkflowNamedBy(yaml, "x"));
     }
 
     @Test
@@ -82,31 +82,12 @@ class AgentLoopNamesThePromptTest {
         ChatSessionIIAR iiar = conversation(new RecordingProvider());
         assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW, promptWorkflowOf(iiar));
 
-        assertNull(iiar.setAgentLoopWorkflowFile("plain-text-loop.yaml"));
-        assertEquals("prompt-construction-plain.yaml", promptWorkflowOf(iiar));
-
-        assertNull(iiar.setAgentLoopWorkflowFile("babysitter-loop.yaml"));
-        assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW, promptWorkflowOf(iiar),
-                "a loop that names none does not keep the earlier loop's prompt construction");
+        assertNull(iiar.setAgentLoopWorkflowFile("plain-text-no-context-loop.yaml"));
+        assertEquals("prompt-construction-no-context.yaml", promptWorkflowOf(iiar));
 
         assertNull(iiar.setAgentLoopWorkflowFile("chat-session-agent-loop.yaml"));
-        assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW, promptWorkflowOf(iiar));
-    }
-
-    @Test
-    @DisplayName("plain-text-loop を選んだ会話は、利用者の文だけをモデルへ送る")
-    void thePlainTextLoop_sendsOnlyTheUsersText() {
-        RecordingProvider provider = new RecordingProvider();
-        ChatSessionIIAR iiar = conversation(provider);
-        assertNull(iiar.setAgentLoopWorkflowFile("plain-text-loop.yaml"));
-
-        ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
-        chatRef.tellNow(c -> {
-            c.start("hello", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
-            c.runUntilEnd();
-        }).join();
-
-        assertEquals(List.of("hello"), provider.received);
+        assertEquals(ChatSession.DEFAULT_PROMPT_WORKFLOW, promptWorkflowOf(iiar),
+                "a loop that names none does not keep the earlier loop's prompt construction");
     }
 
     @Test

@@ -273,7 +273,7 @@ public class PlanRunner extends Interpreter {
     }
 
     /**
-     * Fallback step, for the same reason the babysitter workflows have one: a failed step would
+     * Fallback step: a failed step would
      * otherwise leave its state with no transition left to try, and whoever is waiting would wait
      * until their own timeout instead of being told what happened. Says what the last failed
      * transition answered.

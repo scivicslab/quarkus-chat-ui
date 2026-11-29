@@ -109,7 +109,7 @@ public class ChatSessionIIAR extends InterpreterIIAR {
      * Replaces this conversation's agent loop with another workflow, the same way the
      * {@code set_agent_loop} tool does — reset first, then read
      * ({@code WorkflowReloadReset_260828_oo01}). Used to select a variant from outside the
-     * conversation ({@code DocRetrievalAgentLoop_260830_oo01}).
+     * conversation.
      *
      * @param file classpath file name under {@code /workflows/}
      * @return {@code null} on success, or an {@code error: ...} string
@@ -402,15 +402,6 @@ public class ChatSessionIIAR extends InterpreterIIAR {
     /** @param messages the whole request messages for this turn's request, a JSON array whose last message is the user's */
     public record AppendMessagesArgs(@NotNull String messages) {}
 
-    /** @param request what to ask the worker to do */
-    public record RequestFromWorkerArgs(@NotNull String request) {}
-
-    /** @param criteria what to judge the worker's reply against */
-    public record JudgeResultArgs(@NotNull String criteria) {}
-
-    /** @param maxRetries how many redos this phase may ask for */
-    public record RetryLimitArgs(@NotNull Integer maxRetries) {}
-
     /**
      * @param args the prompt, and optionally the model to answer it with
      * @return the result key to poll {@code getResult} with
@@ -693,18 +684,6 @@ public class ChatSessionIIAR extends InterpreterIIAR {
     }
 
     /**
-     * The turn's own text, for a sub-workflow that wraps it in something else
-     * ({@code DocRetrievalAgentLoop_260830_oo01}); it arrives in the workflow's {@code ${result}}.
-     *
-     * @param arg unused
-     * @return the text
-     */
-    @Action("currentPromptText")
-    public ActionResult currentPromptTextAction(String arg) {
-        return chatSession().currentPromptText();
-    }
-
-    /**
      * The primitive any prompt-construction sub-workflow can call, more than once if it splits
      * one turn into several prompts.
      *
@@ -716,68 +695,6 @@ public class ChatSessionIIAR extends InterpreterIIAR {
         chatSession().appendConstructedPrompt(args.prompt());
         return new ActionResult(true, "");
     }
-
-    /**
-     * Entry point of a babysitter phase. What differs between phases is this argument, not the
-     * method name ({@code GenericBabysitterPhases_260829_oo01}).
-     *
-     * @param arg what to ask the worker to do
-     * @return success when the worker replied
-     */
-    @Action(value = "requestFromWorker", argsType = RequestFromWorkerArgs.class)
-    public ActionResult requestFromWorkerAction(RequestFromWorkerArgs args) {
-        return chatSession().requestFromWorker(args.request());
-    }
-
-    /**
-     * @param arg the criteria to judge the worker's reply against
-     * @return success when the reply meets them
-     */
-    @Action(value = "judgeResult", argsType = JudgeResultArgs.class)
-    public ActionResult judgeResultAction(JudgeResultArgs args) {
-        return chatSession().judgeResult(args.criteria());
-    }
-
-    /**
-     * @param arg this phase's redo budget
-     * @return success once the budget is spent
-     */
-    @Action(value = "retryLimitReached", argsType = RetryLimitArgs.class)
-    public ActionResult retryLimitReachedAction(RetryLimitArgs args) {
-        return chatSession().retryLimitReached(String.valueOf(args.maxRetries()));
-    }
-
-    /**
-     * The judging state's catch-all.
-     *
-     * @param arg unused
-     * @return always successful
-     */
-    @Action("judgeNeedsRedo")
-    public ActionResult judgeNeedsRedoAction(String arg) {
-        return chatSession().judgeNeedsRedo();
-    }
-
-    /**
-     * @param arg unused
-     * @return success when the worker replied to the redo request
-     */
-    @Action("requestRedo")
-    public ActionResult requestRedoAction(String arg) {
-        return chatSession().requestRedo();
-    }
-
-    /**
-     * Ends the turn with an explanation instead of leaving it stuck busy.
-     *
-     * @param arg unused
-     * @return always successful
-     */
-    @Action("reportCollaborationFailure")
-    public ActionResult reportCollaborationFailureAction(String arg) {
-        return chatSession().reportCollaborationFailure();
-    }
-
 
     /**
      * The first element of an action's {@code arguments}, or {@code ""} if it has none — the shape

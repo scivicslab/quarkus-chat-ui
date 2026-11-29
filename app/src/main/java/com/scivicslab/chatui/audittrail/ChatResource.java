@@ -529,7 +529,7 @@ public class ChatResource {
      * @param projectId owning project's id
      * @param chatId    conversation id within that project
      * @param file      classpath file name under {@code /workflows/}, e.g.
-     *                  {@code plain-text-loop.yaml}
+     *                  {@code plain-text-no-context-loop.yaml}
      * @return {@code {"type":"ok","agentLoop":...}}, or 400/404 with the reason
      */
     @POST

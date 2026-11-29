@@ -14,7 +14,7 @@ import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 public final class Chats {
 
     /**
-     * Long, for the same reason {@code ChatSession}'s babysitter phases use one: the conversation runs a whole turn
+     * Long: the conversation runs a whole turn
      * inside the call, and a turn that searches the web and reads what it found takes minutes
      * ({@code ChainedRolesInAPlan_260913_oo01}).
      */

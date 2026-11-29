@@ -2,7 +2,6 @@ name: plain-text-no-context-loop
 description: |
   The default agent loop for a conversation that only writes prose, and whose every question
   stands alone: each request carries the question and nothing else, not what was said before.
-  (plain-text-loop.yaml is the same with what was said before in the request.)
 
   ChatSession's own agent loop: (think -> act)* -> end, i.e. (stepExpectingAction -> runTool)*
   -> finish. See ChatSessionAgentLoop_260823_oo01.

@@ -100,7 +100,7 @@ public class ChatSession extends Interpreter {
      *  another ConversationSquad — distinct from {@link #watchdogName} (an unrelated, unported StallMonitor field). */
     private ActorRef<CallWatchdog> watchdogRef;
     /** This conversation's project's {@link RoleTable}, consulted (and updated) by the {@code set_collaborator}
-     *  tool and by babysitter-loop methods resolving a role (e.g. {@code "worker"}) to a chat id. */
+     *  tool and by the plan runner resolving a role (e.g. {@code "worker"}) to a chat id. */
     private ActorRef<RoleTable> roleTableRef;
     private ConversationControls conversationControls;
     /** The shared {@link SkillRegistry}, backing the {@code load_skill} tool and the skill catalog
@@ -544,28 +544,6 @@ public class ChatSession extends Interpreter {
      */
     private final com.scivicslab.pojoactor.core.ActorRef<ChatBoard> board =
             new com.scivicslab.pojoactor.core.ActorRef<>("chat-board", new ChatBoard());
-
-    // ---- Babysitter loop (BabysitterLoopWorkflowShape_260828_oo01, made phase-agnostic by
-    // GenericBabysitterPhases_260829_oo01) — per-turn, reset in start() ----
-    /** Redos allowed when the workflow names no number ({@code TurnResourceLimits_260830_oo01}). */
-    private static final int DEFAULT_REDO_LIMIT = 3;
-    /**
-     * How long a babysitter phase waits for its worker. Far above {@code AskChatTool}'s 60s default,
-     * because the worker runs its own multi-step agent loop (web searches, then writing) inside this
-     * one call — at 60s the wait would expire before the judging logic ever ran
-     * ({@code BabysitterRealisticE2eScenario_260828_oo01} "前提条件：内部タイムアウトの引き上げが必要").
-     */
-    private static final int WORKER_WAIT_TIMEOUT_SECONDS = 600;
-    /** The worker's latest reply — search results in one phase, a draft in another; one field serves both. */
-    private String lastWorkerReply;
-    /** Raw text of judgeResult's one LLM call, consumed (not re-queried) by judgeNeedsRedo. */
-    private String lastJudgment;
-    /** What to fix, taken from lastJudgment by judgeNeedsRedo, sent by requestRedo. */
-    private String redoNote;
-    /** Redos used in the current phase — reset by requestFromWorker, which every phase starts with. */
-    private int redoCount;
-    /** Set by requestFromWorker/requestRedo on failure; consumed by reportCollaborationFailure. */
-    private String lastCollaborationError;
 
     // ---- Prompt construction (ChatSessionPorting_260823_oo01 2-b-i) ----
     // stepExpectingAction() delegates building the text it sends to provider.sendPrompt() to a
@@ -1401,11 +1379,6 @@ public class ChatSession extends Interpreter {
         this.markupRetries = 0;
         this.markupText = null;
         this.requestMessagesToRestore = null;
-        this.lastWorkerReply = null;
-        this.lastJudgment = null;
-        this.redoNote = null;
-        this.redoCount = 0;
-        this.lastCollaborationError = null;
 
         emitter.accept(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), true));
         // transitionTo (not setCurrentState) also repositions the transition-scan cursor, so a
@@ -1532,17 +1505,8 @@ public class ChatSession extends Interpreter {
         appendConstructedPrompt(currentPromptText().getResult());
     }
 
-    /**
-     * The same text {@link #buildDefaultPrompt()} would queue, returned instead of queued
-     * ({@code DocRetrievalAgentLoop_260830_oo01}).
-     *
-     * <p>A prompt-construction sub-workflow that wraps this turn's text in something else — the
-     * constraints {@code PromptBuilderActor} puts under {@code [Constraints]}, for instance — needs
-     * the text as a value it can pass on, not as an entry already in the queue.</p>
-     *
-     * @return {@link ActionResult} carrying the turn's text, always successful
-     */
-    public ActionResult currentPromptText() {
+    /** The turn's text as {@link #buildDefaultPrompt()} queues it: the opening text on the first step, then the pending prompt. */
+    private ActionResult currentPromptText() {
         String opening = stepCount == 1 ? firstStepPrompt() : "";
         String text = opening.isEmpty() ? pendingPrompt : opening + "\n\n" + pendingPrompt;
         return new ActionResult(true, text == null ? "" : text);
@@ -3082,172 +3046,6 @@ public class ChatSession extends Interpreter {
         return new ActionResult(true, "finished");
     }
 
-    // ---- Babysitter loop (BabysitterLoopWorkflowShape_260828_oo01, made phase-agnostic by
-    // GenericBabysitterPhases_260829_oo01). Each phase is the same shape — ask the worker, judge
-    // the reply, redo it if the judgment says so — so what differs between phases (the instruction
-    // to send, the criteria to judge against) arrives as the action's YAML `arguments`, not baked
-    // into a method name. Every action runs execution: direct, for the same reason as the base
-    // agent loop (see chat-session-agent-loop.yaml's own note).
-
-    /**
-     * Entry point of a phase: resolves this conversation's {@code "worker"} collaborator via
-     * its project's {@link RoleTable} and sends it {@code instruction}. Resets the redo budget, so each
-     * phase gets its own (a phase that used up its redos does not starve the next one).
-     *
-     * @param instruction what to ask the worker to do in this phase
-     * @return {@link ActionResult} with {@code success=true} iff a worker was resolved and replied
-     */
-    public ActionResult requestFromWorker(String instruction) {
-        redoCount = 0;
-        redoNote = null;
-        RoleTable.Collaborator worker = resolveWorker();
-        if (worker == null) {
-            lastCollaborationError = "no collaborator with role 'worker' set for " + myChatName()
-                    + " (use set_collaborator first)";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        String workerChatId = worker.name();
-        String prompt = (instruction == null || instruction.isBlank()) ? pendingPrompt : instruction;
-        String reply = askWorker(worker, prompt);
-        recordWorkerRequestIo(workerChatId, prompt, reply);
-        if (reply == null || reply.startsWith("error:")) {
-            lastCollaborationError = reply != null ? reply : "no reply from worker";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        lastWorkerReply = reply;
-        return new ActionResult(true, "reply received");
-    }
-
-    /**
-     * One LLM call judging {@link #lastWorkerReply} against {@code criteria}. Does not finish the
-     * turn even when it accepts — reaching {@code "end"} is the state machine's job, so a phase
-     * that is accepted can simply move on to the next one.
-     *
-     * @param criteria what makes the reply good enough in this phase
-     * @return {@link ActionResult} with {@code success=true} iff the reply was judged acceptable
-     */
-    public ActionResult judgeResult(String criteria) {
-        lastJudgment = callJudgeLlm(criteria, lastWorkerReply);
-        boolean acceptable = lastJudgment.trim().toUpperCase(java.util.Locale.ROOT).startsWith("ACCEPT");
-        if (acceptable) finalAnswer = lastWorkerReply;
-        return new ActionResult(acceptable, acceptable ? "accepted" : "needs work");
-    }
-
-    /**
-     * Reached only once {@link #judgeResult} has just failed. Cheap check, no LLM call. On reaching
-     * the limit, keeps the best reply so far as the turn's answer for {@code finish()} to emit.
-     *
-     * @return {@link ActionResult} with {@code success=true} iff this phase's redo budget is exhausted
-     */
-    public ActionResult retryLimitReached(String limit) {
-        boolean reached = redoCount >= parsePositiveOr(limit, DEFAULT_REDO_LIMIT);
-        if (reached) finalAnswer = lastWorkerReply;
-        return new ActionResult(reached, reached ? "redo limit reached" : "budget remains");
-    }
-
-    /**
-     * Reached only once {@link #judgeResult} and {@link #retryLimitReached} have both just failed —
-     * always succeeds (the judge state's catch-all). Takes what to fix from the judgment already
-     * captured by {@link #judgeResult}; makes no LLM call of its own.
-     *
-     * @return {@link ActionResult} with {@code success=true} always
-     */
-    public ActionResult judgeNeedsRedo() {
-        redoNote = lastJudgment;
-        return new ActionResult(true, "redo requested");
-    }
-
-    /**
-     * Sends the judgment's specifics back to the worker. Re-resolves the {@code "worker"} role
-     * rather than reusing what {@link #requestFromWorker} found, so a mid-flow {@code
-     * set_collaborator} reassignment takes effect ({@code CollaborationGraph_260828_oo01}).
-     *
-     * @return {@link ActionResult} with {@code success=true} iff the worker replied
-     */
-    public ActionResult requestRedo() {
-        RoleTable.Collaborator worker = resolveWorker();
-        if (worker == null) {
-            lastCollaborationError = "no collaborator with role 'worker' set for " + myChatName()
-                    + " (use set_collaborator first)";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        String workerChatId = worker.name();
-        String prompt = "Please revise your previous answer to address this feedback:\n" + redoNote;
-        String reply = askWorker(worker, prompt);
-        recordWorkerRequestIo(workerChatId, prompt, reply);
-        if (reply == null || reply.startsWith("error:")) {
-            lastCollaborationError = reply != null ? reply : "no reply from worker";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        lastWorkerReply = reply;
-        redoCount++;
-        return new ActionResult(true, "revised reply received");
-    }
-
-    /**
-     * Fallback for every phase entry and redo state: reached only when {@link #requestFromWorker}
-     * or {@link #requestRedo} has just failed (no worker resolved, or it didn't reply). Without it
-     * those states would have no remaining transition to try and the turn would stay {@code busy}
-     * forever ({@code BabysitterLoopWorkflowShape_260828_oo01} 追記).
-     *
-     * @return {@link ActionResult} with {@code success=true} always
-     */
-    public ActionResult reportCollaborationFailure() {
-        finalAnswer = "(babysitter loop stopped: " + lastCollaborationError + ")";
-        finish();
-        return new ActionResult(true, "reported failure");
-    }
-
-    /** @return the last reply a worker gave this conversation's agent loop, or {@code null} */
-    public String lastWorkerReply() {
-        return lastWorkerReply;
-    }
-
-    /**
-     * Asks the worker and waits for its reply: on this instance as {@code ask_chat}'s plan path does, on another one over
-     * the remote path when the role names a node ({@code set_collaborator} with {@code node}).
-     */
-    private String askWorker(RoleTable.Collaborator worker, String prompt) {
-        return worker.node() == null
-                ? AskChatTool.askQualified(system, watchdogRef, myChatName(), worker.name(), prompt,
-                        WORKER_WAIT_TIMEOUT_SECONDS, nextRequestId())
-                : AskChatTool.askRemoteQualified(system, myChatName(), worker.node(), worker.name(), prompt,
-                        WORKER_WAIT_TIMEOUT_SECONDS, nextRequestId());
-    }
-
-    /** Resolves this ConversationSquad's {@code "worker"} collaborator via its project's {@link RoleTable}, or {@code null}. */
-    private RoleTable.Collaborator resolveWorker() {
-        if (roleTableRef == null) return null;
-        try {
-            return roleTableRef.ask(t -> t.collaboratorAt(myChatName(), "worker")).get(5, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "resolveWorker: role table lookup failed", e);
-            return null;
-        }
-    }
-
-    /**
-     * One-shot blocking LLM call judging {@code reply} against {@code criteria}: answers {@code
-     * ACCEPT} if it is good enough, or {@code REVISE: ...} otherwise. Streams to {@code turnEmitter} as
-     * "thinking" (same treatment as {@link #stepExpectingAction()}'s own LLM call).
-     */
-    private String callJudgeLlm(String criteria, String reply) {
-        String prompt = "Judge the text below against these criteria:\n" + criteria
-                + "\n\nIf it meets them as-is, reply with exactly:\nACCEPT\nOtherwise, reply "
-                + "with:\nREVISE: <a concise, specific description of what to fix>\n\nText:\n" + reply;
-        String verdict;
-        try {
-            verdict = callModelOnce(prompt, turnNoThink);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "Babysitter judge LLM call failed", e);
-            String failed = "REVISE: judge call failed: " + e.getMessage();
-            recordJudgeIo(prompt, failed);
-            return failed;
-        }
-        recordJudgeIo(prompt, verdict);
-        return verdict;
-    }
-
     /**
      * One blocking call to this conversation's model, whose streamed text is shown as "thinking" like the agent
      * loop's own calls.
@@ -3440,43 +3238,6 @@ public class ChatSession extends Interpreter {
         } catch (Exception e) {
             logger.log(Level.WARNING, "I/O log reminder decision record failed", e);
         }
-    }
-
-    /**
-     * Records one request to the worker as this turn's next tool step
-     * ({@code SupervisorTurnInTheRecord_260913_oo01}). Without it, a supervising turn wrote only
-     * its {@code turnN/conversation} row, so the turn appeared in no list and its trace could not
-     * be opened — the judgement that accepted the worker's text was in nobody's record.
-     *
-     * @param workerChatName the worker's full name, as the {@link RoleTable} holds it
-     * @param prompt         what was sent to it
-     * @param reply          what came back, or an {@code error:} line when nothing did
-     */
-    private void recordWorkerRequestIo(String workerChatName, String prompt, String reply) {
-        if (ioLog == null || ioSession < 0) return;
-        try {
-            stepCount++;
-            publishStatus();
-            String m = "TOOL: ask_worker\nINPUT:\n" + workerChatName + "\n" + prompt
-                    + "\nOBSERVATION:\n" + (reply == null ? "no reply from worker" : reply);
-            ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/tool", m);
-            logToConversationSquad("INFO", "turn" + ioTurnNo + "/step" + stepCount + "/tool: ask_worker "
-                    + workerChatName);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "I/O log worker request record failed", e);
-        }
-    }
-
-    /**
-     * Records the judging call as this turn's next LLM step, in the same form the agent loop's own
-     * calls use ({@code SupervisorTurnInTheRecord_260913_oo01}), so what was judged, against which
-     * criteria, and what the verdict was are read the same way as any other step.
-     */
-    private void recordJudgeIo(String prompt, String verdict) {
-        if (ioLog == null || ioSession < 0) return;
-        stepCount++;
-        publishStatus();
-        recordStepIo(prompt, verdict, null, List.of());
     }
 
     /**

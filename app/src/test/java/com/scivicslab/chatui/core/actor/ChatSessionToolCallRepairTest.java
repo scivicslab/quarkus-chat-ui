@@ -173,8 +173,7 @@ class ChatSessionToolCallRepairTest {
 
     @Test
     void everyLoopThatCallsTheModelHasTheRepairTransitionBeforeThinkFinal() throws Exception {
-        for (String loop : List.of("chat-session-agent-loop", "plain-text-loop", "plain-text-no-context-loop",
-                "doc-retrieval-prompt-loop")) {
+        for (String loop : List.of("chat-session-agent-loop", "plain-text-no-context-loop")) {
             try (java.io.InputStream in = getClass().getResourceAsStream("/workflows/" + loop + ".yaml")) {
                 String yaml = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 assertTrue(yaml.contains("method: repairBrokenCall"), loop);
