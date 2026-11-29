@@ -95,6 +95,19 @@ class IoLogHistoryTurnsIT {
     }
 
     @Test
+    void theRawRepliesOfTheWorkFrameAreNotTurns() {
+        long s = log.ensureSession(SQUAD);
+        finished(s, 1, "q1", "a1");
+        log.record(s, "agent", IoLogView.PROMPT_SUGGESTION_LABEL, "MODEL: m\n\nINPUT:\nthe instruction\n\nOUTPUT:\n{}");
+        finished(s, 2, "q2", "a2");
+
+        List<IoLogHistory.TurnRow> rows = history.readTurns(SQUAD, 0, 9);
+
+        assertEquals(List.of(1, 2), rows.stream().map(IoLogHistory.TurnRow::turn).toList());
+        assertEquals(List.of("q1", "q2"), rows.stream().map(IoLogHistory.TurnRow::question).toList());
+    }
+
+    @Test
     void aConversationWithNoSessionGivesNothingAndOpensNone() {
         assertTrue(history.readTurns(SQUAD, 0, 9).isEmpty());
         assertEquals(-1L, log.currentSessionId(SQUAD), "a read does not open a session");

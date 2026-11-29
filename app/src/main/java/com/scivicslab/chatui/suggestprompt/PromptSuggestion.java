@@ -171,7 +171,8 @@ public final class PromptSuggestion {
      * @param recent        the conversation's newest messages, oldest first
      * @param topic         the chosen topic
      * @param step          the chosen step, or {@code null} when none
-     * @param fixedQuestion the chosen fixed question with its placeholders filled in
+     * @param fixedQuestion the chosen fixed question with its placeholders filled in, or {@code null} when the person chose
+     *                      the step only (the three screens)
      */
     public static String followupPromptForFrame(List<Message> recent, SuggestFrame.Topic topic, SuggestFrame.Step step,
                                                 String fixedQuestion) {
@@ -180,10 +181,19 @@ public final class PromptSuggestion {
         sb.append("Below is the end of a conversation between a person and an AI assistant.\n")
           .append("The person has decided what to talk about next.\n")
           .append("Topic: ").append(topic.title()).append(" (").append(topic.workType()).append(")\n");
+        if (topic.summary() != null && !topic.summary().isBlank()) {
+            sb.append("About the topic: ").append(topic.summary()).append("\n");
+        }
         if (step != null) {
             sb.append("Step: ").append(step.seq()).append(" ").append(step.title()).append(" [").append(step.progress()).append("]\n");
+            if (step.note() != null && !step.note().isBlank()) sb.append("Note on the step: ").append(step.note()).append("\n");
         }
-        sb.append("What the person wants to ask about it: ").append(fixedQuestion).append("\n")
+        if (fixedQuestion == null) {
+            sb.append("The person has chosen this step and wants to give the next instruction about it.\n");
+        } else {
+            sb.append("What the person wants to ask about it: ").append(fixedQuestion).append("\n");
+        }
+        sb
           .append("Predict ").append(MIN_COUNT).append(" to ").append(MAX_COUNT)
           .append(" different instructions the person is likely to give next, taking that decision as made.\n")
           .append("Each instruction must be concrete and fairly long (two or three sentences): say what to do and include a reason, a constraint, ")

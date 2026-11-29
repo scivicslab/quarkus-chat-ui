@@ -268,10 +268,12 @@ public class ChatResource {
                                      Map<String, Object> body) {
         // The big-picture entry names the topic (and step) and the fixed question chosen.
         if (body != null && body.get("topicId") instanceof Number topic) {
-            if (!(body.get("questionText") instanceof String fixed) || fixed.isBlank()) {
-                return Response.status(400).entity(Map.of("type", "error", "message", "questionText is required")).build();
-            }
             Integer step = body.get("stepSeq") instanceof Number n ? n.intValue() : null;
+            // With no questionText the person chose the step only (the three screens), and the step is required.
+            String fixed = body.get("questionText") instanceof String f && !f.isBlank() ? f : null;
+            if (fixed == null && step == null) {
+                return Response.status(400).entity(Map.of("type", "error", "message", "questionText or stepSeq is required")).build();
+            }
             ChatUiActorSystem.PromptSuggestions p = actorSystem.suggestFollowupsOnFrame(projectId, chatId, topic.intValue(), step, fixed);
             if (p.kind() != ChatUiActorSystem.PromptSuggestions.Kind.DONE) return suggestionError(p);
             return Response.ok(Map.of("prompts", p.prompts(), "head", "",
