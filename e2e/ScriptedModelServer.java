@@ -57,6 +57,9 @@ import java.util.regex.Pattern;
  */
 public class ScriptedModelServer {
 
+    /** Set once the first update of a conversation holding REREAD-ONCE has been answered with {}. */
+    static volatile boolean rereadAnswered;
+
     static final ObjectMapper JSON = new ObjectMapper();
 
     static final String CALLS_A = """
@@ -260,6 +263,8 @@ public class ScriptedModelServer {
         }
         // Work frame update (SuggestPromptKeeper): two open topics, the first with two steps and a term, whatever the messages say.
         if (last.startsWith("You keep a work frame of a conversation")) {
+            // A frame that learned nothing the first time (SuggestFrameCheck, re-read): {} once, the usual patch after that.
+            if (last.contains("REREAD-ONCE") && !rereadAnswered) { rereadAnswered = true; return "{}"; }
             if (last.contains("SLOW-ANALYZE")) Thread.sleep(8_000);   // a long update, so a check can close and reopen the dialog mid-run
             return "{\"overview\":\"Rebuilding the connector in small steps.\","
                     + "\"topics\":[{\"title\":\"Rebuild the connector\",\"summary\":\"Rework the connector.\",\"work_type\":\"implement\",\"status\":\"open\"},"

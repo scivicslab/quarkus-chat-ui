@@ -82,7 +82,7 @@ public class SuggestPromptCheck {
 
             // A conversation with no assistant message: the view says so, and the input box is untouched.
             page.fill("#prompt-input", "KEEP-ME");
-            page.click("#suggest-last-btn");
+            page.evaluate("() => document.getElementById('suggest-last-btn').click()");   // hidden in the page (design 340); the code still works
             page.waitForSelector("#suggest-body .pp-error");
             String empty = page.textContent("#suggest-body");
             check(empty.contains("no assistant message"), "no message yet: the view gives the reason: " + empty);
@@ -94,7 +94,7 @@ public class SuggestPromptCheck {
             waitIdle();
             int sentBefore = sent.size();
             page.fill("#prompt-input", "TYPED-BEFORE");
-            page.click("#suggest-last-btn");
+            page.evaluate("() => document.getElementById('suggest-last-btn').click()");   // hidden in the page (design 340); the code still works
             page.waitForSelector("#suggest-body .pp-choice");
             check(page.locator("#suggest-body .pp-choice").count() == 3, "stage 1 lists the three choices");
             check(page.isDisabled("#suggest-body .pp-next"), "Next waits for a choice");
@@ -122,7 +122,7 @@ public class SuggestPromptCheck {
             page.fill("#prompt-input", "ASK-OPEN anything left?");
             page.click("#send-btn");
             waitIdle();
-            page.click("#suggest-last-btn");
+            page.evaluate("() => document.getElementById('suggest-last-btn').click()");   // hidden in the page (design 340); the code still works
             page.waitForSelector("#suggest-body .pp-text");
             check(page.locator("#suggest-body .pp-choice").count() == 0, "no choice stage when the question has no choices");
             String first = page.locator("#suggest-body .pp-text").first().textContent();
@@ -133,7 +133,7 @@ public class SuggestPromptCheck {
             page.click("#send-btn");
             waitIdle();
             page.fill("#prompt-input", "KEEP-ME-TOO");
-            page.click("#suggest-last-btn");
+            page.evaluate("() => document.getElementById('suggest-last-btn').click()");   // hidden in the page (design 340); the code still works
             page.waitForSelector("#suggest-body .pp-error");
             String bad = page.textContent("#suggest-body");
             check(bad.contains("did not say what the assistant asked"), "unreadable stage 1: the view gives the reason: " + bad);
@@ -145,7 +145,7 @@ public class SuggestPromptCheck {
             page.click("#send-btn");
             waitIdle();
             page.fill("#prompt-input", "KEEP-ME-THREE");
-            page.click("#suggest-last-btn");
+            page.evaluate("() => document.getElementById('suggest-last-btn').click()");   // hidden in the page (design 340); the code still works
             page.waitForSelector("#suggest-body .pp-error");
             String bad2 = page.textContent("#suggest-body");
             check(bad2.contains("usable prompts") || bad2.contains("no answer"), "unreadable stage 2: the view gives the reason: " + bad2);
