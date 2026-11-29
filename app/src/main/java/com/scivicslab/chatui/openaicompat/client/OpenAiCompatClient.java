@@ -312,6 +312,17 @@ public class OpenAiCompatClient {
                              int maxTokens, List<ToolDefinition> tools, StreamCallback callback,
                              java.util.function.Consumer<String> requestBodyListener, boolean noToolCalls,
                              CancelScope scope) {
+        return sendPrompt(model, history, noThink, maxTokens, tools, callback, requestBodyListener, noToolCalls, scope, null);
+    }
+
+    /**
+     * As above; a {@code prefill} that is not empty is sent as the last {@code assistant} message, and the server
+     * continues it (the reply is only what follows it).
+     */
+    public String sendPrompt(String model, List<ChatMessage> history, boolean noThink,
+                             int maxTokens, List<ToolDefinition> tools, StreamCallback callback,
+                             java.util.function.Consumer<String> requestBodyListener, boolean noToolCalls,
+                             CancelScope scope, String prefill) {
         long startTime = System.currentTimeMillis();
         // What the turn's cancel completes; the request is ended from it, wherever the request is.
         CompletableFuture<Void> stop = new CompletableFuture<>();
@@ -322,7 +333,7 @@ public class OpenAiCompatClient {
         }
         try {
             String requestBody = buildRequestBody(model, history, noThink, maxTokens, true,
-                    tools, learned.ask(l -> l.temperature), noToolCalls);
+                    tools, learned.ask(l -> l.temperature), noToolCalls, prefill);
             if (requestBodyListener != null) requestBodyListener.accept(requestBody);
             HttpResponse<Stream<String>> response = sendWithRetry(requestBody, stop);
 
@@ -539,6 +550,17 @@ public class OpenAiCompatClient {
                                    boolean noThink, int maxTokens,
                                    boolean stream, List<ToolDefinition> tools,
                                    Double temperature, boolean noToolCalls) {
+        return buildRequestBody(model, messages, noThink, maxTokens, stream, tools, temperature, noToolCalls, null);
+    }
+
+    /**
+     * As above; a {@code prefill} that is not empty is added as the last {@code assistant} message, with
+     * {@code continue_final_message} so that the server goes on from it instead of starting a new message.
+     */
+    static String buildRequestBody(String model, List<ChatMessage> messages,
+                                   boolean noThink, int maxTokens,
+                                   boolean stream, List<ToolDefinition> tools,
+                                   Double temperature, boolean noToolCalls, String prefill) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\"model\":\"").append(escapeJson(model))
           .append("\",\"stream\":").append(stream).append(",");
@@ -606,6 +628,12 @@ public class OpenAiCompatClient {
                     sb.append("\"content\":\"").append(escapeJson(s.content())).append("\"");
             }
             sb.append("}");
+        }
+        if (prefill != null && !prefill.isEmpty()) {
+            if (!messages.isEmpty()) sb.append(",");
+            sb.append("{\"role\":\"assistant\",\"content\":\"").append(escapeJson(prefill)).append("\"}");
+            sb.append("],\"continue_final_message\":true,\"add_generation_prompt\":false}");
+            return sb.toString();
         }
         sb.append("]}");
         return sb.toString();

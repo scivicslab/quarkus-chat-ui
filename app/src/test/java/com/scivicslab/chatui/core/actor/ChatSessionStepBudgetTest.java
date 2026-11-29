@@ -133,7 +133,7 @@ class ChatSessionStepBudgetTest {
 
         assertEquals(6, o.provider().prompts.size(), "five steps, then the one request for an answer in text");
         assertEquals(List.of(false, false, false, false, false, true), o.provider().textOnly);
-        assertTrue(o.provider().prompts.get(5).contains("You reached the step limit of 5; say what you found and what is left."),
+        assertTrue(o.provider().prompts.get(5).contains("You reached the step limit of 5. Do not call any tool and do not write a tool call."),
                 o.provider().prompts.get(5));
         assertEquals("Found nothing; the files are missing.", o.answer());
         assertEquals("[ended: step-limit; model calls: 6; tool calls: 5]", o.ending());
@@ -143,9 +143,9 @@ class ChatSessionStepBudgetTest {
     void ifTheLastRequestReturnsNoTextTheTurnEndsWithTheErrorText() {
         Outcome o = runTurn(alwaysCalls(""), 5, 0, null);
 
-        assertEquals(6, o.provider().prompts.size(), "an empty answer is not retried");
+        assertEquals(7, o.provider().prompts.size(), "an empty answer is asked for once more, and only once");
         assertEquals("The step limit of 5 was reached and the model gave no answer", o.answer());
-        assertEquals("[ended: step-limit; model calls: 6; tool calls: 5]", o.ending());
+        assertEquals("[ended: step-limit; model calls: 7; tool calls: 5]", o.ending());
     }
 
     @Test
@@ -170,7 +170,7 @@ class ChatSessionStepBudgetTest {
         // Starts at 0; after three requests it is 12 minutes, past 10, so the fourth request is the last.
         assertEquals(4, provider.prompts.size());
         assertEquals(List.of(false, false, false, true), provider.textOnly);
-        assertTrue(provider.prompts.get(3).contains("You reached the time limit of 10 minutes; say what you found and what is left."),
+        assertTrue(provider.prompts.get(3).contains("The time is up: you reached the time limit of 10 minutes. Do not call any tool and do not write a tool call."),
                 provider.prompts.get(3));
         assertEquals("So far I read three files.", o.answer());
         assertEquals("[ended: time-limit; model calls: 4; tool calls: 3]", o.ending());
@@ -271,7 +271,8 @@ class ChatSessionStepBudgetTest {
                 (n, textOnly) -> textOnly ? "Summary." : call(n), () -> clock.addAndGet(4 * 60_000L));
         runTurn(provider, 100, 10, clock);
         assertTrue(provider.prompts.get(3).contains(
-                "You reached the time limit of 10 minutes; say what you found and what is left. Answer in plain text now."),
+                "The time is up: you reached the time limit of 10 minutes. Do not call any tool and do not write a tool call."
+                        + " Write your report now as plain text, starting with \"Report:\", saying what you found and what is left."),
                 provider.prompts.get(3));
     }
 
@@ -282,7 +283,7 @@ class ChatSessionStepBudgetTest {
                 (n, textOnly) -> n == 1 ? "I found the config file.\n" + call(n) : textOnly ? "" : call(n), () -> {});
         Outcome o = runTurn(provider, 5, 0, null);
         assertEquals("I found the config file.", o.answer());
-        assertEquals("[ended: step-limit; model calls: 6; tool calls: 5]", o.ending());
+        assertEquals("[ended: step-limit; model calls: 7; tool calls: 5]", o.ending());
     }
 
     @Test
