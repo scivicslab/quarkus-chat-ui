@@ -102,13 +102,6 @@ public class ViewToggleCheck {
         if (!existing.contains("03")) {
             rest("POST", "/api/projects/project1/chats", null);
             rest("POST", "/api/projects/project1/chats", null);
-            String job = rest("POST", "/api/projects/project1/jobs", "{\"workflow\":\"parallel-workers-plan\"}");
-            System.out.println("job: " + job);
-            for (int i = 0; i < 240; i++) {
-                String j = rest("GET", "/api/projects/project1/jobs/job-01", null);
-                if (j.contains("FINISHED") || j.contains("STOPPED") || j.contains("FAILED")) { System.out.println("job end: " + j.substring(0, Math.min(200, j.length()))); break; }
-                Thread.sleep(500);
-            }
             waitIdle("02");
             // A turn from the REST API (not the screen), on chat-02.
             rest("POST", "/api/projects/project1/chats/02/chat", "{\"text\":\"API turn: reply with the single word OK.\"}");

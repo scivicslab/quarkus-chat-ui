@@ -35,6 +35,6 @@ class AgentLoopCatalogTest {
         assertFalse(standard.current());
 
         assertEquals(1, loops.stream().filter(AgentLoopCatalog.Loop::current).count());
-        assertFalse(loops.stream().anyMatch(l -> l.file().equals("polish.yaml")), "a workflow without a think state is not a loop");
+        assertFalse(loops.stream().anyMatch(l -> l.file().equals("remove-actors.yaml")), "a workflow without a think state is not a loop");
     }
 }

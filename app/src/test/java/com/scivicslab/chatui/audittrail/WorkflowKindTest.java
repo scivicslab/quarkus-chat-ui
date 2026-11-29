@@ -30,7 +30,7 @@ class WorkflowKindTest {
         for (String construction : List.of("prompt-construction-default", "prompt-construction-no-context")) {
             assertEquals(WorkflowKind.PROMPT_CONSTRUCTION, kindOfBundled(construction), construction);
         }
-        for (String job : List.of("fill-frame", "polish", "research")) {
+        for (String job : List.of("remove-actors", "build-team")) {
             assertEquals(WorkflowKind.PROJECT_WORKFLOW, kindOfBundled(job), job);
         }
     }
@@ -41,8 +41,8 @@ class WorkflowKindTest {
         List<String> names = new ProjectWorkflowCatalog(null).listJobs("").stream()
                 .map(ProjectWorkflowCatalog.Entry::name).toList();
 
-        assertTrue(names.contains("fill-frame"), names.toString());
-        assertTrue(names.contains("polish"), names.toString());
+        assertTrue(names.contains("remove-actors"), names.toString());
+        assertTrue(names.contains("build-team"), names.toString());
         assertFalse(names.contains("plain-text-no-context-loop"), "an agent loop is not run as a job: " + names);
         assertFalse(names.contains("prompt-construction-no-context"), "a prompt construction is not run as a job: " + names);
     }
