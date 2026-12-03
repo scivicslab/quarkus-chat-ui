@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.scivicslab.pojoactor.core.ManagedThreadPool;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -56,8 +57,9 @@ class ParallelCallsTest {
         return result;
     }
 
-    private static StateOwner<ToolPermits> permits(int n) {
-        return new StateOwner<>("test-permits", new ToolPermits(n));
+    /** The pool of calls that may run at once in the whole process, as the managed pool the production code shares. */
+    private static ManagedThreadPool permits(int n) {
+        return new ManagedThreadPool(n);
     }
 
     @Test
@@ -147,7 +149,7 @@ class ParallelCallsTest {
 
     @Test
     void theCountAcrossResponsesHoldsToo() throws Exception {
-        StateOwner<ToolPermits> shared = permits(8);
+        ManagedThreadPool shared = permits(8);
         AtomicInteger now = new AtomicInteger();
         AtomicInteger most = new AtomicInteger();
         List<Call<Integer>> calls = new ArrayList<>();
@@ -166,7 +168,7 @@ class ParallelCallsTest {
 
         assertEquals(8, most.get(), "three responses of eight calls: still eight at once in all");
         Thread.sleep(200);
-        assertEquals(8, shared.ask(ToolPermits::free), "every permit is given back");
+        assertEquals(0, shared.getActiveCount(), "every pool thread is free again");
     }
 
     @Test
@@ -176,7 +178,7 @@ class ParallelCallsTest {
         CountDownLatch hold = new CountDownLatch(1);
         List<Call<Integer>> calls = new ArrayList<>();
         for (int i = 0; i < 20; i++) calls.add(() -> { started.incrementAndGet(); hold.await(10, TimeUnit.SECONDS); return 1; });
-        StateOwner<ToolPermits> shared = permits(8);
+        ManagedThreadPool shared = permits(8);
         CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(calls, 8, shared, scope));
         Thread.sleep(400);
         long cancelledAt = System.nanoTime();
@@ -190,7 +192,7 @@ class ParallelCallsTest {
         assertEquals(8, started.get(), "no call began after the cancel");
         hold.countDown();
         Thread.sleep(400);
-        assertEquals(8, shared.ask(ToolPermits::free), "the permits of the abandoned calls come back when they end");
+        assertEquals(0, shared.getActiveCount(), "the threads of the abandoned calls come back when they end");
     }
 
     @Test

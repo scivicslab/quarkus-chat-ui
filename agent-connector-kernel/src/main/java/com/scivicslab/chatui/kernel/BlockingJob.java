@@ -37,22 +37,22 @@ public final class BlockingJob<R> {
         R run() throws Exception;
     }
 
-    /** The plain object the actor wraps: the work and the future that reports its end. */
+    /** The plain object the actor wraps: the work, and what ends it from outside. */
     private static final class Work<R> {
         private final Body<R> body;
         private final Runnable canceller;
-        private final CompletableFuture<R> done = new CompletableFuture<>();
 
         Work(Body<R> body, Runnable canceller) {
             this.body = body;
             this.canceller = canceller;
         }
 
-        void run() {
+        /** Runs the work; what it throws leaves as it is, so the job's future fails with the work's own exception. */
+        R run() {
             try {
-                done.complete(body.run());
-            } catch (Throwable t) {
-                done.completeExceptionally(t);
+                return body.run();
+            } catch (Exception e) {
+                throw BlockingJob.<RuntimeException>rethrow(e);
             }
         }
 
@@ -62,15 +62,14 @@ public final class BlockingJob<R> {
     }
 
     private final ActorRef<Work<R>> owner;
-    private final Work<R> work;
+    private final CompletableFuture<R> result;
 
     private BlockingJob(String name, Body<R> body, Runnable canceller) {
-        this.work = new Work<>(body, canceller);
-        this.owner = new ActorRef<>(name, work);
-        // The owner is closed as the work ends. The future completes inside the actor's own message
-        // (close does not wait for its own message), or at once when the work failed before it began.
-        work.done.whenComplete((value, failure) -> owner.close());
-        owner.tell(Work::run);
+        this.owner = new ActorRef<>(name, new Work<>(body, canceller));
+        // The future is the one the owner's own ask returns: it completes with the work's value, or fails with what the
+        // work threw. The owner is closed as the work ends.
+        this.result = owner.ask(Work::run);
+        result.whenComplete((value, failure) -> owner.close());
     }
 
     /**
@@ -91,7 +90,7 @@ public final class BlockingJob<R> {
      *         actor closes, so a caller that waits on it sees the end of the work
      */
     public CompletableFuture<R> result() {
-        return work.done;
+        return result;
     }
 
     /**
@@ -99,12 +98,17 @@ public final class BlockingJob<R> {
      * has already ended ignores this.
      */
     public void cancel() {
-        if (work.done.isDone()) return;
+        if (result.isDone()) return;
         owner.tellNow(Work::cancel).exceptionally(failure -> null);
     }
 
     /** @return whether the job's actor still runs; false once the work has ended */
     boolean ownerAlive() {
         return owner.isAlive();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T rethrow(Throwable t) throws T {
+        throw (T) t;
     }
 }
