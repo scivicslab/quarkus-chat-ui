@@ -3,12 +3,8 @@ package com.scivicslab.chatui.kernel;
 import com.scivicslab.pojoactor.core.ActorClosedException;
 import com.scivicslab.pojoactor.core.ActorRef;
 
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -53,32 +49,71 @@ public final class StateOwner<S> implements AutoCloseable {
         owner.tell(change).exceptionally(e -> null);
     }
 
+    /** The reading side of one {@link #poll}: an actor's plain state that the queue's owner tells the outcome of the wait. */
+    private static final class Reading<E> {
+        E event;
+        boolean arrived;
+        boolean cancelled;
+
+        void arrive(E e) {
+            event = e;
+            arrived = true;
+        }
+
+        void cancel() {
+            cancelled = true;
+        }
+    }
+
+    /** How long the caller of {@link #poll} sleeps between two looks at its reader. */
+    private static final long LOOK_EVERY_MILLIS = 2;
+
     /**
-     * Waits for the next event of a queue the state holds, at most {@code timeoutMillis}. The wait is on a future outside the
-     * owner, so the owner stays free to take the next message.
+     * Waits for the next event of a queue the state holds, at most {@code timeoutMillis}. The reader is an actor of its own
+     * that the queue tells the event; the owner stays free to take the next message. This is a synchronous boundary: the
+     * caller's thread looks at its reader (one {@code ask}) until the reader is told something or the time is out.
      *
      * @return the event, or {@code null} when none arrived in time
      * @throws InterruptedException when the caller is interrupted, or the wait was cancelled with {@link EventQueue#cancelWaiting()}
      */
     public <E> E poll(Function<S, EventQueue<E>> queue, long timeoutMillis) throws InterruptedException {
-        CompletableFuture<E> reader = ask(s -> queue.apply(s).take());
+        ActorRef<Reading<E>> reader = new ActorRef<>("poll-reader", new Reading<>());
+        boolean interrupted = false;
         try {
-            return reader.get(timeoutMillis, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            return ask(s -> queue.apply(s).abandon(reader));
-        } catch (CancellationException e) {
-            throw new InterruptedException("the wait was cancelled");
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof CancellationException) throw new InterruptedException("the wait was cancelled");
-            throw new IllegalStateException(e.getCause());
-        } catch (InterruptedException e) {
-            // An event the owner handed to this reader just before the interrupt is not dropped: it is returned, and the
-            // interrupt is kept for the caller's next wait.
-            E arrived = ask(s -> queue.apply(s).abandon(reader));
-            if (arrived == null) throw e;
-            Thread.currentThread().interrupt();
-            return arrived;
+            long ticket = ask(s -> queue.apply(s).take(reader, Reading::arrive, Reading::cancel));
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            try {
+                while (true) {
+                    Reading<E> seen = reader.ask(r -> r.arrived || r.cancelled ? r : null).join();
+                    if (seen != null) return outcome(seen);
+                    if (System.nanoTime() - deadline >= 0) break;
+                    Thread.sleep(LOOK_EVERY_MILLIS);
+                }
+            } catch (InterruptedException e) {
+                // An event the queue told this reader just before the interrupt is not dropped: it is returned, and the
+                // interrupt is kept for the caller's next wait.
+                Reading<E> last = settle(queue, ticket, reader);
+                if (!last.arrived) throw e;
+                interrupted = true;
+                return last.event;
+            }
+            return outcome(settle(queue, ticket, reader));
+        } finally {
+            reader.close();
+            if (interrupted) Thread.currentThread().interrupt();
         }
+    }
+
+    /** Takes the reader off the queue, then reads what the queue told it before that: its tell was queued ahead of this ask. */
+    private <E> Reading<E> settle(Function<S, EventQueue<E>> queue, long ticket, ActorRef<Reading<E>> reader) {
+        run(s -> queue.apply(s).abandon(ticket));
+        return reader.ask(r -> r).join();
+    }
+
+    private static <E> E outcome(Reading<E> reading) throws InterruptedException {
+        if (reading.arrived) return reading.event;
+        if (reading.cancelled) throw new InterruptedException("the wait was cancelled");
+        return null;
     }
 
     /** @return whether the owner still runs */
