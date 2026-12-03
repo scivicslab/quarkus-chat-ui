@@ -102,7 +102,7 @@ class ChatSessionCutOffTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("write a long document", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
+            c.start("write a long document", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return emitted;

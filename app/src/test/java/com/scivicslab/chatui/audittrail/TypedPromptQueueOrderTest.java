@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.audittrail;
 
+import com.scivicslab.chatui.core.actor.TurnEnd;
 import com.scivicslab.chatui.core.actor.ChatSession;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
 import com.scivicslab.chatui.core.actor.PromptQueue;
@@ -71,7 +72,7 @@ class TypedPromptQueueOrderTest {
             // A subordinate's reply arrives first ...
             queueRef.tellNow(q -> q.enqueue("[reply to request project1/chat-01:s1:t1:r1, from chat-02]", null,
                     "queue", e -> { }, chatRef, ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + "chat-02", null,
-                    new CompletableFuture<TurnReply>(), false, true, List.of(), null, false)).join();
+                    TurnEnd.nobody(), false, true, List.of(), null, false)).join();
             // ... then the person types to the liaison.
             queueRef.tellNow(q -> ChatResource.enqueueTyped(q, "what is the status?", null, e -> { }, chatRef,
                     "screen", false, true, List.of())).join();

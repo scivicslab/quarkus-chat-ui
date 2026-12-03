@@ -6,7 +6,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * The {@code ask_chat} requests a conversation has received and not yet answered, and the requests it
@@ -32,13 +31,13 @@ public final class OpenRequests {
         final String asker;
         final boolean urgent;
         final RemoteLink link;
-        final CompletableFuture<TurnReply> done;
+        final TurnEnd done;
         final Set<String> outstanding = new LinkedHashSet<>();
         /** The answers of the turns that ended while a child request was still out, oldest first. */
         final List<TurnReply> earlier = new ArrayList<>();
         boolean answered;
 
-        Original(String asker, boolean urgent, RemoteLink link, CompletableFuture<TurnReply> done) {
+        Original(String asker, boolean urgent, RemoteLink link, TurnEnd done) {
             this.asker = asker;
             this.urgent = urgent;
             this.link = link;
@@ -82,12 +81,12 @@ public final class OpenRequests {
      * @param asker     the qualified name of the conversation that sent it
      * @param done      the future the asker waits on; completed when the request is answered
      */
-    public void received(String requestId, String asker, CompletableFuture<TurnReply> done) {
+    public void received(String requestId, String asker, TurnEnd done) {
         received(requestId, asker, done, false);
     }
 
     /** @param urgent whether the request was urgent, so that its reply goes ahead in the asker's queue as it did */
-    public void received(String requestId, String asker, CompletableFuture<TurnReply> done, boolean urgent) {
+    public void received(String requestId, String asker, TurnEnd done, boolean urgent) {
         forgetLastIfAnswered();
         originals.put(requestId, new Original(asker, urgent, null, done));
         last = requestId;
@@ -97,7 +96,7 @@ public final class OpenRequests {
 
     /** Makes the future a request put back after a restart is answered through: who asked, and how. */
     public interface Answering {
-        CompletableFuture<TurnReply> doneFor(String requestId, String asker, boolean urgent, RemoteLink link);
+        TurnEnd doneFor(String requestId, String asker, boolean urgent, RemoteLink link);
     }
 
     /**
@@ -108,7 +107,7 @@ public final class OpenRequests {
     public record RemoteLink(String node, String requestId) {}
 
     /** @param link the way back to a sender on another instance, or {@code null} for a sender on this one */
-    public void received(String requestId, String asker, CompletableFuture<TurnReply> done, boolean urgent, RemoteLink link) {
+    public void received(String requestId, String asker, TurnEnd done, boolean urgent, RemoteLink link) {
         forgetLastIfAnswered();
         originals.put(requestId, new Original(asker, urgent, link, done));
         last = requestId;
@@ -170,8 +169,8 @@ public final class OpenRequests {
             boolean answered = r.optBoolean("answered", false);
             org.json.JSONObject l = r.optJSONObject("link");
             RemoteLink link = l == null ? null : new RemoteLink(l.getString("node"), l.getString("requestId"));
-            CompletableFuture<TurnReply> done = answered
-                    ? CompletableFuture.completedFuture(TurnReply.NONE) : answering.doneFor(id, asker, urgent, link);
+            TurnEnd done = answered
+                    ? TurnEnd.alreadyEnded() : answering.doneFor(id, asker, urgent, link);
             Original o = new Original(asker, urgent, link, done);
             o.answered = answered;
             org.json.JSONArray out = r.optJSONArray("outstanding");
@@ -410,7 +409,7 @@ public final class OpenRequests {
      * @param reply    the turn's answer
      * @return the future that was completed, or {@code null} when the request was not answered now
      */
-    public CompletableFuture<TurnReply> turnEnded(String original, TurnReply reply) {
+    public TurnEnd turnEnded(String original, TurnReply reply) {
         Original o = originals.get(original);
         if (o == null || o.answered) return null;
         if (!o.outstanding.isEmpty()) {
@@ -418,7 +417,7 @@ public final class OpenRequests {
             return null;
         }
         o.answered = true;
-        o.done.complete(withEarlierAnswers(o.earlier, reply));
+        o.done.ended(withEarlierAnswers(o.earlier, reply));
         if (!original.equals(last)) originals.remove(original);
         return o.done;
     }
@@ -427,7 +426,7 @@ public final class OpenRequests {
      * @param original the original request's id
      * @return the future the asker of the request waits on, or {@code null} if the request is not open
      */
-    public CompletableFuture<TurnReply> doneOf(String original) {
+    public TurnEnd doneOf(String original) {
         Original o = originals.get(original);
         return o == null ? null : o.done;
     }

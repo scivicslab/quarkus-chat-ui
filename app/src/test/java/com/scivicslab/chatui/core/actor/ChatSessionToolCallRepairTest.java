@@ -82,7 +82,7 @@ class ChatSessionToolCallRepairTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("read the three documents again", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
+            c.start("read the three documents again", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return emitted;

@@ -56,7 +56,7 @@ class ChatSessionNoThinkTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("hello", null, event -> {}, chatRef, new CompletableFuture<>(), null, noThink);
+            c.start("hello", null, event -> {}, chatRef, TurnEnd.nobody(), null, noThink);
             c.runUntilEnd();
         }).join();
     }

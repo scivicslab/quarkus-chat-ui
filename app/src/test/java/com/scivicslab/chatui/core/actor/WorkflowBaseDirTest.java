@@ -160,7 +160,7 @@ class WorkflowBaseDirTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         try {
             chatRef.tellNow(c -> {
-                c.start("read it", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
+                c.start("read it", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
                 c.runUntilEnd();
             }).join();
         } catch (java.util.concurrent.CompletionException e) {

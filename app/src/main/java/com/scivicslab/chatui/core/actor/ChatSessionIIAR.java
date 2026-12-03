@@ -14,7 +14,6 @@ import com.scivicslab.turingworkflow.workflow.InterpreterIIAR;
 import java.io.InputStream;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * {@code IIActorRef} adapter that lets a Turing workflow call a ConversationSquad's
@@ -732,7 +731,7 @@ public class ChatSessionIIAR extends InterpreterIIAR {
         promptQueue.tell(q -> q.enqueue(
                 prompt, model, "queue",
                 (ChatEvent event) -> {}, self(), "agent:workflow", resultKey,
-                new CompletableFuture<TurnReply>(), noThink));
+                TurnEnd.nobody(), noThink));
         return new ActionResult(true, resultKey);
     }
 

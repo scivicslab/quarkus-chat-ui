@@ -8,7 +8,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -122,17 +121,17 @@ public class PromptQueue {
             boolean urgent = o.optBoolean("urgent", false);
             JSONObject l = o.optJSONObject("link");
             OpenRequests.RemoteLink link = l == null ? null : new OpenRequests.RemoteLink(l.getString("node"), l.getString("requestId"));
-            CompletableFuture<TurnReply> done = new CompletableFuture<>();
+            TurnEnd done = TurnEnd.nobody();
             if (requestId != null && source != null && source.startsWith(ChatSession.ASK_CHAT_SOURCE_PREFIX) && conversation != null) {
                 String asker = source.substring(ChatSession.ASK_CHAT_SOURCE_PREFIX.length());
-                com.scivicslab.chatui.agent.AskChatTool.deliverWhenDone(done, (reply, failure) -> {
+                done = TurnEnd.onJob("reply-delivery", reply -> {
                     if (reply == TurnReply.WITHDRAWN) return;
                     if (link != null) {
                         com.scivicslab.chatui.agent.AskChatTool.deliverRemoteReply(system, link, asker, conversation,
-                                urgent, reply, failure);
+                                urgent, reply, null);
                     } else {
                         com.scivicslab.chatui.agent.AskChatTool.deliverReplyTo(system, asker, conversation, requestId,
-                                urgent, reply, failure);
+                                urgent, reply, null);
                     }
                 });
             }
@@ -247,7 +246,7 @@ public class PromptQueue {
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey) {
 
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        TurnEnd done = TurnEnd.nobody();
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done);
     }
 
@@ -263,7 +262,7 @@ public class PromptQueue {
                         Consumer<ChatEvent> emitter,
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey,
-                        CompletableFuture<TurnReply> done) {
+                        TurnEnd done) {
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, false);
     }
 
@@ -271,7 +270,7 @@ public class PromptQueue {
                         Consumer<ChatEvent> emitter,
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey,
-                        CompletableFuture<TurnReply> done, boolean noThink) {
+                        TurnEnd done, boolean noThink) {
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, noThink, true);
     }
 
@@ -288,7 +287,7 @@ public class PromptQueue {
                         Consumer<ChatEvent> emitter,
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey,
-                        CompletableFuture<TurnReply> done, boolean noThink, boolean auto) {
+                        TurnEnd done, boolean noThink, boolean auto) {
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, noThink, auto, List.of());
     }
 
@@ -304,7 +303,7 @@ public class PromptQueue {
                         Consumer<ChatEvent> emitter,
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey,
-                        CompletableFuture<TurnReply> done, boolean noThink, boolean auto,
+                        TurnEnd done, boolean noThink, boolean auto,
                         List<String> images) {
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, noThink, auto, images, null);
     }
@@ -319,7 +318,7 @@ public class PromptQueue {
                         Consumer<ChatEvent> emitter,
                         ActorRef<ChatSession> chatSessionRef,
                         String source, String resultKey,
-                        CompletableFuture<TurnReply> done, boolean noThink, boolean auto,
+                        TurnEnd done, boolean noThink, boolean auto,
                         List<String> images, String requestId) {
         enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, noThink, auto, images,
                 requestId, false);
@@ -339,7 +338,7 @@ public class PromptQueue {
                        Consumer<ChatEvent> emitter,
                        ActorRef<ChatSession> chatSessionRef,
                        String source, String resultKey,
-                       CompletableFuture<TurnReply> done, boolean noThink, boolean auto,
+                       TurnEnd done, boolean noThink, boolean auto,
                        List<String> images, String requestId, boolean urgent) {
         return enqueue(prompt, model, mode, emitter, chatSessionRef, source, resultKey, done, noThink, auto, images,
                 requestId, urgent, null);
@@ -353,7 +352,7 @@ public class PromptQueue {
                        Consumer<ChatEvent> emitter,
                        ActorRef<ChatSession> chatSessionRef,
                        String source, String resultKey,
-                       CompletableFuture<TurnReply> done, boolean noThink, boolean auto,
+                       TurnEnd done, boolean noThink, boolean auto,
                        List<String> images, String requestId, boolean urgent, OpenRequests.RemoteLink link) {
         int passed = 0;
         switch (mode) {
@@ -552,7 +551,7 @@ public class PromptQueue {
             if (requestId.equals(item.requestId()) && source.equals(item.source())) {
                 queue.remove(i);
                 recordLeft(item, "cancelled");
-                if (item.done() != null) item.done().complete(TurnReply.WITHDRAWN);
+                if (item.done() != null) item.done().ended(TurnReply.WITHDRAWN);
                 item.emitter().accept(ChatEvent.queueChanged());
                 logToConversationSquad("queue: request " + requestId + " withdrawn by its sender");
                 return true;
@@ -569,7 +568,7 @@ public class PromptQueue {
      * @param why what the sender is told, in the line that says its request ended without a reply
      */
     private static void abandon(QueueItem item, String why) {
-        if (item.done() != null) item.done().complete(new TurnReply(null, why, null));
+        if (item.done() != null) item.done().ended(new TurnReply(null, why, null));
     }
 
     /**
@@ -793,7 +792,7 @@ public class PromptQueue {
             String prompt,
             String model,
             Consumer<ChatEvent> emitter,
-            CompletableFuture<TurnReply> done,
+            TurnEnd done,
             String source,     // "human" | "agent:xxx" (e.g. "agent:localhost:28900")
             String resultKey,  // UUID for MCP result tracking, null for human prompts
             boolean noThink,
@@ -806,7 +805,7 @@ public class PromptQueue {
             OpenRequests.RemoteLink link, // the way back to a sender on another chat-ui instance, or null
             long entryId         // this item's number in its queue, never reused there; 0 until it is queued
     ) {
-        public QueueItem(String prompt, String model, Consumer<ChatEvent> emitter, CompletableFuture<TurnReply> done,
+        public QueueItem(String prompt, String model, Consumer<ChatEvent> emitter, TurnEnd done,
                          String source, String resultKey, boolean noThink, boolean auto, List<String> images,
                          String requestId, boolean urgent, long queuedAt, String id, OpenRequests.RemoteLink link) {
             this(prompt, model, emitter, done, source, resultKey, noThink, auto, images, requestId, urgent, queuedAt,

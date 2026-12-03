@@ -2,6 +2,7 @@ package com.scivicslab.chatui.audittrail;
 
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.actor.ChatSession;
+import com.scivicslab.chatui.core.actor.TurnEnd;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
 import com.scivicslab.chatui.core.actor.Timekeeper;
@@ -30,7 +31,6 @@ import org.jboss.resteasy.reactive.RestSseElementType;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
@@ -671,7 +671,7 @@ public class ChatResource {
         // a report from a subordinate that was waiting first is not held back. The person moves a prompt
         // ahead by hand in the Queue panel. The urgent rank is left to ask_chat_urgent and to the messages
         // that resume a paused turn (ConversationReportingLines_261108_oo01).
-        queue.enqueue(text, model, "queue", emitter, chatSessionRef, source, null, new CompletableFuture<TurnReply>(),
+        queue.enqueue(text, model, "queue", emitter, chatSessionRef, source, null, TurnEnd.nobody(),
                 noThink, auto, images, null, false);
     }
 

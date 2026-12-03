@@ -10,6 +10,7 @@ import com.scivicslab.chatui.core.actor.Organization;
 import com.scivicslab.chatui.core.actor.PromptQueue;
 import com.scivicslab.chatui.core.actor.SseConnection;
 import com.scivicslab.chatui.core.actor.TurnReply;
+import com.scivicslab.chatui.core.actor.TurnEnd;
 import com.scivicslab.chatui.core.actor.Timekeeper;
 import com.scivicslab.chatui.core.remote.RemoteNodes;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -21,7 +22,6 @@ import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
 import java.util.function.Consumer;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
@@ -35,7 +35,7 @@ import java.util.logging.Logger;
  * {@code AskChatToolAndWatchdog_260827_oo01}).
  *
  * <p>Both read the reply from {@link ChatSession}'s own turn-completion signal: the
- * {@code CompletableFuture<TurnReply> done} that {@code PromptQueue.enqueue}/{@code ChatSession.start}
+ * {@code TurnEnd done} that {@code PromptQueue.enqueue}/{@code ChatSession.start}
  * thread through, and that the conversation completes in {@code onPromptComplete} with the turn's
  * answer and ending line. Neither asks the conversation for the answer afterwards: by then it may be
  * running its next queued prompt, and the question would wait behind that whole turn.
@@ -133,14 +133,13 @@ public final class AskChatTool {
         // The request id is unique within this instance, so it also serves as the key the target
         // stores its answer under.
         String resultKey = requestId;
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
-        // done completes inside the target's actor, carrying the answer; the delivery runs elsewhere
+        // done is told inside the target's actor, carrying the answer; the delivery runs as a job of its own
         // so that the target's thread is not held while the caller's queue takes the message. It is addressed by
         // the caller's name and the request id, and the caller's actors are looked up when it is delivered, as a
         // reply from another instance is (EachActorRecordsItsOwnState_261118_oo01).
-        deliverWhenDone(done, (reply, failure) -> {
+        TurnEnd done = TurnEnd.onJob("reply-delivery", reply -> {
             // A request its sender took back with cancel_request leaves no message: the sender knows.
-            if (reply != TurnReply.WITHDRAWN) deliverReplyTo(system, myName, targetName, requestId, urgent, reply, failure);
+            if (reply != TurnReply.WITHDRAWN) deliverReplyTo(system, myName, targetName, requestId, urgent, reply, null);
         });
         SENT.put(requestId, new Sent(myName, targetName, targetQueue, done, null));
         Consumer<ChatEvent> targetWatchers = watchersOf(system, targetName);
@@ -216,7 +215,7 @@ public final class AskChatTool {
      * @param node        the node the target is on, or {@code null} for this instance
      */
     private record Sent(String sender, String targetName, ActorRef<PromptQueue> targetQueue,
-                        CompletableFuture<TurnReply> done, String node) {}
+                        TurnEnd done, String node) {}
 
     /** How many sent requests are remembered; the oldest go first. */
     private static final int MAX_SENT = 2000;
@@ -257,7 +256,7 @@ public final class AskChatTool {
                 java.util.List<String> out = new java.util.ArrayList<>();
                 for (java.util.Map.Entry<String, Sent> e : s.sent.entrySet()) {
                     Sent sent = e.getValue();
-                    if (sent.sender().equals(myName) && !sent.done().isDone()) out.add(e.getKey() + " to " + sent.targetName());
+                    if (sent.sender().equals(myName) && !sent.done().isEnded()) out.add(e.getKey() + " to " + sent.targetName());
                 }
                 return out;
             });
@@ -301,7 +300,7 @@ public final class AskChatTool {
         String id = requestId.trim();
         if (sent.node() != null) return cancelRemote(system, myName, id, sent);
         boolean removed = false;
-        if (!sent.done().isDone()) {
+        if (!sent.done().isEnded()) {
             try {
                 removed = sent.targetQueue().ask(q -> q.withdraw(id, ChatSession.ASK_CHAT_SOURCE_PREFIX + myName))
                         .get(5, TimeUnit.SECONDS);
@@ -321,7 +320,7 @@ public final class AskChatTool {
             return CANCELLED_RUNNING + ": " + sent.targetName() + "'s running turn for request " + id + " was told to stop. "
                     + CANCELLED_RUNNING_MEANING;
         }
-        if (sent.done().isDone()) {
+        if (sent.done().isEnded()) {
             return "already answered: request " + id + " has already been answered or ended, so there is nothing "
                     + "to take back. Its reply is, or was, a message in your queue.";
         }
@@ -353,26 +352,6 @@ public final class AskChatTool {
             LOG.log(Level.WARNING, "ask_chat: could not read the organization of " + myProjectId, e);
             return false;
         }
-    }
-
-    /**
-     * Runs {@code delivery} when {@code done} completes, on a job of its own. {@code done} completes inside the
-     * target's actor, and a delivery blocks (it asks the caller's queue, or calls another instance), so it must not run
-     * there: the completion only starts the job. What the delivery throws is logged, as nothing else would see it.
-     *
-     * @param done     the target's answer
-     * @param delivery what to do with the answer or the failure
-     */
-    public static void deliverWhenDone(CompletableFuture<TurnReply> done,
-                                       java.util.function.BiConsumer<TurnReply, Throwable> delivery) {
-        done.whenComplete((reply, failure) -> com.scivicslab.chatui.kernel.BlockingJob.start("reply-delivery", () -> {
-            try {
-                delivery.accept(reply, failure);
-            } catch (RuntimeException e) {
-                LOG.log(Level.WARNING, "a reply could not be delivered", e);
-            }
-            return null;
-        }, null));
     }
 
     /**
@@ -474,7 +453,7 @@ public final class AskChatTool {
                 + (turn.turnId() == null ? myName : turn.turnId()) + ", reminder " + reminder + "]\n" + body;
         Consumer<ChatEvent> watchers = watchersOf(system, askerName);
         askerQueue.tell(q -> q.enqueue(text, null, "queue", watchers, askerChat.asChatSessionRef(),
-                ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + myName, null, new CompletableFuture<>(),
+                ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + myName, null, TurnEnd.nobody(),
                 false, true, java.util.List.of(), requestId));
     }
 
@@ -580,8 +559,10 @@ public final class AskChatTool {
             return Outcome.of("error: refused — asking " + target + " would create a circular wait");
         }
 
-        try {
-            CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        try (com.scivicslab.chatui.kernel.SyncWaiter<TurnReply> reader = new com.scivicslab.chatui.kernel.SyncWaiter<>("ask-chat-reader")) {
+            // This is a synchronous boundary (the caller is a plain thread that must return the answer), so the end
+            // of the turn is told to the reader's actor and the thread looks at it (SyncWaiter).
+            TurnEnd done = TurnEnd.to(reader.actor(), com.scivicslab.chatui.kernel.SyncWaiter.Slot::answer);
             // The request id is unique within this instance, so it also serves as the result key. The
             // prompt goes as it is: a workflow step built it for the model, and the step gets the reply
             // from done, so no model needs the id in the text. The id is kept on the queue item, and so
@@ -591,10 +572,8 @@ public final class AskChatTool {
                     toWatchers,
                     targetChatSessionIIAR.asChatSessionRef(), ChatSession.ASK_CHAT_SOURCE_PREFIX + myName, resultKey,
                     done, false, true, java.util.List.of(), requestId));
-            TurnReply turn;
-            try {
-                turn = done.get(waitTimeoutSeconds, TimeUnit.SECONDS);
-            } catch (TimeoutException e) {
+            TurnReply turn = reader.await(waitTimeoutSeconds * 1000L, () -> { });
+            if (turn == null && !done.isEnded()) {
                 return Outcome.of("error: chat " + target + " did not respond within " + waitTimeoutSeconds + "s");
             }
             if (turn == null || turn.reply() == null) {
@@ -662,7 +641,8 @@ public final class AskChatTool {
             return "error: the calling conversation " + myName + " is not registered";
         }
         String targetName = ChatUiActorSystem.resolveChatName(myProjectId, target);
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        // Nobody is told at its end here: the reply comes as a message of the other instance, which marks it ended.
+        TurnEnd done = TurnEnd.tracked();
         SENT.put(requestId, new Sent(myName, targetName, null, done, nodeName));
         JSONObject m = new JSONObject().put("requestId", requestId).put("sender", myName)
                 .put("senderNode", nodes.myName()).put("target", targetName).put("prompt", prompt).put("urgent", urgent);
@@ -747,12 +727,11 @@ public final class AskChatTool {
                     "no-such-conversation reply to request " + requestId);
             return new ActionResult(false, notFound);
         }
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
         String localId = localIdOf(senderNode, requestId);
         OpenRequests.RemoteLink link = new OpenRequests.RemoteLink(senderNode, requestId);
-        deliverWhenDone(done, (reply, failure) -> {
+        TurnEnd done = TurnEnd.onJob("reply-delivery", reply -> {
             if (reply == TurnReply.WITHDRAWN) return;
-            deliverRemoteReply(nodes, link, sender, target, urgent, reply, failure);
+            deliverRemoteReply(nodes, link, sender, target, urgent, reply, null);
         });
         String headed = "[" + (urgent ? "urgent request " : "request ") + requestId + " from " + sender
                 + " on node " + senderNode + "]\n" + m.getString("prompt");
@@ -807,7 +786,7 @@ public final class AskChatTool {
         ActionResult queued = enqueueFor(local, m.getString("asker"), m.getString("text"),
                 ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + from, requestId, m.optBoolean("urgent", false));
         Sent sent = SENT.get(requestId);
-        if (sent != null && sent.node() != null) sent.done().complete(new TurnReply(null, "answered on node " + sent.node(), null));
+        if (sent != null && sent.node() != null) sent.done().ended(new TurnReply(null, "answered on node " + sent.node(), null));
         return queued;
     }
 
@@ -866,7 +845,7 @@ public final class AskChatTool {
             default -> "The other instance has no such request from you.";
         };
         if ("removed".equals(result)) {
-            if (sent != null) sent.done().complete(TurnReply.WITHDRAWN);
+            if (sent != null) sent.done().ended(TurnReply.WITHDRAWN);
             IIActorRef<?> askerActor = local.getIIActor(asker + ".chat");
             if (askerActor instanceof ChatSessionIIAR askerChat) {
                 askerChat.asChatSessionRef().tell(c -> c.remoteRequestWithdrawn(requestId));
@@ -912,7 +891,7 @@ public final class AskChatTool {
         }
         Consumer<ChatEvent> watchers = watchersOf(local, chatName);
         queue.tell(q -> q.enqueue(text, null, "queue", watchers, c.asChatSessionRef(), source, null,
-                new CompletableFuture<>(), false, true, java.util.List.of(), requestId, urgent));
+                TurnEnd.nobody(), false, true, java.util.List.of(), requestId, urgent));
         return new ActionResult(true, "queued for " + chatName);
     }
 

@@ -89,11 +89,11 @@ class ParkedCallsTurnTest {
         return iiar;
     }
 
-    private static String runTurn(ChatSessionIIAR iiar, CompletableFuture<TurnReply> done) throws Exception {
+    private static String runTurn(ChatSessionIIAR iiar, TurnProbe done) throws Exception {
         List<ChatEvent> emitted = new CopyOnWriteArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("compute 23*47", null, emitted::add, chatRef, done, "result-" + System.nanoTime(), false,
+            c.start("compute 23*47", null, emitted::add, chatRef, done.end(), "result-" + System.nanoTime(), false,
                     List.of(), "screen", null);
             c.runUntilEnd();
         }).join();
@@ -107,7 +107,7 @@ class ParkedCallsTurnTest {
         ParkingProvider provider = new ParkingProvider("calc", "{\"expression\":\"23*47\"}");
         ChatSessionIIAR iiar = newSession(provider, ioLog);
 
-        String answer = runTurn(iiar, new CompletableFuture<>());
+        String answer = runTurn(iiar, new TurnProbe());
 
         assertEquals(List.of("compute 23*47", ""), provider.prompts,
                 "no tool text before the question, and a blank prompt resumes the CLI after the call");
@@ -130,7 +130,7 @@ class ParkedCallsTurnTest {
         CapturingIoLog ioLog = new CapturingIoLog();
         ParkingProvider provider = new ParkingProvider("ask_person", "{\"question\":\"Chapter 1 first, or all six?\"}");
         ChatSessionIIAR iiar = newSession(provider, ioLog);
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        TurnProbe done = new TurnProbe();
 
         String answer = runTurn(iiar, done);
 

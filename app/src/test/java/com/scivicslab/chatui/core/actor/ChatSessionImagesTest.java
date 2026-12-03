@@ -53,7 +53,7 @@ class ChatSessionImagesTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("what is this?", null, event -> {}, chatRef, new CompletableFuture<>(), null, false, images);
+            c.start("what is this?", null, event -> {}, chatRef, TurnEnd.nobody(), null, false, images);
             c.runUntilEnd();
         }).join();
         return provider;
