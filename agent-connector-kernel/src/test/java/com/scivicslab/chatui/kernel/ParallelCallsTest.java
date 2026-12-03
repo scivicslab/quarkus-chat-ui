@@ -263,4 +263,27 @@ class ParallelCallsTest {
         assertEquals(0, started.get());
         assertTrue(outcomes.stream().allMatch(Outcome::cancelled));
     }
+
+    @Test
+    void aCancelKeepsTheOutcomesOfTheCallsThatHadEndedAndCancelsTheRest() throws Exception {
+        TestScope scope = new TestScope();
+        CountDownLatch hold = new CountDownLatch(1);
+        List<Call<String>> calls = List.of(() -> "a", () -> "b", () -> { hold.await(10, TimeUnit.SECONDS); return "c"; });
+        CompletableFuture<List<Outcome<String>>> run = apart(() -> ParallelCalls.run(calls, 8, permits(8), scope));
+        Thread.sleep(400);
+        scope.cancel();
+
+        List<Outcome<String>> outcomes = run.get(5, TimeUnit.SECONDS);
+
+        assertEquals("a", outcomes.get(0).value());
+        assertEquals("b", outcomes.get(1).value());
+        assertTrue(outcomes.get(2).cancelled(), "the running call is a cancelled outcome");
+        hold.countDown();
+        Thread.sleep(200);   // its late end is told to a closed coordinator and dropped
+    }
+
+    @Test
+    void noCallsIsAnEmptyAnswerAtOnce() {
+        assertTrue(ParallelCalls.run(List.<Call<String>>of(), 8, permits(8), CancelScope.NEVER).isEmpty());
+    }
 }

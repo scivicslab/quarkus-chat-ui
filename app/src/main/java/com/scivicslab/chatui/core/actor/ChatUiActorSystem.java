@@ -1779,11 +1779,14 @@ public class ChatUiActorSystem implements ConversationControls {
     private void createSuggestPromptKeeper(ActorRef<ConversationSquad> squadRef, String projectId, String chatId,
                                            String qualifiedName, ChatSessionIIAR chatSessionIIAR) {
         String keeperName = qualifiedName + ".suggestprompt";
+        // The LLM call blocks, so it runs as a message of an actor of its own, on the managed pool: the keeper's mailbox stays
+        // free for progress and analyze questions, and the call's result comes back to the keeper as a message.
+        ActorRef<Object> caller = squadRef.createChild(keeperName + ".call", new Object());
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
                 prompt -> askLocalOnly(prompt),
-                call -> actorSystem.getManagedThreadPool().execute(call),
+                call -> caller.tell(o -> call.run(), actorSystem.getManagedThreadPool()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
