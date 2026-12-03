@@ -195,6 +195,62 @@ class ParallelCallsTest {
         assertEquals(0, shared.getActiveCount(), "the threads of the abandoned calls come back when they end");
     }
 
+    /** Takes every one of the process's slots with calls that wait for {@code hold}; returns when all of them run. */
+    private static CompletableFuture<List<Outcome<Integer>>> takeEveryGlobalSlot(CountDownLatch hold) throws Exception {
+        CountDownLatch running = new CountDownLatch(ParallelCalls.GLOBAL);
+        List<Call<Integer>> calls = new ArrayList<>();
+        for (int i = 0; i < ParallelCalls.GLOBAL; i++) {
+            calls.add(() -> { running.countDown(); hold.await(20, TimeUnit.SECONDS); return 1; });
+        }
+        CompletableFuture<List<Outcome<Integer>>> holders = apart(() -> ParallelCalls.run(calls, CancelScope.NEVER));
+        assertTrue(running.await(10, TimeUnit.SECONDS), "every slot is taken");
+        return holders;
+    }
+
+    @Test
+    void aTurnCancelledWhileEverySlotOfTheProcessIsTakenReturnsAtOnceAndNoCallOfItEverRuns() throws Exception {
+        CountDownLatch hold = new CountDownLatch(1);
+        CompletableFuture<List<Outcome<Integer>>> holders = takeEveryGlobalSlot(hold);
+        TestScope scope = new TestScope();
+        AtomicInteger started = new AtomicInteger();
+        List<Call<Integer>> waiting = List.of(() -> started.incrementAndGet(), () -> started.incrementAndGet());
+        CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(waiting, scope));
+        Thread.sleep(300);
+        long cancelledAt = System.nanoTime();
+        scope.cancel();
+
+        List<Outcome<Integer>> outcomes = run.get(3, TimeUnit.SECONDS);
+
+        assertTrue((System.nanoTime() - cancelledAt) / 1e9 < 2, "it stopped waiting for a slot at the cancel");
+        assertTrue(outcomes.stream().allMatch(Outcome::cancelled));
+        hold.countDown();
+        holders.get(10, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        assertEquals(0, started.get(), "a call that waited for a slot did not run when the slot came free after the cancel");
+    }
+
+    @Test
+    void theSlotsAreAllFreeAgainAfterATurnThatWaitedForThemWasCancelled() throws Exception {
+        CountDownLatch hold = new CountDownLatch(1);
+        CompletableFuture<List<Outcome<Integer>>> holders = takeEveryGlobalSlot(hold);
+        TestScope scope = new TestScope();
+        List<Call<Integer>> waiting = new ArrayList<>();
+        for (int i = 0; i < 4; i++) waiting.add(() -> 1);
+        CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(waiting, scope));
+        Thread.sleep(300);
+        scope.cancel();
+        run.get(3, TimeUnit.SECONDS);
+        hold.countDown();
+        holders.get(10, TimeUnit.SECONDS);
+
+        List<Call<Integer>> again = new ArrayList<>();
+        for (int i = 0; i < ParallelCalls.GLOBAL; i++) again.add(() -> { Thread.sleep(100); return 1; });
+        List<Outcome<Integer>> outcomes = apart(() -> ParallelCalls.run(again, CancelScope.NEVER)).get(3, TimeUnit.SECONDS);
+
+        assertTrue(outcomes.stream().noneMatch(Outcome::cancelled));
+        assertEquals(ParallelCalls.GLOBAL, outcomes.size());
+    }
+
     @Test
     void aTurnAlreadyCancelledStartsNothing() {
         TestScope scope = new TestScope();

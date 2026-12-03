@@ -1727,10 +1727,10 @@ Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or c
 
 - [x] 1. `SseConnection`: several streams per conversation, `seq` on every event, bounded replay (`REPLAY_EVENTS`), `?after=` on `/chat/stream`, `app.js` reconnects with `lastSeq`. Tests first (red by compile failure), then green: `SseConnectionSubscribersTest` 8, `SseConnectionReplayTest` 10 (ported onto `SseRig`).
 - [x] 7. `ChatResource` translate stream: `PooledStream` (blocking work on the managed pool, every element handed to a feed actor by `tell`; the feed is the only writer of the `Multi`). Tests: `PooledStreamTest` 2, `TranslateStreamJobTest` 2.
-- [ ] 3. kernel `ParallelCalls` / `BlockingJob`: no `anyOf(...).get()`.
-- [ ] 4. `OpenAiCompatClient` / `McpToolClient`: no `sendAsync` + `stop` futures.
+- [~] 3. kernel `ParallelCalls` / `BlockingJob` / `ToolPermits` done (`7609cd7`); `RateSlots` and `EventQueue`/`StateOwner.poll` wait for a library capability (see Review).
+- [x] 4. `OpenAiCompatClient` / `McpToolClient`: `HttpExchange` actor, cancel = `close()` (`7609cd7`).
 - [ ] 2. CompletableFuture hand-offs: `QueueItem.done`, `OpenRequests`, `AskChatTool`, `ChatSession.turnDone`, `Timekeeper`, `ChatUiActorSystem`, `PlanRunner.done`, `Project.run`, kernel `EventQueue`/`ToolPermits`/`RateSlots`/`StateOwner`, `CliProcess.parked`, `CodexProvider.parked`, `LlmProvider.parkToolCall`.
-- [ ] 5. `volatile` / `synchronized`: `ChatSession`, `OpenAiCompatProvider`, `DocSearchTool`.
+- [x] 5. `volatile` / `synchronized`: `ChatSession` and `OpenAiCompatProvider` already had no such field (only comments); `DocSearchTool` keeps no client any more (one per request, closed after it).
 - [ ] 6. `ScopeKeyInterceptor.runOnContext`.
 
 ### Mapping: which form replaces each self-made wait (written before implementing)
@@ -1756,4 +1756,11 @@ Per finding:
 - 6 `ScopeKeyInterceptor`: decision by `ask(decision, pool)` on an actor; the Quarkus `CompletionStage` return is fed by that actor's message (`tell`) via `runOnContext`, the single framework boundary, like `Multi.emitter`. No `thenApplyAsync`/`BlockingJob`.
 
 ### Review
-(filled in as each finding is finished)
+
+- 1, 7: see their commits (`62c280f`, `b549e38`).
+- 3, 4 (`7609cd7`): `ParallelCalls` = a coordinator actor, each call `ask(call, pool)` on an actor of its own; the cancel is `coordinator.close()` (closing interrupts the running message), no flag shared. `HttpExchange` = every blocking step of a request is one `ask` on the request's actor; the cancel closes it. Behaviour tests were added (`CancelPathTest` error body, `ParallelCallsTest` slot waits) and run against the code before `517d95b` on W206: they pass there too, so they pin behaviour the migration kept; they are not red against the old code. The red-first of the migration itself was compile-level only.
+- 5: `DocSearchTool` makes an `HttpClient` per request and closes it; the two ratchet lines are gone.
+- Single boundary kept: `Multi.emitter` (HTTP streaming to the browser), as stated in the mapping.
+- Open question (finding 6, waits for the person): `ScopeKeyInterceptor.runOnContext` / the Quarkus `CompletionStage` return; the HTTP-boundary code of `ChatResource` that feeds `Multi`.
+- **Blocked by one library capability (finding 2, and `RateSlots` of 3):** POJO-actor has no *deferred reply*: a way to obtain a future that a LATER message (or a timer) completes. `ActorRef.ask` (`ActorRef.java:410`) completes its future only when the asked message's action returns, and `Scheduler.scheduleOnce` (`Scheduler.java:277`) returns a task id while its internal `ask` future (`Scheduler.java:384`) is private. Every remaining hand-off is exactly this: a waiter that must hold something until an event that does not exist yet: `QueueItem.done` / `OpenRequests.done` / `turnDone` / `PlanRunner.done` / `Project.run` (the result of a turn that has not run), `EventQueue.take` / `StateOwner.poll` (the next event of a CLI), `CliProcess.parked` / `CodexProvider.parked` / `LlmProvider.parkToolCall` (the answer of a tool call), `RateSlots.due` (a set time). With a `Reply<R>` handle (for example `ask((obj, reply) -> ...)` whose message may end without answering, and `reply.complete(v)` called later from another message or from a `Scheduler` task) each of these becomes ask + thenAccept -> tell. Without it the only waiting form is a hand-made `CompletableFuture`.
+

@@ -71,6 +71,27 @@ class CancelPathTest {
     }
 
     @Test
+    void aCancelWhileAnErrorBodyIsBeingReadEndsTheTurnAndClosesTheConnectionWithinASecond() throws Exception {
+        TurnCancel scope = new TurnCancel("test-cancel");
+        try (DisconnectDetectingServer server = new DisconnectDetectingServer(DisconnectDetectingServer.Mode.ERROR_BODY_HOLD)) {
+            OpenAiCompatProvider p = provider(server.url());
+            scope.begin();
+            CompletableFuture<List<ChatEvent>> turn = sendInBackground(p, scope);
+            server.firstEventSent().get(10, TimeUnit.SECONDS);
+            Thread.sleep(300);   // the client is reading the body of the error answer, which never ends
+
+            long cancelledAt = System.nanoTime();
+            scope.cancel();
+            List<ChatEvent> events = turn.get(2, TimeUnit.SECONDS);
+            long closedAt = server.connectionClosed().get(2, TimeUnit.SECONDS);
+            assertTrue(closedAt - cancelledAt < LIMIT_NANOS, "closed after " + seconds(cancelledAt, closedAt) + " s");
+            assertTrue(events.stream().anyMatch(e -> "error".equals(e.type())), events.toString());
+        } finally {
+            scope.close();
+        }
+    }
+
+    @Test
     void aCancelWhileTheRequestWaitsForItsResponseClosesTheConnectionWithinASecond() throws Exception {
         TurnCancel scope = new TurnCancel("test-cancel");
         try (DisconnectDetectingServer server = new DisconnectDetectingServer(DisconnectDetectingServer.Mode.HOLD)) {
