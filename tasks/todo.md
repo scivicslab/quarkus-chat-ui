@@ -1720,3 +1720,18 @@ No deadlock: ChatSession is not blocked while the CLI waits, because `sendPrompt
   - Found by the E2E run and fixed: Claude Code ends an interrupted turn with a `result` that has `is_error: true` (`error_during_execution`). `StreamEventParser` turned such a line into an `error` event alone, so nothing saw the end of the turn: `endTurn` waited its 30 s and stopped the process, and the provider's actor was busy that long (the status endpoint reads the temperature through it). The same held for any failed turn whose process stays alive. A failed `result` is now an `error` event followed by a `result` event; the stale-session retry ignores that `result`. `ParkedCallTest` now feeds the interrupted result line and requires `endTurn` to finish well inside its limit.
   - Also found: the new Claude preface had runs of spaces inside sentences (the text block lost its line continuations when written); fixed and pinned in `ParkedCallTest`.
 - [x] 7. `doc_SCIVICS003` `bf4f3ab`: new design document `HarnessCliCallsParkedInTheConversationLoop_261124_oo01`; 270 and 280 point to it where their reasoning no longer holds.
+
+## Own asynchrony out of chat-ui (2026-12-03, the person: "all of it, own async is forbidden")
+
+Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or composed at the call site, may remain. Everything else is an actor message: results by `tell` to an owner actor, waiting by the actor's own queue, blocking I/O on the managed pool through `ask(action, pool)`. Nothing is "left with a reason". Order 1, 7, 3, 4, 2, 5, 6; W206 tests green at each step.
+
+- [ ] 1. `SseConnection`: several streams per conversation, `seq` on every event, bounded replay (`REPLAY_EVENTS`), `?after=` on `/chat/stream`, `app.js` reconnects with `lastSeq`. Tests first (red by compile failure), then green: `SseConnectionSubscribersTest` 8, `SseConnectionReplayTest` 10 (ported onto `SseRig`).
+- [ ] 7. `ChatResource` translate stream without `Multi.emitter` + `BlockingJob.start`.
+- [ ] 3. kernel `ParallelCalls` / `BlockingJob`: no `anyOf(...).get()`.
+- [ ] 4. `OpenAiCompatClient` / `McpToolClient`: no `sendAsync` + `stop` futures.
+- [ ] 2. CompletableFuture hand-offs: `QueueItem.done`, `OpenRequests`, `AskChatTool`, `ChatSession.turnDone`, `Timekeeper`, `ChatUiActorSystem`, `PlanRunner.done`, `Project.run`, kernel `EventQueue`/`ToolPermits`/`RateSlots`/`StateOwner`, `CliProcess.parked`, `CodexProvider.parked`, `LlmProvider.parkToolCall`.
+- [ ] 5. `volatile` / `synchronized`: `ChatSession`, `OpenAiCompatProvider`, `DocSearchTool`.
+- [ ] 6. `ScopeKeyInterceptor.runOnContext`.
+
+### Review
+(filled in as each finding is finished)

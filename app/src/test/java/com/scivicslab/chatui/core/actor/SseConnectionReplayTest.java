@@ -1,9 +1,7 @@
 package com.scivicslab.chatui.core.actor;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scivicslab.chatui.core.rest.ChatEvent;
-import io.smallrye.mutiny.helpers.test.AssertSubscriber;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -17,121 +15,116 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SseConnectionReplayTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    @Test
+    void activityEmittedWhileAwayIsReplayedAsOneSnapshot() {
+        try (SseRig rig = new SseRig()) {
+            rig.open().leave();                       // the browser was here ... and has since left
+            rig.emit(ChatEvent.thinking("step one "));
+            rig.emit(ChatEvent.thinking("step two"));
 
-    private List<JsonNode> firstEvents(SseConnection sse, int count) throws Exception {
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(count));
-        sub.awaitItems(count);
-        return sub.getItems().stream().map(s -> {
-            try { return mapper.readTree(s); } catch (Exception e) { throw new IllegalStateException(e); }
-        }).toList();
+            List<JsonNode> events = rig.open().events();
+
+            assertEquals("thinking_snapshot", events.get(0).get("type").asText());
+            assertEquals("step one step two", events.get(0).get("content").asText());
+        }
     }
 
     @Test
-    void activityEmittedWhileAwayIsReplayedAsOneSnapshot() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.openStream();                       // the browser was here ...
-        sse.emit(ChatEvent.thinking("step one "));
-        sse.emit(ChatEvent.thinking("step two"));  // ... and has since left; nothing is listening
+    void activityEmittedBeforeAnyBrowserConnectedIsReplayed() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.thinking("early"));
 
-        List<JsonNode> events = firstEvents(sse, 1);
-
-        assertEquals("thinking_snapshot", events.get(0).get("type").asText());
-        assertEquals("step one step two", events.get(0).get("content").asText());
+            assertEquals("early", rig.open().events().get(0).get("content").asText());
+        }
     }
 
     @Test
-    void activityEmittedBeforeAnyBrowserConnectedIsReplayed() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.thinking("early"));
+    void aResultAloneEndsTheTurn() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.thinking("working"));
+            rig.emit(ChatEvent.result("s", 0, 1));
 
-        assertEquals("early", firstEvents(sse, 1).get(0).get("content").asText());
+            assertTrue(rig.open().events().isEmpty(), "result ends the turn, so the stream opens empty");
+        }
     }
 
     @Test
-    void aResultAloneEndsTheTurn() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.thinking("working"));
-        sse.emit(ChatEvent.result("s", 0, 1));
+    void aDeltaAloneEndsTheActivity() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.thinking("working"));
+            rig.emit(ChatEvent.delta("the answer"));
 
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(1));
-        assertTrue(sub.getItems().isEmpty(), "result ends the turn, so the stream opens empty");
+            assertTrue(rig.open().events().isEmpty(), "the pane drops its activity text at the answer, so none is replayed");
+        }
     }
 
     @Test
-    void aDeltaAloneEndsTheActivity() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.thinking("working"));
-        sse.emit(ChatEvent.delta("the answer"));
+    void anErrorEndsTheTurnToo() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.thinking("working"));
+            rig.emit(ChatEvent.error("boom"));
 
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(1));
-        assertTrue(sub.getItems().isEmpty(), "the pane drops its activity text at the answer, so none is replayed");
+            assertTrue(rig.open().events().isEmpty());
+        }
     }
 
     @Test
-    void anErrorEndsTheTurnToo() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.thinking("working"));
-        sse.emit(ChatEvent.error("boom"));
+    void onlyTheTailIsKept() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.thinking("x".repeat(SseConnection.ACTIVITY_TAIL_CHARS)));
+            rig.emit(ChatEvent.thinking("END"));
 
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(1));
-        assertTrue(sub.getItems().isEmpty());
+            String content = rig.open().events().get(0).get("content").asText();
+
+            assertEquals(SseConnection.ACTIVITY_TAIL_CHARS, content.length());
+            assertTrue(content.endsWith("END"));
+        }
     }
 
     @Test
-    void onlyTheTailIsKept() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.thinking("x".repeat(SseConnection.ACTIVITY_TAIL_CHARS)));
-        sse.emit(ChatEvent.thinking("END"));
+    void aProvisionalAnswerEmittedWhileAwayIsReplayedAsOneSnapshot() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("The answer "));
+            rig.emit(ChatEvent.answerDelta("so far"));
 
-        String content = firstEvents(sse, 1).get(0).get("content").asText();
+            JsonNode event = rig.open().events().get(0);
 
-        assertEquals(SseConnection.ACTIVITY_TAIL_CHARS, content.length());
-        assertTrue(content.endsWith("END"));
+            assertEquals("answer_snapshot", event.get("type").asText());
+            assertEquals("The answer so far", event.get("content").asText());
+        }
     }
 
     @Test
-    void aProvisionalAnswerEmittedWhileAwayIsReplayedAsOneSnapshot() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.answerDelta("The answer "));
-        sse.emit(ChatEvent.answerDelta("so far"));
+    void aRetractedAnswerIsReplayedAsActivityNotAsAnAnswer() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("Let me check. "));
+            rig.emit(ChatEvent.answerRetract());
+            rig.emit(ChatEvent.thinking("<invoke name=\"calc\">"));
 
-        JsonNode event = firstEvents(sse, 1).get(0);
+            List<JsonNode> events = rig.open().events();
 
-        assertEquals("answer_snapshot", event.get("type").asText());
-        assertEquals("The answer so far", event.get("content").asText());
+            assertEquals("thinking_snapshot", events.get(0).get("type").asText());
+            assertEquals("Let me check. <invoke name=\"calc\">", events.get(0).get("content").asText());
+        }
     }
 
     @Test
-    void aRetractedAnswerIsReplayedAsActivityNotAsAnAnswer() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.answerDelta("Let me check. "));
-        sse.emit(ChatEvent.answerRetract());
-        sse.emit(ChatEvent.thinking("<invoke name=\"calc\">"));
+    void theConfirmedAnswerEndsTheProvisionalOne() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("candidate"));
+            rig.emit(ChatEvent.delta("candidate, confirmed"));
 
-        List<JsonNode> events = firstEvents(sse, 1);
-
-        assertEquals("thinking_snapshot", events.get(0).get("type").asText());
-        assertEquals("Let me check. <invoke name=\"calc\">", events.get(0).get("content").asText());
+            assertTrue(rig.open().events().isEmpty(), "the pane has the confirmed answer; nothing is replayed");
+        }
     }
 
     @Test
-    void theConfirmedAnswerEndsTheProvisionalOne() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.answerDelta("candidate"));
-        sse.emit(ChatEvent.delta("candidate, confirmed"));
+    void anErrorEndsTheProvisionalAnswer() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("candidate"));
+            rig.emit(ChatEvent.error("boom"));
 
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(1));
-        assertTrue(sub.getItems().isEmpty(), "the pane has the confirmed answer; nothing is replayed");
-    }
-
-    @Test
-    void anErrorEndsTheProvisionalAnswer() throws Exception {
-        SseConnection sse = new SseConnection(mapper);
-        sse.emit(ChatEvent.answerDelta("candidate"));
-        sse.emit(ChatEvent.error("boom"));
-
-        AssertSubscriber<String> sub = sse.openStream().subscribe().withSubscriber(AssertSubscriber.create(1));
-        assertTrue(sub.getItems().isEmpty());
+            assertTrue(rig.open().events().isEmpty());
+        }
     }
 }

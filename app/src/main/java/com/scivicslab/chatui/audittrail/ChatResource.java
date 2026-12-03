@@ -583,11 +583,12 @@ public class ChatResource {
     @Path("/{projectId}/chats/{chatId}/chat/stream")
     @Produces(MediaType.SERVER_SENT_EVENTS)
     @RestSseElementType(MediaType.TEXT_PLAIN)
-    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId) {
+    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId,
+                                @QueryParam("after") Long after) {
         requireChat(projectId, chatId);
         ActorRef<SseConnection> sseRef = actorSystem.getSseConnection(projectId, chatId);
         try {
-            return sseRef.ask(SseConnection::openStream).get(5, TimeUnit.SECONDS);
+            return sseRef.ask(c -> c.openStream(after)).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             LOG.warning("Failed to open SSE stream for ConversationSquad " + chatId + ": " + e.getMessage());
             return Multi.createFrom().empty();

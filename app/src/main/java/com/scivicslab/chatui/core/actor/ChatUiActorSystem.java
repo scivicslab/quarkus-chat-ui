@@ -1714,6 +1714,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // SseConnection — plain createChild, same as PromptQueue (ChatResourceDesign_260823_oo01).
         ActorRef<SseConnection> sseRef =
                 conversationSquadRef.createChild(conversationSquadRef.getName() + ".sse", new SseConnection(objectMapper));
+        sseRef.tell(c -> c.setSelf(sseRef));
 
         // Timekeeper — this conversation's watch over time, deleted with it
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).
