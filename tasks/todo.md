@@ -1764,3 +1764,20 @@ Per finding:
 - Open question (finding 6, waits for the person): `ScopeKeyInterceptor.runOnContext` / the Quarkus `CompletionStage` return; the HTTP-boundary code of `ChatResource` that feeds `Multi`.
 - **Blocked by one library capability (finding 2, and `RateSlots` of 3):** POJO-actor has no *deferred reply*: a way to obtain a future that a LATER message (or a timer) completes. `ActorRef.ask` (`ActorRef.java:410`) completes its future only when the asked message's action returns, and `Scheduler.scheduleOnce` (`Scheduler.java:277`) returns a task id while its internal `ask` future (`Scheduler.java:384`) is private. Every remaining hand-off is exactly this: a waiter that must hold something until an event that does not exist yet: `QueueItem.done` / `OpenRequests.done` / `turnDone` / `PlanRunner.done` / `Project.run` (the result of a turn that has not run), `EventQueue.take` / `StateOwner.poll` (the next event of a CLI), `CliProcess.parked` / `CodexProvider.parked` / `LlmProvider.parkToolCall` (the answer of a tool call), `RateSlots.due` (a set time). With a `Reply<R>` handle (for example `ask((obj, reply) -> ...)` whose message may end without answering, and `reply.complete(v)` called later from another message or from a `Scheduler` task) each of these becomes ask + thenAccept -> tell. Without it the only waiting form is a hand-made `CompletableFuture`.
 
+
+## (a) sites rewritten with Scheduler+tell (2026-12-03/04)
+
+Rule: no `new CompletableFuture` completed by another thread, no collection of futures, no future handed to a waiter. The waiter is held as an `ActorRef` and told. The one place a plain thread must block (the "(b)" boundaries) looks at an actor through `SyncWaiter` (`ask(...).join()` with a 1 to 20 ms sleep; its one `Thread.sleep` line is in `concurrency-baseline.txt`). Missing POJO-actor capability: a deferred reply (a future completed by a later message or timer).
+
+| Site | Commit | What replaced the future | Tests |
+|---|---|---|---|
+| `EventQueue` / `StateOwner.poll` | a8b727f | `take(who, arrived, cancelled)` tells the reader actor; `poll` looks at a `SyncWaiter` | kernel `EventQueueTest` 7, `SyncWaiterTest` 6 |
+| `CliProcess.park/answer`, `CodexProvider.park/parkToolCall/answer`, `LlmProvider.parkToolCall`, `McpCallHandOff.call` | 31cf10b | parked map holds a `Consumer<String>`; the MCP hand-off looks at a `SyncWaiter` | harness 103 (`CliProcessStateTest`, `ParkedCallTest` adapted) |
+| `PromptQueue.QueueItem.done`, `OpenRequests.Original.done`, `ChatSession.turnDone/onPromptComplete`, `AskChatTool` (`send`, `remoteRequestArrived`, `sendRemote`, `Sent` status) | 9da4ef3 | `TurnEnd` (tell an actor, or a delivery job; `isEnded()` is the status) | `TurnEndTest` 5, about 45 tests adapted with `TurnProbe` |
+| `AskChatTool.askWithEnding` (b) | 9da4ef3 | `TurnEnd.to(reader.actor(), Slot::answer)`, looked at through `SyncWaiter` | existing |
+| placeholders (`Timekeeper` x2, `ChatUiActorSystem`, `ChatSession`, `ChatSessionIIAR`, `AskChatTool` x2, `ChatResource`, `restoreOpenRequests`) | 9da4ef3 | `TurnEnd.nobody()` | existing |
+| `Project.run`, `PlanRunner.setDone/complete` | 3cebbd1 | `PlanRunner.setFinished(Consumer<String>)`, tells `Project.jobFinished` | `PlanFinishTest` 5 (2 new) |
+| `ChatUiActorSystem` suggest keeper launcher | 3cebbd1 | `caller.tell(o -> call.run(), pool)` on an actor of its own | `SuggestPromptKeeperActorTest` adapted |
+| `ParallelCalls.Fan.runAll` | 3cebbd1 | `start` / `ended` / `cancelled` messages; one `SyncWaiter` for the caller | `ParallelCallsTest` 13 (2 new) |
+
+Final counts on W206: kernel 165, app 1227, harness 103 (before the app commit), all green; `ConcurrencyPrimitiveRatchetTest` green.
