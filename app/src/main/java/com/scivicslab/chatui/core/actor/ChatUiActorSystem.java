@@ -3049,6 +3049,11 @@ public class ChatUiActorSystem implements ConversationControls {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".queue");
     }
 
+    /** @return the managed pool that blocking work (a model call, a process read) runs on */
+    public com.scivicslab.pojoactor.core.ManagedThreadPool workPool() {
+        return actorSystem.getManagedThreadPool();
+    }
+
     /**
      * @param projectId owning project's id
      * @param chatId    conversation id within that project

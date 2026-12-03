@@ -1,6 +1,5 @@
 package com.scivicslab.chatui.audittrail;
 
-import com.scivicslab.chatui.kernel.BlockingJob;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.actor.ChatSession;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
@@ -417,26 +416,18 @@ public class ChatResource {
         if (text.isBlank()) {
             return Multi.createFrom().item(translationEvent(Map.of("type", "error", "message", "text is required")));
         }
-        // The translation blocks on the model, so it is one BlockingJob (an actor of its own): the emitter callback
-        // returns at once, and the job ends the stream when the work ends.
-        return Multi.createFrom().<String>emitter(emitter -> BlockingJob.start("translate-stream", () -> {
-            try {
-                ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
-                        piece -> emitter.emit(translationEvent(Map.of("type", "delta", "content", piece))));
-                if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
-                    emitter.emit(translationEvent(Map.of("type", "done", "translation", t.text(),
-                            "model", t.model() == null ? "" : t.model())));
-                } else {
-                    emitter.emit(translationEvent(Map.of("type", "error", "message", t.reason())));
-                }
-            } catch (RuntimeException e) {
-                LOG.warning("Streaming translation failed: " + e.getMessage());
-                emitter.emit(translationEvent(Map.of("type", "error", "message", String.valueOf(e.getMessage()))));
-            } finally {
-                emitter.complete();
+        // The translation blocks on the model, so it runs on the managed pool; its elements reach the stream
+        // as messages to a feed actor (PooledStream), which is the only writer of the stream.
+        return PooledStream.of(actorSystem.workPool(), send -> {
+            ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
+                    piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
+            if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
+                send.accept(translationEvent(Map.of("type", "done", "translation", t.text(),
+                        "model", t.model() == null ? "" : t.model())));
+            } else {
+                send.accept(translationEvent(Map.of("type", "error", "message", t.reason())));
             }
-            return null;
-        }, null));
+        }, failure -> translationEvent(Map.of("type", "error", "message", String.valueOf(failure.getMessage()))));
     }
 
     /**

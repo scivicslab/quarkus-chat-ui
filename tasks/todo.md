@@ -1725,8 +1725,8 @@ No deadlock: ChatSession is not blocked while the CLI waits, because `sendPrompt
 
 Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or composed at the call site, may remain. Everything else is an actor message: results by `tell` to an owner actor, waiting by the actor's own queue, blocking I/O on the managed pool through `ask(action, pool)`. Nothing is "left with a reason". Order 1, 7, 3, 4, 2, 5, 6; W206 tests green at each step.
 
-- [ ] 1. `SseConnection`: several streams per conversation, `seq` on every event, bounded replay (`REPLAY_EVENTS`), `?after=` on `/chat/stream`, `app.js` reconnects with `lastSeq`. Tests first (red by compile failure), then green: `SseConnectionSubscribersTest` 8, `SseConnectionReplayTest` 10 (ported onto `SseRig`).
-- [ ] 7. `ChatResource` translate stream without `Multi.emitter` + `BlockingJob.start`.
+- [x] 1. `SseConnection`: several streams per conversation, `seq` on every event, bounded replay (`REPLAY_EVENTS`), `?after=` on `/chat/stream`, `app.js` reconnects with `lastSeq`. Tests first (red by compile failure), then green: `SseConnectionSubscribersTest` 8, `SseConnectionReplayTest` 10 (ported onto `SseRig`).
+- [x] 7. `ChatResource` translate stream: `PooledStream` (blocking work on the managed pool, every element handed to a feed actor by `tell`; the feed is the only writer of the `Multi`). Tests: `PooledStreamTest` 2, `TranslateStreamJobTest` 2.
 - [ ] 3. kernel `ParallelCalls` / `BlockingJob`: no `anyOf(...).get()`.
 - [ ] 4. `OpenAiCompatClient` / `McpToolClient`: no `sendAsync` + `stop` futures.
 - [ ] 2. CompletableFuture hand-offs: `QueueItem.done`, `OpenRequests`, `AskChatTool`, `ChatSession.turnDone`, `Timekeeper`, `ChatUiActorSystem`, `PlanRunner.done`, `Project.run`, kernel `EventQueue`/`ToolPermits`/`RateSlots`/`StateOwner`, `CliProcess.parked`, `CodexProvider.parked`, `LlmProvider.parkToolCall`.
