@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import com.scivicslab.chatui.kernel.SyncWaiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -50,19 +51,36 @@ class CliProcessStateTest {
     void aParkedCallFromAnotherThreadIsAnsweredThroughTheOwner() throws Exception {
         CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
         process.beginTurn();
-        CompletableFuture<String> call = CompletableFuture.supplyAsync(() -> process.park("calc", "{}"),
-                command -> Thread.ofVirtual().start(command)).get(5, TimeUnit.SECONDS);
-        StreamEvent parked = process.pollTurnEvent(5_000);
-        assertEquals(StreamEvent.PARKED_CALL, parked.type());
-        process.answer(parked.toolUseId(), "42");
-        assertEquals("42", call.get(5, TimeUnit.SECONDS));
+        try (SyncWaiter<String> call = waiter()) {
+            Thread.ofVirtual().start(() -> process.park("calc", "{}", tellTo(call))).join();
+            StreamEvent parked = process.pollTurnEvent(5_000);
+            assertEquals(StreamEvent.PARKED_CALL, parked.type());
+            assertNull(call.await(0, () -> { }), "the call waits until the conversation has answered it");
+            process.answer(parked.toolUseId(), "42");
+            assertEquals("42", call.await(5_000, () -> { }));
+            process.answer(parked.toolUseId(), "43");   // a second answer finds no waiter
+            assertEquals("42", call.await(0, () -> { }), "the waiter was told once");
+        }
+    }
+
+
+    /** A waiter for a parked call: the call's answer is told to its actor, as the conversation's waiter does. */
+    private static SyncWaiter<String> waiter() {
+        return new SyncWaiter<>("test-call-waiter");
+    }
+
+    private static java.util.function.Consumer<String> tellTo(SyncWaiter<String> waiter) {
+        return text -> waiter.actor().tell(slot -> slot.answer(text));
     }
 
     @Test
     void aCallParkedWhenNoTurnRunsIsAnsweredAtOnceWithAnError() throws Exception {
         CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
-        String answer = process.park("calc", "{}").get(5, TimeUnit.SECONDS);
-        assertTrue(answer.startsWith("error: no turn"), answer);
+        try (SyncWaiter<String> call = waiter()) {
+            process.park("calc", "{}", tellTo(call));
+            String answer = call.await(5_000, () -> { });
+            assertTrue(answer.startsWith("error: no turn"), answer);
+        }
     }
 
     @Test

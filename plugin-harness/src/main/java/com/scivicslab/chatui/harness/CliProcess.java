@@ -54,8 +54,11 @@ public class CliProcess {
     static final class CliState {
         final EventQueue<StreamEvent> turn = new EventQueue<>();
         final EventQueue<StreamEvent> autonomous = new EventQueue<>();
-        /** Calls to chat-ui's tools the CLI waits on, by the id of their {@link StreamEvent#parkedCall} event. */
-        final java.util.Map<String, java.util.concurrent.CompletableFuture<String>> parked = new java.util.LinkedHashMap<>();
+        /**
+         * Calls to chat-ui's tools the CLI waits on, by the id of their {@link StreamEvent#parkedCall} event: what the party
+         * that waits for the answer does with it (it tells its actor); run once, by {@link CliProcess#answer}.
+         */
+        final java.util.Map<String, java.util.function.Consumer<String>> parked = new java.util.LinkedHashMap<>();
         long seq;
         /** The turn is parked: {@link CliProcess#sendPrompt} returned {@link CliProcess#SUSPENDED} and has not been resumed. */
         boolean suspended;
@@ -93,18 +96,16 @@ public class CliProcess {
             }
         }
 
-        /** @return the future of the parked call, complete at once when no turn of the conversation is running */
-        java.util.concurrent.CompletableFuture<String> park(String tool, String argumentsJson) {
-            java.util.concurrent.CompletableFuture<String> result = new java.util.concurrent.CompletableFuture<>();
+        /** Parks the call; {@code answered} gets the observation, at once when no turn of the conversation is running. */
+        void park(String tool, String argumentsJson, java.util.function.Consumer<String> answered) {
             if (!turnActive) {
                 // A turn the CLI started by itself (a background job, a wake-up) is no turn of the conversation.
-                result.complete("error: no turn of this conversation is running, so the call was not run");
-                return result;
+                answered.accept("error: no turn of this conversation is running, so the call was not run");
+                return;
             }
             String id = "chat-ui-call-" + (++seq);
-            parked.put(id, result);
+            parked.put(id, answered);
             turn.offer(StreamEvent.parkedCall(id, tool, argumentsJson));
-            return result;
         }
 
         /** Forgets the prompt's turn. */
@@ -355,15 +356,15 @@ public class CliProcess {
 
     /**
      * Parks a call the CLI made to a tool of chat-ui's MCP server, from the thread that took the MCP request. The
-     * running turn reports it as a {@link StreamEvent#parkedCall} event; the future completes with what
+     * running turn reports it as a {@link StreamEvent#parkedCall} event; {@code answered} is run once with what
      * {@link #answer} gives, or with {@link #TURN_ENDED} when {@link #endTurn} comes first.
      *
      * @param tool          the tool's name
      * @param argumentsJson the arguments as a JSON object text
-     * @return the observation the CLI receives
+     * @param answered      what the party that waits does with the observation the CLI receives (it tells its actor)
      */
-    public java.util.concurrent.CompletableFuture<String> park(String tool, String argumentsJson) {
-        return state.ask(s -> s.park(tool, argumentsJson));
+    public void park(String tool, String argumentsJson, java.util.function.Consumer<String> answered) {
+        state.run(s -> s.park(tool, argumentsJson, answered));
     }
 
     /**
@@ -373,8 +374,8 @@ public class CliProcess {
      * @param text   the observation
      */
     public void answer(String callId, String text) {
-        java.util.concurrent.CompletableFuture<String> call = state.ask(s -> s.parked.remove(callId));
-        if (call != null) call.complete(text);
+        java.util.function.Consumer<String> waiter = state.ask(s -> s.parked.remove(callId));
+        if (waiter != null) waiter.accept(text);
     }
 
     /**

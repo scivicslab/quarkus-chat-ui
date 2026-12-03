@@ -5,6 +5,7 @@ import com.scivicslab.chatui.agent.ToolCatalog;
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
 import com.scivicslab.chatui.core.actor.ConversationToolRunner;
 import com.scivicslab.chatui.core.provider.LlmProvider;
+import com.scivicslab.chatui.kernel.SyncWaiter;
 import com.scivicslab.chatui.tool.ToolRunner;
 import com.scivicslab.pojoactor.core.ActorRef;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -83,9 +84,16 @@ public class ChatUiMcpScopes implements McpScopes {
 
             @Override
             public String call(String tool, String argumentsJson) {
-                try {
+                // This handler is a synchronous boundary: the MCP request needs the observation as the return value. The
+                // provider tells the answer to the waiter's actor; the thread looks at that actor (SyncWaiter).
+                try (SyncWaiter<String> waiter = new SyncWaiter<>("mcp-call-" + tool)) {
                     // askNow: the provider's actor is busy in sendPrompt, which waits for this very call
-                    return provider.askNow(p -> p.parkToolCall(tool, argumentsJson)).get().get();
+                    provider.askNow(p -> {
+                        p.parkToolCall(tool, argumentsJson, text -> waiter.actor().tell(slot -> slot.answer(text)));
+                        return null;
+                    }).get();
+                    String observation = waiter.await(CALL_WAIT_MILLIS, () -> { });
+                    return observation != null ? observation : "error: the conversation did not run the call in time";
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return "error: interrupted while the conversation ran the call";
@@ -95,6 +103,9 @@ public class ChatUiMcpScopes implements McpScopes {
             }
         };
     }
+
+    /** How long the MCP request waits for the conversation to run a parked call: two days, beyond any step of a turn. */
+    private static final long CALL_WAIT_MILLIS = 2L * 24 * 60 * 60 * 1000;
 
     private static boolean parks(ActorRef<LlmProvider> provider) {
         try {

@@ -4,6 +4,7 @@ import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.plugin.ConversationMcp;
+import com.scivicslab.chatui.kernel.SyncWaiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -50,6 +52,16 @@ class ParkedCallTest {
                 + "[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"" + textExpression + "\\\"}]}}\"\n";
     }
 
+
+    /** A waiter for a parked call: the call's answer is told to its actor, as the conversation's waiter does. */
+    private static SyncWaiter<String> waiter() {
+        return new SyncWaiter<>("test-call-waiter");
+    }
+
+    private static java.util.function.Consumer<String> tellTo(SyncWaiter<String> waiter) {
+        return text -> waiter.actor().tell(slot -> slot.answer(text));
+    }
+
     private static void awaitEvent(List<StreamEvent> events, String type) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 10_000;
         while (events.stream().noneMatch(e -> type.equals(e.type()))) {
@@ -74,18 +86,21 @@ class ParkedCallTest {
             }
         }, r -> Thread.ofVirtual().start(r));
         awaitEvent(events, "system");
-        CompletableFuture<String> call = process.park("calc", "{\"expression\":\"23*47\"}");
+        SyncWaiter<String> call = waiter();
+        process.park("calc", "{\"expression\":\"23*47\"}", tellTo(call));
 
         assertEquals(CliProcess.SUSPENDED, first.get(10, TimeUnit.SECONDS));
         assertTrue(process.isSuspended());
         StreamEvent parked = events.stream().filter(e -> StreamEvent.PARKED_CALL.equals(e.type())).findFirst().orElseThrow();
         assertEquals("calc", parked.toolName());
         assertEquals("{\"expression\":\"23*47\"}", parked.content());
-        assertFalse(call.isDone(), "the CLI waits until the conversation has run the call");
+        assertNull(call.await(0, () -> { }), "the CLI waits until the conversation has run the call");
 
         process.answer(parked.toolUseId(), "1081");
-        assertEquals("1081", call.get(1, TimeUnit.SECONDS));
-        Files.writeString(answer, call.get());
+        String observation = call.await(1_000, () -> { });
+        assertEquals("1081", observation);
+        call.close();
+        Files.writeString(answer, observation);
         assertEquals(0, process.resume(events::add));
         assertFalse(process.isSuspended());
         assertTrue(events.stream().anyMatch(e -> "assistant".equals(e.type()) && "got 1081".equals(e.content())),
@@ -110,7 +125,8 @@ class ParkedCallTest {
             }
         }, r -> Thread.ofVirtual().start(r));
         awaitEvent(events, "system");
-        CompletableFuture<String> call = process.park("ask_person", "{\"question\":\"which?\"}");
+        SyncWaiter<String> call = waiter();
+        process.park("ask_person", "{\"question\":\"which?\"}", tellTo(call));
         assertEquals(CliProcess.SUSPENDED, first.get(10, TimeUnit.SECONDS));
 
         long ending = System.currentTimeMillis();
@@ -118,7 +134,8 @@ class ParkedCallTest {
         assertTrue(System.currentTimeMillis() - ending < 4_000,
                 "the interrupted turn's failed result ends it; endTurn does not wait out its limit");
 
-        assertEquals(CliProcess.TURN_ENDED, call.get(1, TimeUnit.SECONDS));
+        assertEquals(CliProcess.TURN_ENDED, call.await(1_000, () -> { }));
+        call.close();
         assertTrue(Files.readString(control).contains("\"subtype\":\"interrupt\""), Files.readString(control));
         assertFalse(process.isSuspended());
         assertTrue(process.isAlive(), "the CLI reached its result and keeps its session");
@@ -134,7 +151,10 @@ class ParkedCallTest {
     void aCallWithNoTurnRunningIsRefused(@TempDir Path dir) throws Exception {
         CliProcess process = new CliProcess(script(dir, "fake-claude", "read line\n").toString(), "UNUSED_KEY",
                 CliConfig.defaults(null));
-        assertTrue(process.park("calc", "{}").get(1, TimeUnit.SECONDS).startsWith("error: no turn"));
+        try (SyncWaiter<String> call = waiter()) {
+            process.park("calc", "{}", tellTo(call));
+            assertTrue(call.await(1_000, () -> { }).startsWith("error: no turn"));
+        }
     }
 
     @Test
@@ -161,14 +181,16 @@ class ParkedCallTest {
             assertTrue(System.currentTimeMillis() < deadline, "codex never started its thread");
             Thread.sleep(20);
         }
-        CompletableFuture<String> call = codex.parkToolCall("calc", "{\"expression\":\"23*47\"}");
+        SyncWaiter<String> call = waiter();
+        codex.parkToolCall("calc", "{\"expression\":\"23*47\"}", tellTo(call));
         first.get(10, TimeUnit.SECONDS);
         ChatEvent parked = events.stream().filter(e -> "tool_call".equals(e.type())).findFirst().orElseThrow();
         assertEquals("calc", parked.toolName());
         assertTrue(events.stream().noneMatch(e -> "result".equals(e.type())), "the run has not ended: " + events);
 
         codex.addToolResults(List.of(new LlmProvider.ToolCallResult(parked.toolUseId(), "calc", "1081")));
-        Files.writeString(answer, call.get(1, TimeUnit.SECONDS));
+        Files.writeString(answer, call.await(1_000, () -> { }));
+        call.close();
         codex.sendPrompt("", null, events::add, ctx);
         assertTrue(events.stream().anyMatch(e -> "delta".equals(e.type()) && "got 1081".equals(e.content())), events.toString());
         assertTrue(events.stream().anyMatch(e -> "result".equals(e.type())));
