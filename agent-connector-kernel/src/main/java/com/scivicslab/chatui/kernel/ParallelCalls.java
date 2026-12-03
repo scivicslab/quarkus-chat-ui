@@ -18,10 +18,10 @@ import java.util.concurrent.ExecutionException;
  * others wait, and an actor is made for a call only when its turn comes. And at most {@link #GLOBAL} calls run at once in
  * the whole process, whichever conversation they belong to: the calls run on one {@link ManagedThreadPool} of that size.</p>
  *
- * <p>A cancelled turn ({@link CancelScope}) starts no further call and stops waiting for those running: the cancel is a
- * {@code tellNow} to the coordinator that sets its volatile flag and wakes its wait (the emergency stop of the tutorial's
- * {@code tellNow} page). A call that was not started, or was still running, is a cancelled outcome; a running call that
- * still ends later gives its pool thread back as it ends, and a call still waiting for a pool thread does not run.</p>
+ * <p>A cancelled turn ({@link CancelScope}) closes the coordinator: closing an actor interrupts the message it is running, so
+ * its wait ends, and it starts no further call. A call that was not started, or was still running, is a cancelled outcome;
+ * a running call that still ends later gives its pool thread back as it ends, and a call still waiting for a pool thread
+ * does not run (it finds the coordinator closed). No flag of this class is shared between threads.</p>
  */
 public final class ParallelCalls {
 
@@ -56,18 +56,18 @@ public final class ParallelCalls {
         return run(calls, PER_RESPONSE, POOL, scope);
     }
 
-    /** The plain object of one call's actor: the call, and the coordinator whose flag says the turn was cancelled. */
+    /** The plain object of one call's actor: the call, and the coordinator whose closing says the turn was cancelled. */
     private static final class Work<R> {
         private final Call<R> call;
-        private final Fan<R> fan;
+        private final ActorRef<Fan<R>> coordinator;
 
-        Work(Call<R> call, Fan<R> fan) {
+        Work(Call<R> call, ActorRef<Fan<R>> coordinator) {
             this.call = call;
-            this.fan = fan;
+            this.coordinator = coordinator;
         }
 
         Outcome<R> run() {
-            if (fan.cancelled) return new Outcome<>(null, null, true);
+            if (!coordinator.isAlive()) return new Outcome<>(null, null, true);
             try {
                 return new Outcome<>(call.run(), null, false);
             } catch (Throwable t) {
@@ -76,14 +76,12 @@ public final class ParallelCalls {
         }
     }
 
-    /** The plain object of the coordinator: what the response runs, and the stop flag the cancel sets from outside. */
+    /** The plain object of the coordinator: what the response runs. Only its own message touches it. */
     private static final class Fan<R> {
         private final List<Call<R>> calls;
         private final int perResponse;
         private final ManagedThreadPool pool;
-        /** Set by the cancel, which reaches this object with {@code tellNow}; read by the wait and by every call. */
-        private volatile boolean cancelled;
-        private volatile Thread waiter;
+        private ActorRef<Fan<R>> self;
 
         Fan(List<Call<R>> calls, int perResponse, ManagedThreadPool pool) {
             this.calls = calls;
@@ -91,39 +89,32 @@ public final class ParallelCalls {
             this.pool = pool;
         }
 
-        /** The emergency stop: no call starts after it, and the wait ends. */
-        void cancel() {
-            cancelled = true;
-            Thread w = waiter;
-            if (w != null) w.interrupt();
+        void setSelf(ActorRef<Fan<R>> self) {
+            this.self = self;
         }
 
         List<Outcome<R>> runAll() {
-            waiter = Thread.currentThread();
             int n = calls.size();
             List<CompletableFuture<Outcome<R>>> futures = new ArrayList<>(n);
             try {
-                for (int i = 0; i < n && !cancelled; i++) {
-                    while (!cancelled) {
+                for (int i = 0; i < n && self.isAlive(); i++) {
+                    while (self.isAlive()) {
                         List<CompletableFuture<?>> running = new ArrayList<>();
                         for (CompletableFuture<Outcome<R>> f : futures) if (!f.isDone()) running.add(f);
                         if (running.size() < perResponse) break;
                         CompletableFuture.anyOf(running.toArray(new CompletableFuture<?>[0])).get();
                     }
-                    if (cancelled) break;
-                    ActorRef<Work<R>> actor = new ActorRef<>("parallel-tool-call", new Work<>(calls.get(i), this));
+                    if (!self.isAlive()) break;
+                    ActorRef<Work<R>> actor = new ActorRef<>("parallel-tool-call", new Work<>(calls.get(i), self));
                     CompletableFuture<Outcome<R>> f = actor.ask(Work::run, pool);
                     f.whenComplete((outcome, failure) -> actor.close());
                     futures.add(f);
                 }
                 for (CompletableFuture<Outcome<R>> f : futures) f.get();
             } catch (InterruptedException e) {
-                cancelled = true;
+                // the cancel closed this actor: what has not ended is a cancelled outcome
             } catch (ExecutionException e) {
                 throw new IllegalStateException(e.getCause());
-            } finally {
-                waiter = null;
-                Thread.interrupted();
             }
             List<Outcome<R>> outcomes = new ArrayList<>(n);
             for (int i = 0; i < n; i++) {
@@ -145,21 +136,26 @@ public final class ParallelCalls {
     static <R> List<Outcome<R>> run(List<Call<R>> calls, int perResponse, ManagedThreadPool pool, CancelScope scope) {
         Fan<R> fan = new Fan<>(calls, perResponse, pool);
         ActorRef<Fan<R>> coordinator = new ActorRef<>("parallel-calls", fan);
-        CancelScope.Registration registration = scope.register(() -> coordinator.tellNow(Fan::cancel));
-        if (registration == null) fan.cancel();
+        fan.setSelf(coordinator);
+        CancelScope.Registration registration = scope.register(coordinator::close);
+        if (registration == null) coordinator.close();
         try {
             return coordinator.ask(Fan::runAll).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            coordinator.tellNow(Fan::cancel);
-            List<Outcome<R>> outcomes = new ArrayList<>(calls.size());
-            for (int i = 0; i < calls.size(); i++) outcomes.add(new Outcome<>(null, null, true));
-            return outcomes;
+            return allCancelled(calls.size());
         } catch (ExecutionException e) {
+            if (e.getCause() instanceof com.scivicslab.pojoactor.core.ActorClosedException) return allCancelled(calls.size());
             throw new IllegalStateException(e.getCause());
         } finally {
             if (registration != null) registration.close();
             coordinator.close();
         }
+    }
+
+    private static <R> List<Outcome<R>> allCancelled(int n) {
+        List<Outcome<R>> outcomes = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) outcomes.add(new Outcome<>(null, null, true));
+        return outcomes;
     }
 }
