@@ -1733,5 +1733,27 @@ Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or c
 - [ ] 5. `volatile` / `synchronized`: `ChatSession`, `OpenAiCompatProvider`, `DocSearchTool`.
 - [ ] 6. `ScopeKeyInterceptor.runOnContext`.
 
+### Mapping: which form replaces each self-made wait (written before implementing)
+
+Docs relied on (quoted): `030_tell-ask.md`, `040_tell-now-ask-now.md`, antipattern `070_PathAroundTheMessageLoop_261122_oo01`.
+
+- Waiting for a result (3, 2, 4): `ask(action, pool)` then `thenAccept`/`thenCompose` -> `tell(self, next step)`.
+  - 030: "`join()` でブロックする代わりに、`thenAccept()` やその他の `CompletableFuture` メソッドを使用して結果を非同期で処理できます。これによりコードがノンブロッキングに保たれます。"
+  - 030: "ブロッキングI/O（ファイル読み込みなど）... マネージドスレッドプールを使用" (the blocking HTTP/tool call is `ask(call, pool)`, not `sendAsync`).
+  - 070: "実行先が実スレッドでも、渡すのはメッセージループであり、待つのはアクターの仮想スレッドである。" (so the wait is the actor's, never a hand-made future).
+  - 070: "2つのアクターがそれぞれのメッセージの中から互いに `ask` して待つと、どちらも先へ進まない。" -> between two actors never `ask().get()` inside a message; use `thenAccept -> tell`.
+- Cancel / stop from outside (3, 4, 2): `tellNow` setting a volatile/atomic flag or running the canceller.
+  - 040: "アクターに即座に処理を停止するよう通知する必要がある場合、保留中の作業の長いキューの後ろで待つのは目的に反します。" and the emergency-stop example: `private volatile boolean shouldStop` + `worker.tellNow(Worker::emergencyStop)`.
+  - 070: "順番の外で呼ぶことを契約とする経路。`tellNow`・`askNow` だけである。" -> POJO thread-safety is mine: only a volatile/atomic flag is touched.
+- Status reads (5): `askNow` over atomic/volatile fields owned by the actor's POJO.
+  - 040: "`askNow()` で読み取る値にはアトミック変数や `volatile` フィールドを使用し、状態の変更はキュー型メソッドに限定します。" So a static `volatile`/`synchronized` in `DocSearchTool` goes away by giving the `HttpClient` to an actor (state changes only through `tell`); `ChatSession` status fields become atomic fields of the POJO read by `askNow`, changed only by queued messages.
+
+Per finding:
+- 3 `ParallelCalls`/`BlockingJob`/`ToolPermits`/`RateSlots`/`EventQueue`/`StateOwner.poll`: a coordinator actor holds the state (queued/running/outcomes). Each call runs as `ask(call, pool)` on a bounded `ManagedThreadPool`; its end is `thenAccept(r -> self.tell(c -> c.ended(i, r)))`; when all ended (or the cancel flag is set) the coordinator delivers the outcomes by `tell` to the owner. Cancel = `tellNow` flag. No `anyOf`, no `get`. Caller `ChatSession.runReadOnlyCallsTogether` becomes a continuation (`tell(self, resume)`).
+- 2 hand-offs (`QueueItem.done`, `OpenRequests.done`, `AskChatTool.deliverWhenDone`, `ChatSession.turnDone`, `Timekeeper`, `PlanRunner.done`, `Project.run`, `CliProcess.parked`, `CodexProvider.parked`, `parkToolCall`): the party that waited on a self-made future registers the next step as an actor message (`tell`) that the finishing actor sends; no `complete()` from another thread, no `done`/`parked` fields. Where a turn's end is waited for, the end is a message to the waiter's actor.
+- 4 `OpenAiCompatClient`/`McpToolClient`: the blocking send runs as `ask(send, pool)` inside an owner actor; stop = `tellNow` that closes the in-flight call (the canceller). No `sendAsync`, no `stop` future.
+- 5 as above (`DocSearchTool` http client owned by an actor; `ChatSession`/`OpenAiCompatProvider` flags read by `askNow`, written by queued messages or as the contracted stop flag).
+- 6 `ScopeKeyInterceptor`: decision by `ask(decision, pool)` on an actor; the Quarkus `CompletionStage` return is fed by that actor's message (`tell`) via `runOnContext`, the single framework boundary, like `Multi.emitter`. No `thenApplyAsync`/`BlockingJob`.
+
 ### Review
 (filled in as each finding is finished)
