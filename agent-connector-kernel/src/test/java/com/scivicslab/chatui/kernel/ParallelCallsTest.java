@@ -66,8 +66,8 @@ class ParallelCallsTest {
     }
 
     /** The pool of calls that may run at once in the whole process, as the managed pool the production code shares. */
-    private static ManagedThreadPool permits(int n) {
-        return new ManagedThreadPool(n);
+    private static ActorRef<ToolPermits> permits(int n) {
+        return new ActorRef<>("permits", new ToolPermits(n));
     }
 
     @Test
@@ -157,7 +157,7 @@ class ParallelCallsTest {
 
     @Test
     void theCountAcrossResponsesHoldsToo() throws Exception {
-        ManagedThreadPool shared = permits(8);
+        ActorRef<ToolPermits> shared = permits(8);
         AtomicInteger now = new AtomicInteger();
         AtomicInteger most = new AtomicInteger();
         List<Call<Integer>> calls = new ArrayList<>();
@@ -176,7 +176,7 @@ class ParallelCallsTest {
 
         assertEquals(8, most.get(), "three responses of eight calls: still eight at once in all");
         Waits.pause(200);
-        assertEquals(0, shared.getActiveCount(), "every pool thread is free again");
+        assertEquals(8, (int) shared.ask(ToolPermits::free).join(), "every permit is back");
     }
 
     @Test
@@ -186,7 +186,7 @@ class ParallelCallsTest {
         CompletableFuture<Void> hold = new CompletableFuture<>();
         List<Call<Integer>> calls = new ArrayList<>();
         for (int i = 0; i < 20; i++) calls.add(() -> { started.incrementAndGet(); Waits.join(hold, 10000, "hold released"); return 1; });
-        ManagedThreadPool shared = permits(8);
+        ActorRef<ToolPermits> shared = permits(8);
         CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(calls, 8, shared, scope));
         Waits.pause(400);
         long cancelledAt = System.nanoTime();
@@ -200,7 +200,7 @@ class ParallelCallsTest {
         assertEquals(8, started.get(), "no call began after the cancel");
         hold.complete(null);
         Waits.pause(400);
-        assertEquals(0, shared.getActiveCount(), "the threads of the abandoned calls come back when they end");
+        assertEquals(8, (int) shared.ask(ToolPermits::free).join(), "the permits of the abandoned calls come back when they end");
     }
 
     /** Takes every one of the process's slots with calls that wait for {@code hold}; returns when all of them run. */
@@ -289,6 +289,36 @@ class ParallelCallsTest {
         assertTrue(outcomes.get(2).cancelled(), "the running call is a cancelled outcome");
         hold.complete(null);
         Waits.pause(200);   // its late end is told to a closed coordinator and dropped
+    }
+
+    @Test
+    void theBodyOfACallRunsOnAVirtualThread() {
+        List<Call<Boolean>> calls = new ArrayList<>();
+        for (int i = 0; i < 5; i++) calls.add(() -> Thread.currentThread().isVirtual());
+
+        List<Outcome<Boolean>> outcomes = ParallelCalls.run(calls, 8, permits(8), CancelScope.NEVER);
+
+        assertEquals(5, outcomes.size());
+        assertTrue(outcomes.stream().allMatch(o -> Boolean.TRUE.equals(o.value())), "every body ran on a virtual thread");
+    }
+
+    @Test
+    void theDefaultLimitIsEightCallsAtOnceInTheWholeProcess() throws Exception {
+        AtomicInteger now = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        List<Call<Integer>> calls = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            calls.add(() -> {
+                most.accumulateAndGet(now.incrementAndGet(), Math::max);
+                try { Waits.pause(150); } finally { now.decrementAndGet(); }
+                return 1;
+            });
+        }
+        List<CompletableFuture<List<Outcome<Integer>>>> responses = new ArrayList<>();
+        for (int r = 0; r < 3; r++) responses.add(apart(() -> ParallelCalls.run(calls, CancelScope.NEVER)));
+        for (var r : responses) Waits.join(r, 20000, "response");
+
+        assertEquals(ParallelCalls.GLOBAL, most.get(), "three responses of eight calls on the default permits: eight at once, no more");
     }
 
     @Test

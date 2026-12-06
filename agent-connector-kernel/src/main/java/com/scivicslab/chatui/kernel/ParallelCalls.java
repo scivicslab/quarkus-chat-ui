@@ -2,7 +2,6 @@ package com.scivicslab.chatui.kernel;
 
 import com.scivicslab.chatui.core.provider.CancelScope;
 import com.scivicslab.pojoactor.core.ActorRef;
-import com.scivicslab.pojoactor.core.ManagedThreadPool;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,17 +10,20 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 /**
- * Runs the calls of one response at the same time and hands the outcomes back in call order. Each call is {@code ask(call, pool)} on an
- * actor of its own, and the caller joins the futures those asks return, on the spot. A cancel is a message to a small actor
- * that owns the futures started so far and cancels them. No thread, latch or future of this class's own is made.
+ * Runs the calls of one response at the same time and hands the outcomes back in call order. Each call is {@code askNow}
+ * on a stateless actor, so its body runs on a virtual thread of its own (the calls wait for HTTP and MCP answers; no
+ * pool real thread is held), and the caller joins the futures those asks return, on the spot. A cancel is a message to
+ * the response's actor, which owns the futures started so far and cancels them. No thread, latch or future of this class's own is made.
  *
  * <p>Two limits keep it from loading the machine. At most {@link #PER_RESPONSE} calls of one response run at once; the
- * others wait, and an actor is made for a call only when its turn comes. And at most {@link #GLOBAL} calls run at once in
- * the whole process, whichever conversation they belong to: the calls run on one {@link ManagedThreadPool} of that size.</p>
+ * others wait. And at most {@link #GLOBAL} calls run at once in the whole process, whichever conversation they belong
+ * to: one actor owns the count ({@link ToolPermits}), a call is started once the actor has granted it a permit, and gives
+ * the permit back as its body ends. Waiting for a permit is a join on a virtual thread.</p>
  *
- * <p>A cancelled turn ({@link CancelScope}) cancels the started calls' futures and starts no further call. A call that
- * was not started, or was still running, is a cancelled outcome; a running call that still ends later gives its pool thread
- * back as it ends, and a call still waiting for a pool thread is dropped with its cancelled future. No flag of this class is shared between threads.</p>
+ * <p>A cancelled turn ({@link CancelScope}) cancels the started calls' futures and the waits for a permit, and starts no
+ * further call. A call that was not started, or was still running, is a cancelled outcome; a running call that still ends
+ * later gives its permit back as it ends, and a wait for a permit that was cancelled leaves the queue (a permit already
+ * granted to it comes back). No flag of this class is shared between threads.</p>
  */
 public final class ParallelCalls {
 
@@ -30,7 +32,13 @@ public final class ParallelCalls {
     /** How many calls run at once in the whole process. */
     public static final int GLOBAL = 8;
 
-    private static final ManagedThreadPool POOL = new ManagedThreadPool(GLOBAL);
+    /**
+     * Where the bodies of the calls run, as {@code askNow} (a virtual thread of its own each). It holds no state and is never
+     * closed: closing an actor waits for its running {@code askNow} work, and a cancelled call may still be running.
+     */
+    private static final ActorRef<Object> BODIES = new ActorRef<>("parallel-tool-calls", new Object());
+
+    private static final ActorRef<ToolPermits> PERMITS = new ActorRef<>("tool-permits", new ToolPermits(GLOBAL));
 
     /** One call. */
     @FunctionalInterface
@@ -53,7 +61,7 @@ public final class ParallelCalls {
 
     /** @return the outcomes of {@code calls}, in call order, run under the default limits */
     public static <R> List<Outcome<R>> run(List<Call<R>> calls, CancelScope scope) {
-        return run(calls, PER_RESPONSE, POOL, scope);
+        return run(calls, PER_RESPONSE, PERMITS, scope);
     }
 
     /**
@@ -64,7 +72,7 @@ public final class ParallelCalls {
         private final List<CompletableFuture<?>> futures = new ArrayList<>();
         private boolean cancelled;
 
-        /** Takes a started call; a call started after the cancel is cancelled at once. */
+        /** Takes a started call or a wait for a permit; one taken after the cancel is cancelled at once. */
         void add(CompletableFuture<?> call) {
             if (cancelled) call.cancel(true);
             else futures.add(call);
@@ -84,11 +92,11 @@ public final class ParallelCalls {
     /**
      * @param calls       the calls, in call order
      * @param perResponse how many of them run at once
-     * @param pool        the pool the calls run on; its size is the count of calls that may run at once in the whole process
+     * @param permits     the actor that owns the count of calls that may run at once in the whole process
      * @param scope       the turn's cancel scope
      * @return the outcomes, in call order
      */
-    static <R> List<Outcome<R>> run(List<Call<R>> calls, int perResponse, ManagedThreadPool pool, CancelScope scope) {
+    static <R> List<Outcome<R>> run(List<Call<R>> calls, int perResponse, ActorRef<ToolPermits> permits, CancelScope scope) {
         int n = calls.size();
         if (n == 0) return new ArrayList<>();
         ActorRef<Launched> launched = new ActorRef<>("parallel-calls", new Launched());
@@ -98,8 +106,8 @@ public final class ParallelCalls {
             return allCancelled(n);
         }
         try {
-            // Each call is one ask(call, pool) on an actor of its own: its future is the one that ask returns, and the
-            // caller joins it on the spot. The pool bounds the calls of the whole process; the loop bounds one response.
+            // A call starts once the permit actor has granted it a permit; its body is an askNow, a virtual thread of its own,
+            // and gives the permit back as it ends. The loop bounds one response; the permits bound the whole process.
             List<CompletableFuture<R>> futures = new ArrayList<>(n);
             List<CompletableFuture<R>> running = new ArrayList<>();
             for (int i = 0; i < n; i++) {
@@ -108,11 +116,20 @@ public final class ParallelCalls {
                     running.removeIf(CompletableFuture::isDone);
                 }
                 if (launched.ask(Launched::cancelled).join()) break;
-                ActorRef<Call<R>> actor = new ActorRef<>("parallel-tool-call", calls.get(i));
-                CompletableFuture<R> started = actor.ask(ParallelCalls::runCall, pool);
-                // close() waits for the call's pool action to end; a cancelled call may still be running. So the actor is
-                // closed by a message of its own, which its mailbox takes when the action has ended, and no callback is made.
-                actor.tell(a -> actor.close());
+                CompletableFuture<Void> turn = permits.ask(ToolPermits::acquire).join();
+                launched.ask(l -> { l.add(turn); return null; }).join();
+                try {
+                    turn.join();
+                } catch (CancellationException e) {
+                    permits.tell(p -> p.abandon(turn));
+                    break;
+                }
+                if (launched.ask(Launched::cancelled).join()) {
+                    permits.tell(ToolPermits::release);
+                    break;
+                }
+                Call<R> call = calls.get(i);
+                CompletableFuture<R> started = BODIES.askNow(o -> runHolding(call, permits));
                 launched.ask(l -> { l.add(started); return null; }).join();
                 futures.add(started);
                 running.add(started);
@@ -124,6 +141,15 @@ public final class ParallelCalls {
         } finally {
             registration.close();
             launched.close();
+        }
+    }
+
+    /** The body of one call, on a virtual thread: it holds a permit until it ends, whether the turn was cancelled or not. */
+    private static <R> R runHolding(Call<R> call, ActorRef<ToolPermits> permits) {
+        try {
+            return runCall(call);
+        } finally {
+            permits.tell(ToolPermits::release);
         }
     }
 
