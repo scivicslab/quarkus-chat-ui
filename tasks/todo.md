@@ -1798,3 +1798,15 @@ Plan
 
 Review
 - (filled in at the end)
+
+## Review: removing handmade async (branch `remove-handmade-async`)
+
+- [x] Place 1 (MCP hand-off): `setAsyncHandler`, no wait.
+- [x] Place 2 (model calls): `LlmProvider.sendPromptThen`; `stepExpectingAction`/`decideReminder` continue the Turing interpreter.
+- [x] Place 3 (`ask_chat`, `chats.ask`): `AskLeg` actor plus Scheduler timeout; runners use `runUntilEndThen`.
+- [x] Place 4 (`ParallelCalls`): joins the futures `ask` returns; cancel is a message.
+- [x] CLI providers: `TurnPump` is owned by a `StateOwner`; `SyncWaiter`, `EventQueue`, `StateOwner.poll` deleted.
+- [x] Turing-workflow (`message-driven-action`): continuation actions; 645 tests green on W206.
+- [x] W206 full `mvn install` (no `-DskipTests`): plugin-api 6, kernel 148, app 1254, web-tools 17, shell 14, harness 117, ssh-tools 39, ssh-connector 11, all green.
+- Kept, stated plainly: `RateSlots` (timed wait in the owner's message; POJO-actor has no delayed-reply future and may not be changed), `ScopeKeyInterceptor` (`thenApplyAsync` onto the Vert.x context, no thread made).
+- Not done: handmade async inside test code (see the report for counts).

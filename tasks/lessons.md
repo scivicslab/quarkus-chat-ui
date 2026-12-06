@@ -45,3 +45,9 @@
 - 何が悪かったか: ターンが中断されたあとも引き継ぐ状態を、機能ごとに別の表へ持たせた。その結果、1 つは載せ忘れ、別の 1 つは鍵が合わず取り出せなかった。
 - 規則: あるターンが何のために動いていたかは、1 つの記録にまとめる。鍵は、中断したターンの ID にする。
 - どう適用するか: 中断をまたいで引き継ぎたい状態を足すときは、新しい表を作らず、その 1 つの記録に項目を足す。取り出す側は、中断したターンの ID で引く。
+
+## Removing handmade async (chat-29)
+- A turn that no longer holds the chat's mailbox changes what tests may assume: a `tell(tryDispatch)` that used to queue behind the running turn now runs at once and sees `busy`. Test rigs must wire `setPromptQueueName` as production does, so the end of a turn tells the queue.
+- `ActorRef.close()` waits for a running pool action; never call it on a path others wait on (cancel). Tell the actor to close itself instead.
+- A blocking Turing run cannot take a late answer; use `runUntilEndThen`/`execCodeThen` wherever an action may answer later.
+- When a test hangs, put a log line in each action the failing scan visits before theorising.

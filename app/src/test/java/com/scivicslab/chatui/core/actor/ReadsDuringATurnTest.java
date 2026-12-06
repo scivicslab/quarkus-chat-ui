@@ -56,9 +56,9 @@ class ReadsDuringATurnTest {
                 ((ChatSession) a).setMcpServers(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"));
             }).get(5, TimeUnit.SECONDS);
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
-            ref.tell(c -> {   // in the mailbox, as the queue runs a turn: the actor is held until it ends
+            ref.tell(c -> {   // as the queue runs a turn: the model call is a message, so the mailbox is free while it runs
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                TurnToEnd.run(c);
+                c.runUntilEndThen(result -> { });
             });
             assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));
 
@@ -70,13 +70,11 @@ class ReadsDuringATurnTest {
             long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             assertTrue(millis < 500, "the reads took " + millis + " ms during the turn");
 
-            // The same read through the mailbox waits for the turn.
+            // The same read through the mailbox answers at once too: the running turn does not hold the mailbox.
             CompletableFuture<java.util.Map<String, String>> viaMailbox = chat.<java.util.Map<String, String>>ask(
                     a -> ((ChatSession) a).getMcpServers());
-            Thread.sleep(300);
-            assertFalse(viaMailbox.isDone(), "the mailbox read still waits behind the turn");
+            assertEquals(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"), viaMailbox.get(2, TimeUnit.SECONDS));
             provider.release.countDown();
-            viaMailbox.get(10, TimeUnit.SECONDS);
         } finally {
             system.terminate();
         }
@@ -95,7 +93,7 @@ class ReadsDuringATurnTest {
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tell(c -> {
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                TurnToEnd.run(c);
+                c.runUntilEndThen(result -> { });
             });
             assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));
 
@@ -111,12 +109,9 @@ class ReadsDuringATurnTest {
             assertTrue(chat.isNoThinkDirect());
             assertEquals(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"), chat.getMcpServersDirect());
 
-            // The same change through the mailbox waits for the turn (what the setters used to do).
-            CompletableFuture<Void> viaMailbox = chat.tell(a -> ((ChatSession) a).setStepLimit(9));
-            Thread.sleep(300);
-            assertFalse(viaMailbox.isDone());
+            // The same change through the mailbox is taken at once too: the running turn does not hold the mailbox.
+            chat.tell(a -> ((ChatSession) a).setStepLimit(9)).get(2, TimeUnit.SECONDS);
             provider.release.countDown();
-            viaMailbox.get(10, TimeUnit.SECONDS);
         } finally {
             system.terminate();
         }
