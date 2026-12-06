@@ -7,8 +7,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,14 +34,14 @@ class CodexProviderExecutionTest {
                 """);
         CodexProvider provider = provider(dir, fake);
 
-        List<ChatEvent> first = new ArrayList<>();
-        provider.sendPrompt("first prompt", null, first::add, ProviderContext.simple(null));
+        List<ChatEvent> first = new CopyOnWriteArrayList<>();
+        run(provider, "first prompt", null, first::add, ProviderContext.simple(null));
         assertEquals("thread-1", provider.getSessionId());
         assertTrue(first.stream().anyMatch(e -> "delta".equals(e.type()) && "FIRST".equals(e.content())));
         assertEquals("result", first.getLast().type());
 
-        List<ChatEvent> resumed = new ArrayList<>();
-        provider.sendPrompt("second prompt", null, resumed::add, ProviderContext.simple(null));
+        List<ChatEvent> resumed = new CopyOnWriteArrayList<>();
+        run(provider, "second prompt", null, resumed::add, ProviderContext.simple(null));
         assertTrue(resumed.stream().anyMatch(e -> "delta".equals(e.type()) && "RESUMED".equals(e.content())));
         assertEquals("result", resumed.getLast().type());
     }
@@ -53,9 +55,9 @@ class CodexProviderExecutionTest {
                 exit 1
                 """);
         CodexProvider provider = provider(dir, fake);
-        List<ChatEvent> events = new ArrayList<>();
+        List<ChatEvent> events = new CopyOnWriteArrayList<>();
 
-        provider.sendPrompt("hello", null, events::add, ProviderContext.simple(null));
+        run(provider, "hello", null, events::add, ProviderContext.simple(null));
 
         assertTrue(events.stream().anyMatch(e -> "error".equals(e.type()) && e.content().contains("login required")));
         assertEquals("result", events.getLast().type());
@@ -78,9 +80,9 @@ class CodexProviderExecutionTest {
                 """);
         CodexProvider provider = provider(dir, fake);
         provider.handleCommand("/session stale-thread");
-        List<ChatEvent> events = new ArrayList<>();
+        List<ChatEvent> events = new CopyOnWriteArrayList<>();
 
-        provider.sendPrompt("retry me", null, events::add, ProviderContext.simple(null));
+        run(provider, "retry me", null, events::add, ProviderContext.simple(null));
 
         assertEquals("fresh-thread", provider.getSessionId());
         assertTrue(events.stream().anyMatch(e -> "delta".equals(e.type()) && "RECOVERED".equals(e.content())));
@@ -105,9 +107,9 @@ class CodexProviderExecutionTest {
         HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 1,
                 "sonnet", "obsolete-model", dir);
         CodexProvider provider = new CodexProvider(settings, "project", "chat", dir, List.of(fake.toString()));
-        List<ChatEvent> events = new ArrayList<>();
+        List<ChatEvent> events = new CopyOnWriteArrayList<>();
 
-        provider.sendPrompt("retry model", null, events::add, ProviderContext.simple(null));
+        run(provider, "retry model", null, events::add, ProviderContext.simple(null));
 
         assertEquals("default-thread", provider.getSessionId());
         assertEquals(null, provider.getCurrentModel());
@@ -144,13 +146,31 @@ class CodexProviderExecutionTest {
                 printf '%s\n' '{"type":"turn.completed"}'
                 """);
         CodexProvider provider = provider(dir, fake);
-        List<ChatEvent> events = new ArrayList<>();
+        List<ChatEvent> events = new CopyOnWriteArrayList<>();
         String image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-        provider.sendPrompt("inspect", null, events::add,
+        run(provider, "inspect", null, events::add,
                 new ProviderContext(null, List.of(image), false, () -> { }));
 
         assertTrue(events.stream().anyMatch(e -> "delta".equals(e.type()) && "IMAGE_OK".equals(e.content())));
+    }
+
+    /**
+     * Sends a prompt and returns when its turn has ended: each run's output reader is joined, then the owners have handled
+     * what it told; a run that ended in a retry has started the next run, whose reader is joined in turn.
+     */
+    private static void run(CodexProvider provider, String prompt, String model, Consumer<ChatEvent> emitter,
+                            ProviderContext ctx) throws Exception {
+        List<Throwable> ended = new CopyOnWriteArrayList<>();
+        provider.sendPromptThen(prompt, model, emitter, ctx, ended::add);
+        for (int runs = 0; ended.isEmpty(); runs++) {
+            assertTrue(runs < 3, "the turn did not end after " + runs + " runs");
+            provider.stdoutJob().result().get(10, TimeUnit.SECONDS);
+            provider.sync();
+            if (ended.isEmpty()) provider.retryJob().result().get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(1, ended.size());
+        assertEquals(null, ended.get(0));
     }
 
     private static CodexProvider provider(Path dir, Path executable) {

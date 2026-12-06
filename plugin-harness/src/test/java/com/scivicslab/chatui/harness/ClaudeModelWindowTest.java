@@ -78,43 +78,57 @@ class ClaudeModelWindowTest {
     private static final class HarnessLaunchView {
         final java.util.Map<String, String> added;
         final List<String> removed;
+        final String model;
         HarnessLaunchView(CliProcess p) {
-            var launch = p.launch(p.buildCommand());
+            List<String> cmd = p.buildCommand();
+            var launch = p.launch(cmd);
             added = launch.addedEnv();
             removed = launch.removedEnv();
+            model = cmd.get(cmd.indexOf("--model") + 1);
         }
     }
 
-    /** One real process per start: the script notes the model and the switch it was started with, then answers each prompt. */
+    /**
+     * One real process per start: each start is seen as it begins, with the command and environment it is launched with. The
+     * fake CLI only reads the prompts; the test ends each turn with the CLI's result itself, so a prompt is sent only once
+     * the turn before it has ended, as the conversation does.
+     */
     @Test
     void aChangedWindowStartsTheProcessAgainBeforeTheNextPrompt_andNotBefore(@TempDir Path dir) throws Exception {
-        Path starts = dir.resolve("starts.txt");
         Path script = dir.resolve("fake-claude");
-        Files.writeString(script, "#!/bin/bash\n"
-                + "echo \"args=$* disable=${CLAUDE_CODE_DISABLE_1M_CONTEXT:-unset}\" >> '" + starts + "'\n"
-                + "while read line; do\n"
-                + "  echo '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\",\"session_id\":\"s1\"}'\n"
-                + "done\n");
+        Files.writeString(script, "#!/bin/bash\nwhile read line; do :; done\n");
         assertTrue(script.toFile().setExecutable(true));
-        CliProcess process = new CliProcess(script.toString(), "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet").withWorkingDir(dir.toString()));
+        CliProcess process = new CliProcess(script.toString(), "ANTHROPIC_API_KEY",
+                CliConfig.defaults("sonnet").withWorkingDir(dir.toString()), new ManualDelays());
+        List<HarnessLaunchView> starts = new CopyOnWriteArrayList<>();
+        process.startBegan = () -> starts.add(new HarnessLaunchView(process));
         try {
-            process.sendPrompt("one", new CopyOnWriteArrayList<>(), event -> { });
-            process.sendPrompt("two", new CopyOnWriteArrayList<>(), event -> { });
-            assertEquals(1, Files.readAllLines(starts).size(), "the same model keeps the process");
+            prompt(process, "one");
+            prompt(process, "two");
+            assertEquals(1, starts.size(), "the same model keeps the process");
 
             process.updateConfig(c -> c.withModel("sonnet[200k]"));
-            process.sendPrompt("three", new CopyOnWriteArrayList<>(), event -> { });
-            process.sendPrompt("four", new CopyOnWriteArrayList<>(), event -> { });
+            prompt(process, "three");
+            prompt(process, "four");
             process.updateConfig(c -> c.withModel("sonnet"));
-            process.sendPrompt("five", new CopyOnWriteArrayList<>(), event -> { });
-            List<String> seen = Files.readAllLines(starts);
-            assertEquals(3, seen.size(), seen.toString());
-            assertTrue(seen.get(0).contains("--model sonnet ") && seen.get(0).contains("disable=unset"), seen.get(0));
-            assertTrue(seen.get(1).contains("--model sonnet ") && !seen.get(1).contains("[200k]") && seen.get(1).contains("disable=1"),
-                    "200K: the model without the suffix, 1M off: " + seen.get(1));
-            assertTrue(seen.get(2).contains("disable=unset"), "back to the default window: " + seen.get(2));
+            prompt(process, "five");
+            assertEquals(3, starts.size());
+            assertEquals("sonnet", starts.get(0).model);
+            assertFalse(starts.get(0).added.containsKey(ClaudeModelChoice.DISABLE_1M_ENV));
+            assertEquals("sonnet", starts.get(1).model, "200K: the model without the suffix");
+            assertEquals("1", starts.get(1).added.get(ClaudeModelChoice.DISABLE_1M_ENV), "200K: 1M off");
+            assertFalse(starts.get(2).added.containsKey(ClaudeModelChoice.DISABLE_1M_ENV), "back to the default window");
         } finally {
             process.cancel();
         }
+    }
+
+    /** Sends one prompt to the running fake and ends its turn with the CLI's result. */
+    private static void prompt(CliProcess process, String text) {
+        TurnRecorder turn = new TurnRecorder();
+        process.sendPrompt(text, turn);
+        process.routeEvent(StreamEvent.result("s1", 0, 0));
+        process.sync();
+        assertEquals(List.of(0), turn.statuses(), text);
     }
 }

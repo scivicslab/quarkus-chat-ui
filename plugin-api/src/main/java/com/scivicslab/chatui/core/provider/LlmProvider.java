@@ -410,6 +410,21 @@ public interface LlmProvider {
      */
     default boolean drainAutonomousActivity(Consumer<ChatEvent> emitter) { return false; }
 
+    /**
+     * Drains one autonomous turn as {@link #drainAutonomousActivity} does, and tells {@code done} whether any event was
+     * surfaced instead of returning it. A provider whose autonomous turn ends later than this call returns overrides it
+     * and tells {@code done} when the turn ends, from whatever thread that happens on. The default runs
+     * {@link #drainAutonomousActivity}, so it must be called on a managed thread, as that is.
+     *
+     * <p>{@code done} is told once.</p>
+     *
+     * @param emitter callback that receives the streamed {@link ChatEvent} instances
+     * @param done    told whether at least one event was surfaced
+     */
+    default void drainAutonomousActivityThen(Consumer<ChatEvent> emitter, Consumer<Boolean> done) {
+        done.accept(drainAutonomousActivity(emitter));
+    }
+
     /** True if the given input is a slash command handled by this provider. */
     default boolean isCommand(String input) { return false; }
 
@@ -423,6 +438,17 @@ public interface LlmProvider {
     /** Handles a slash command and returns response events. */
     default List<ChatEvent> handleCommand(String input) {
         return List.of(ChatEvent.error("Slash commands not supported by provider: " + id()));
+    }
+
+    /**
+     * Handles a slash command as {@link #handleCommand} does, and tells {@code answered} the response events instead of
+     * returning them. A provider whose command is answered later than this call returns (a command a CLI carries out)
+     * overrides it and tells {@code answered} then, from whatever thread that happens on.
+     *
+     * <p>{@code answered} is told once.</p>
+     */
+    default void handleCommandThen(String input, Consumer<List<ChatEvent>> answered) {
+        answered.accept(handleCommand(input));
     }
 
     /** Provider capabilities for conditional feature activation. */

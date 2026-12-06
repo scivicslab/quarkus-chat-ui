@@ -2,10 +2,10 @@ package com.scivicslab.chatui.harness;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * A prompt written while the CLI is part-way through a turn it started by itself (a background job
@@ -16,19 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class CliProcessAutonomousTurnTest {
 
-    private static List<String> contentsUpToFirstResult(CliProcess process) throws InterruptedException {
-        List<String> contents = new ArrayList<>();
-        StreamEvent event;
-        while ((event = process.pollTurnEvent(100)) != null) {
-            if ("result".equals(event.type())) break;
-            contents.add(event.content());
-        }
-        return contents;
+    private final ManualDelays delays = new ManualDelays();
+
+    private CliProcess process() {
+        return new CliProcess("claude", "ANTHROPIC_API_KEY", null, delays);
     }
 
     @Test
-    void promptWrittenDuringAnAutonomousTurn_isAnsweredByItsOwnTurn() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+    void promptWrittenDuringAnAutonomousTurn_isAnsweredByItsOwnTurn() {
+        CliProcess process = process();
 
         process.routeEvent(StreamEvent.text("assistant", "reply to the notification, first half"));
         process.beginTurn();
@@ -36,35 +32,71 @@ class CliProcessAutonomousTurnTest {
         process.routeEvent(StreamEvent.result("s1", 0, 0));
         process.routeEvent(StreamEvent.text("assistant", "answer to the prompt"));
         process.routeEvent(StreamEvent.result("s1", 0, 0));
+        TurnRecorder turn = new TurnRecorder();
+        process.listenToTurn(turn);
+        process.sync();
 
-        assertEquals(List.of("answer to the prompt"), contentsUpToFirstResult(process));
+        assertEquals(List.of("answer to the prompt"), turn.contents());
+        assertEquals(List.of(0), turn.statuses(), "the prompt's own result ends it");
     }
 
     @Test
-    void theAutonomousTurnsRemainingEvents_stayAvailableToTheIdleMonitor() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+    void theAutonomousTurnsRemainingEvents_stayAvailableToTheIdleMonitor() {
+        CliProcess process = process();
 
         process.routeEvent(StreamEvent.text("assistant", "reply to the notification, first half"));
         process.beginTurn();
         process.routeEvent(StreamEvent.text("assistant", "reply to the notification, second half"));
         process.routeEvent(StreamEvent.result("s1", 0, 0));
+        process.sync();
 
-        List<String> autonomous = new ArrayList<>();
-        StreamEvent event;
-        while ((event = process.pollAutonomousEvent(0)) != null) autonomous.add(event.type());
-        assertEquals(List.of("assistant", "assistant", "result"), autonomous);
+        TurnRecorder drain = new TurnRecorder();
+        process.drainAutonomous(drain);
+        process.sync();
+        assertEquals(List.of("assistant", "assistant", "result"), drain.types());
+        assertEquals(List.of(true), drain.drained, "the drain ends at the autonomous turn's result");
+        assertFalse(process.hasAutonomousEvent());
     }
 
     @Test
-    void promptWrittenWhileIdle_isStillAnsweredByItsOwnTurn() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+    void promptWrittenWhileIdle_isStillAnsweredByItsOwnTurn() {
+        CliProcess process = process();
 
         process.routeEvent(StreamEvent.text("assistant", "reply to a finished notification"));
         process.routeEvent(StreamEvent.result("s1", 0, 0));
         process.beginTurn();
         process.routeEvent(StreamEvent.text("assistant", "answer to the prompt"));
         process.routeEvent(StreamEvent.result("s1", 0, 0));
+        TurnRecorder turn = new TurnRecorder();
+        process.listenToTurn(turn);
+        process.sync();
 
-        assertEquals(List.of("answer to the prompt"), contentsUpToFirstResult(process));
+        assertEquals(List.of("answer to the prompt"), turn.contents());
+    }
+
+    @Test
+    void aDrainWithNothingBufferedEndsAtOnceWithNothingSurfaced() {
+        CliProcess process = process();
+        TurnRecorder drain = new TurnRecorder();
+        process.drainAutonomous(drain);
+        process.sync();
+        assertEquals(List.of(false), drain.drained);
+    }
+
+    @Test
+    void aDrainEndsWhenTheCliHasBeenQuietForTheQuietTime() {
+        CliProcess process = process();
+        process.routeEvent(StreamEvent.text("assistant", "a job finished"));
+        process.sync();
+        TurnRecorder drain = new TurnRecorder();
+        process.drainAutonomous(drain);
+        process.sync();
+        delays.advance(CliProcess.AUTONOMOUS_QUIET_MS - 1);
+        process.sync();
+        assertEquals(List.of(), drain.drained, "the turn may still go on");
+        delays.advance(1);
+        process.sync();
+        assertEquals(List.of("a job finished"), drain.contents());
+        assertEquals(List.of(true), drain.drained);
     }
 }

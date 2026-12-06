@@ -6,7 +6,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,7 +65,8 @@ class HarnessLaunchPinTest {
         CliProcess process = new CliProcess(script.toString(), "ANTHROPIC_API_KEY",
                 CliConfig.defaults(null).withWorkingDir(dir.toString()));
         process.setApiKey("pinned-key");
-        process.sendPrompt("hello", new CopyOnWriteArrayList<>()::add);
+        process.sendPrompt("hello", new TurnRecorder());
+        process.readerJob().result().get(10, java.util.concurrent.TimeUnit.SECONDS);   // the fake exits after its answer
         String env = Files.readString(seen);
         assertTrue(env.contains("cwd=" + dir.toRealPath()), env);
         assertTrue(env.contains("\nANTHROPIC_API_KEY=pinned-key\n"), env);

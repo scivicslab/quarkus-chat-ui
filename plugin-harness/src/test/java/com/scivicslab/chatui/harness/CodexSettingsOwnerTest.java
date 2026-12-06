@@ -1,12 +1,12 @@
 package com.scivicslab.chatui.harness;
 
+import com.scivicslab.chatui.kernel.BlockingJob;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,11 +26,12 @@ class CodexSettingsOwnerTest {
     @Test
     void aWriteFromAnotherThreadIsReadByTheNextCommandAndByTheModelShownToAPage(@TempDir Path dir) throws Exception {
         CodexProvider provider = provider(dir);
-        CompletableFuture.runAsync(() -> {
+        BlockingJob.start("test-writer", () -> {
             provider.setModel("gpt-6-luna");
             provider.handleCommand("/effort low");
             provider.setSystemMessage("be brief");
-        }, command -> Thread.ofVirtual().start(command)).get(5, TimeUnit.SECONDS);
+            return null;
+        }, null).result().get(5, TimeUnit.SECONDS);
 
         assertEquals("gpt-6-luna", provider.getCurrentModel());
         List<String> command = provider.buildCommand();
@@ -42,15 +43,19 @@ class CodexSettingsOwnerTest {
     @Test
     void manyThreadsWritingTheModelNeverShowAPageAnythingButAWrittenValue(@TempDir Path dir) throws Exception {
         CodexProvider provider = provider(dir);
-        CompletableFuture<Void> writers = CompletableFuture.allOf(
-                CompletableFuture.runAsync(() -> { for (int i = 0; i < 300; i++) provider.setModel("a" + i); },
-                        command -> Thread.ofVirtual().start(command)),
-                CompletableFuture.runAsync(() -> { for (int i = 0; i < 300; i++) provider.setModel("b" + i); },
-                        command -> Thread.ofVirtual().start(command)));
+        BlockingJob<Void> a = BlockingJob.start("test-writer-a", () -> {
+            for (int i = 0; i < 300; i++) provider.setModel("a" + i);
+            return null;
+        }, null);
+        BlockingJob<Void> b = BlockingJob.start("test-writer-b", () -> {
+            for (int i = 0; i < 300; i++) provider.setModel("b" + i);
+            return null;
+        }, null);
         for (int i = 0; i < 300; i++) {
             String shown = provider.getCurrentModel();
             assertTrue(shown == null || shown.matches("[ab]\\d+"), "a page saw " + shown);
         }
-        writers.get(10, TimeUnit.SECONDS);
+        a.result().get(10, TimeUnit.SECONDS);
+        b.result().get(10, TimeUnit.SECONDS);
     }
 }

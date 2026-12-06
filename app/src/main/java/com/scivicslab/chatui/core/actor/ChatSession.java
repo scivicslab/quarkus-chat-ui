@@ -940,6 +940,43 @@ public class ChatSession extends Interpreter {
         return responses;
     }
 
+    /**
+     * Delegates a slash command to the provider as {@link #handleCommand} does, and tells {@code answered} the resulting
+     * events instead of returning them. A command the provider carries out with its backing process (a CLI's
+     * {@code /compact}) is answered when that process has finished it; meanwhile the conversation is busy, so a prompt
+     * waits in the queue, as it does while an autonomous turn streams.
+     *
+     * @param input    the raw command string entered by the user
+     * @param self     this actor's own reference, which the provider's answer comes back through
+     * @param answered told the events, once, on this actor's thread
+     */
+    public void handleCommandThen(String input, ActorRef<ChatSession> self, Consumer<List<ChatEvent>> answered) {
+        if (!provider.isExchangeWithBackend(input)) {
+            answered.accept(handleCommand(input));
+            return;
+        }
+        busy = true;
+        publishStatus();
+        provider.handleCommandThen(input, Once.of(events -> self.tell(s -> s.commandAnswered(input, events, self, answered))));
+    }
+
+    /** The provider has answered a command of its backing process; runs on this actor's thread. */
+    void commandAnswered(String input, List<ChatEvent> events, ActorRef<ChatSession> self,
+                         Consumer<List<ChatEvent>> answered) {
+        List<ChatEvent> responses = new ArrayList<>(events);
+        recordCommandIo(input.trim(), responses);
+        if (input.trim().toLowerCase().startsWith("/clear")) {
+            clearHistory();
+        }
+        busy = false;
+        publishStatus();
+        responses.add(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), busy));
+        answered.accept(responses);
+        // A prompt may have queued while the command held the conversation; the queue dispatches it now.
+        ActorRef<PromptQueue> promptQueue = getPromptQueue();
+        if (promptQueue != null) promptQueue.tell(q -> q.onPromptComplete(self));
+    }
+
     // ---- Chat lifecycle ----
 
     /**
@@ -3921,9 +3958,10 @@ public class ChatSession extends Interpreter {
         ActorRef<LlmProvider> providerRef = providerRef();
 
         // Call this only from this actor's own thread, never from a ManagedThreadPool thread.
-        // From a pool thread, POJO-actor 5.0.0 runs this ask inline, so the caller would block
-        // for the whole LLM call instead of returning at once.
-        providerRef.ask(p -> {
+        // From a pool thread, POJO-actor 5.0.0 runs this tell inline. The drain's end comes back as a
+        // message, once: from the provider when its autonomous turn ends, or from the tell failing.
+        Consumer<Boolean> drained = Once.of(happened -> self.tell(b -> b.onAutonomousComplete(self)));
+        providerRef.tell(p -> {
             StringBuilder assistantBuf = new StringBuilder();
             StringBuilder thinkingBuf = new StringBuilder();
             Consumer<ChatEvent> wrapped = event -> {
@@ -3940,9 +3978,9 @@ public class ChatSession extends Interpreter {
                 }
                 emitToSse(event);
             };
-            return p.drainAutonomousActivity(wrapped);
+            p.drainAutonomousActivityThen(wrapped, drained);
         }, system.getManagedThreadPool())
-        .whenComplete((happened, ex) -> self.tell(b -> b.onAutonomousComplete(self)));
+        .whenComplete((r, ex) -> { if (ex != null) drained.accept(false); });
     }
 
     /**
