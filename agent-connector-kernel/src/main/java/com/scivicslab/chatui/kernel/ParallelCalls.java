@@ -6,23 +6,22 @@ import com.scivicslab.pojoactor.core.ManagedThreadPool;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Collections;
-import java.util.function.Consumer;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
- * Runs the calls of one response at the same time and hands the outcomes back in call order. A coordinator actor made for
- * the response starts each call as {@code tell(call, pool)} on an actor of its own; each call tells the coordinator how it ended, and
- * the coordinator tells the answer to the reader of the one synchronous caller ({@link SyncWaiter}). Nothing is waited on
- * but that reader, and no thread or future is made here.
+ * Runs the calls of one response at the same time and hands the outcomes back in call order. Each call is {@code ask(call, pool)} on an
+ * actor of its own, and the caller joins the futures those asks return, on the spot. A cancel is a message to a small actor
+ * that owns the futures started so far and cancels them. No thread, latch or future of this class's own is made.
  *
  * <p>Two limits keep it from loading the machine. At most {@link #PER_RESPONSE} calls of one response run at once; the
  * others wait, and an actor is made for a call only when its turn comes. And at most {@link #GLOBAL} calls run at once in
  * the whole process, whichever conversation they belong to: the calls run on one {@link ManagedThreadPool} of that size.</p>
  *
- * <p>A cancelled turn ({@link CancelScope}) tells the coordinator, which starts no further call and answers at once. A call that
+ * <p>A cancelled turn ({@link CancelScope}) cancels the started calls' futures and starts no further call. A call that
  * was not started, or was still running, is a cancelled outcome; a running call that still ends later gives its pool thread
- * back as it ends, and a call still waiting for a pool thread does not run (it asks the coordinator and is refused). No flag
- * of this class is shared between threads.</p>
+ * back as it ends, and a call still waiting for a pool thread is dropped with its cancelled future. No flag of this class is shared between threads.</p>
  */
 public final class ParallelCalls {
 
@@ -58,133 +57,29 @@ public final class ParallelCalls {
     }
 
     /**
-     * The plain object of one call's actor: the call, the coordinator it reports to, and where it is in the call order. The
-     * call asks the coordinator whether it may begin (a call that waited for a pool thread while the turn was cancelled does not
-     * run), runs, and tells the coordinator how it ended.
+     * What the cancel path of one response owns: the futures of the calls started so far, and whether the turn was
+     * cancelled. Only its own actor's messages touch it, so the thread that waits and the thread that cancels share no flag.
      */
-    private static final class Work<R> {
-        private final int index;
-        private final Call<R> call;
-        private final ActorRef<Fan<R>> coordinator;
-        private ActorRef<Work<R>> self;
-
-        Work(int index, Call<R> call, ActorRef<Fan<R>> coordinator) {
-            this.index = index;
-            this.call = call;
-            this.coordinator = coordinator;
-        }
-
-        void setSelf(ActorRef<Work<R>> self) {
-            this.self = self;
-        }
-
-        /** Runs on a pool thread, as the one message of this actor; the actor closes as the message ends. */
-        void run() {
-            Outcome<R> outcome;
-            try {
-                if (!mayBegin()) {
-                    outcome = new Outcome<>(null, null, true);
-                } else {
-                    try {
-                        outcome = new Outcome<>(call.run(), null, false);
-                    } catch (Throwable t) {
-                        outcome = new Outcome<>(null, t, false);
-                    }
-                }
-                Outcome<R> told = outcome;
-                coordinator.tell(f -> f.ended(index, told)).exceptionally(e -> null);   // a closed coordinator: the turn is over
-            } finally {
-                self.close();
-            }
-        }
-
-        /** The one question this message asks: a closed coordinator, or one told of a cancel, says no. */
-        private boolean mayBegin() {
-            try {
-                return coordinator.ask(Fan::mayBegin).join();
-            } catch (RuntimeException closed) {
-                return false;
-            }
-        }
-    }
-
-    /**
-     * The plain object of the coordinator: what the response runs. Only its own messages touch it, and none of them waits: a
-     * call's end is a message ({@link #ended}), and the answer goes to whoever {@link #start} was given.
-     */
-    private static final class Fan<R> {
-        private final List<Call<R>> calls;
-        private final int perResponse;
-        private final ManagedThreadPool pool;
-        private final List<Outcome<R>> outcomes;
-        private ActorRef<Fan<R>> self;
-        private Consumer<List<Outcome<R>>> answer;
-        private int started;
-        private int running;
-        private int ended;
+    private static final class Launched {
+        private final List<CompletableFuture<?>> futures = new ArrayList<>();
         private boolean cancelled;
-        private boolean answered;
 
-        Fan(List<Call<R>> calls, int perResponse, ManagedThreadPool pool) {
-            this.calls = calls;
-            this.perResponse = perResponse;
-            this.pool = pool;
-            this.outcomes = new ArrayList<>(Collections.nCopies(calls.size(), (Outcome<R>) null));
+        /** Takes a started call; a call started after the cancel is cancelled at once. */
+        void add(CompletableFuture<?> call) {
+            if (cancelled) call.cancel(true);
+            else futures.add(call);
         }
 
-        void setSelf(ActorRef<Fan<R>> self) {
-            this.self = self;
-        }
-
-        /** @param answer told the outcomes, in call order, once: when every call has ended, or at the cancel */
-        void start(Consumer<List<Outcome<R>>> answer) {
-            this.answer = answer;
-            launch();
-        }
-
-        /** Starts the calls whose turn has come: an actor is made for a call only now. */
-        private void launch() {
-            if (calls.isEmpty()) finish();
-            while (!cancelled && !answered && started < calls.size() && running < perResponse) {
-                int i = started++;
-                running++;
-                ActorRef<Work<R>> actor = new ActorRef<>("parallel-tool-call", new Work<>(i, calls.get(i), self));
-                actor.tell(w -> w.setSelf(actor)).join();
-                actor.tell(Work::run, pool);
-            }
-        }
-
-        /** A call ended. */
-        void ended(int index, Outcome<R> outcome) {
-            if (answered) return;
-            outcomes.set(index, outcome);
-            running--;
-            ended++;
-            if (ended == calls.size()) finish();
-            else launch();
-        }
-
-        boolean mayBegin() {
-            return !cancelled && !answered;
-        }
-
-        /** The turn was cancelled: nothing more starts, and what has not ended is a cancelled outcome. */
-        void cancelled() {
+        /** The turn was cancelled: every call that has not ended becomes a cancelled outcome. */
+        void cancelAll() {
             cancelled = true;
-            finish();
+            for (CompletableFuture<?> f : futures) f.cancel(true);
         }
 
-        private void finish() {
-            if (answered || answer == null) return;
-            answered = true;
-            List<Outcome<R>> all = new ArrayList<>(calls.size());
-            for (Outcome<R> o : outcomes) all.add(o != null ? o : new Outcome<>(null, null, true));
-            answer.accept(all);
+        boolean cancelled() {
+            return cancelled;
         }
     }
-
-    /** How long a response may wait for its calls: the longest wait a synchronous boundary takes. */
-    private static final long WAIT_MILLIS = 2L * 24 * 60 * 60 * 1000;
 
     /**
      * @param calls       the calls, in call order
@@ -194,26 +89,60 @@ public final class ParallelCalls {
      * @return the outcomes, in call order
      */
     static <R> List<Outcome<R>> run(List<Call<R>> calls, int perResponse, ManagedThreadPool pool, CancelScope scope) {
-        Fan<R> fan = new Fan<>(calls, perResponse, pool);
-        ActorRef<Fan<R>> coordinator = new ActorRef<>("parallel-calls", fan);
-        fan.setSelf(coordinator);
-        // This is a synchronous boundary: the caller is the turn's thread, which must return the outcomes. The coordinator tells
-        // the reader's actor, and the thread looks at it (SyncWaiter).
-        try (SyncWaiter<List<Outcome<R>>> reader = new SyncWaiter<>("parallel-calls-reader")) {
-            Runnable cancel = () -> coordinator.tell(Fan::cancelled).exceptionally(e -> null);
-            CancelScope.Registration registration = scope.register(cancel);
-            try {
-                if (registration == null) return allCancelled(calls.size());
-                coordinator.tell(f -> f.start(outcomes -> reader.actor().tell(s -> s.answer(outcomes)).exceptionally(e -> null)));
-                List<Outcome<R>> outcomes = reader.await(WAIT_MILLIS, cancel);
-                return outcomes != null ? outcomes : allCancelled(calls.size());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return allCancelled(calls.size());
-            } finally {
-                if (registration != null) registration.close();
-                coordinator.close();
+        int n = calls.size();
+        if (n == 0) return new ArrayList<>();
+        ActorRef<Launched> launched = new ActorRef<>("parallel-calls", new Launched());
+        CancelScope.Registration registration = scope.register(() -> launched.tell(Launched::cancelAll).exceptionally(e -> null));
+        if (registration == null) {
+            launched.close();
+            return allCancelled(n);
+        }
+        try {
+            // Each call is one ask(call, pool) on an actor of its own: its future is the one that ask returns, and the
+            // caller joins it on the spot. The pool bounds the calls of the whole process; the loop bounds one response.
+            List<CompletableFuture<R>> futures = new ArrayList<>(n);
+            List<CompletableFuture<R>> running = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                while (running.size() >= perResponse) {
+                    CompletableFuture.anyOf(running.toArray(new CompletableFuture[0])).handle((v, e) -> null).join();
+                    running.removeIf(CompletableFuture::isDone);
+                }
+                if (launched.ask(Launched::cancelled).join()) break;
+                ActorRef<Call<R>> actor = new ActorRef<>("parallel-tool-call", calls.get(i));
+                CompletableFuture<R> started = actor.ask(ParallelCalls::runCall, pool);
+                started.whenComplete((v, e) -> actor.close());
+                launched.ask(l -> { l.add(started); return null; }).join();
+                futures.add(started);
+                running.add(started);
             }
+            List<Outcome<R>> outcomes = new ArrayList<>(n);
+            for (CompletableFuture<R> f : futures) outcomes.add(outcomeOf(f));
+            while (outcomes.size() < n) outcomes.add(new Outcome<>(null, null, true));
+            return outcomes;
+        } finally {
+            registration.close();
+            launched.close();
+        }
+    }
+
+    private static <R> R runCall(Call<R> call) {
+        try {
+            return call.run();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new CompletionException(e);
+        }
+    }
+
+    private static <R> Outcome<R> outcomeOf(CompletableFuture<R> ended) {
+        try {
+            return new Outcome<>(ended.join(), null, false);
+        } catch (CancellationException e) {
+            return new Outcome<>(null, null, true);
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            return new Outcome<>(null, cause, false);
         }
     }
 
