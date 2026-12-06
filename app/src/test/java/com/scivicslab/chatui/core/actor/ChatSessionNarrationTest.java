@@ -77,7 +77,7 @@ class ChatSessionNarrationTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("read the file", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
         return emitted;
     }

@@ -83,7 +83,7 @@ class ChatSessionToolCallRepairTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("read the three documents again", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
         return emitted;
     }

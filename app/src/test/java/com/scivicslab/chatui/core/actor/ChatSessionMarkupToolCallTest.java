@@ -89,7 +89,7 @@ class ChatSessionMarkupToolCallTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("change the helper in Main.java", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
         return emitted;
     }

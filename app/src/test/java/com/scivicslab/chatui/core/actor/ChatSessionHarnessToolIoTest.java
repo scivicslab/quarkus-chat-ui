@@ -74,7 +74,7 @@ class ChatSessionHarnessToolIoTest {
         chatRef.tellNow(c -> {
             c.start("what does the file say?", null, emitted::add, chatRef,
                     TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
 
         List<CapturingIoLog.Rec> toolRecs = ioLog.records.stream()

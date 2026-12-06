@@ -73,7 +73,7 @@ class TurnIdsInTheLogTest {
                 c.start("[request " + requestId + " from project1/chat-01]\nRun the job.", null, emitted::add,
                         chatRef, done.end(), requestId, false, List.of(),
                         ChatSession.ASK_CHAT_SOURCE_PREFIX + "project1/chat-01", requestId);
-                c.runUntilEnd();
+                TurnToEnd.run(c);
                 c.onPromptComplete(emitted::add, done.end(), chatRef);
             }).join();
 

@@ -61,7 +61,7 @@ class ChatSessionPromptWorkflowTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start(userPrompt, null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
         return provider;
     }
@@ -97,7 +97,7 @@ class ChatSessionPromptWorkflowTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("hello", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
 
         String parts = chatRef.ask(c -> c.toolInstructionsText() + c.skillCatalogPart() + c.projectInstructionsPart()).join();

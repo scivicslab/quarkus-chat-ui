@@ -58,7 +58,7 @@ class ReadsDuringATurnTest {
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tell(c -> {   // in the mailbox, as the queue runs a turn: the actor is held until it ends
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                c.runUntilEnd();
+                TurnToEnd.run(c);
             });
             assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));
 
@@ -95,7 +95,7 @@ class ReadsDuringATurnTest {
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tell(c -> {
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                c.runUntilEnd();
+                TurnToEnd.run(c);
             });
             assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));
 

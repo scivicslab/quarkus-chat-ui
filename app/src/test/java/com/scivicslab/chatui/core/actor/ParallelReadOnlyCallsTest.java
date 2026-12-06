@@ -133,7 +133,7 @@ class ParallelReadOnlyCallsTest {
         };
         chatRef.tellNow(c -> {
             c.start("go", null, emitter, chatRef, done.end(), "result-" + System.nanoTime(), false, List.of(), "screen", null);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         });
         return done;
     }

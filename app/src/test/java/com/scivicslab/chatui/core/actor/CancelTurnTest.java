@@ -87,7 +87,7 @@ class CancelTurnTest {
         chatRef.tellNow(c -> {
             c.start("compute", null, e -> { }, chatRef, done.end(), "result-" + System.nanoTime(), false,
                     List.of(), "screen", null);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         });
         return done;
     }
@@ -125,7 +125,7 @@ class CancelTurnTest {
                 c.start("compute", null, e -> { }, chatRef, done.end(), "result-" + System.nanoTime(), false,
                         List.of(), "screen", null);
                 c.cancel();
-                c.runUntilEnd();
+                TurnToEnd.run(c);
             });
             done.get(5, TimeUnit.SECONDS);
             assertEquals(0, provider.modelRequests.get(), "the loop did not ask the model");

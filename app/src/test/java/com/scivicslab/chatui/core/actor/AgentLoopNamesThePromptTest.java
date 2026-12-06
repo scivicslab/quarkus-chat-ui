@@ -106,7 +106,7 @@ class AgentLoopNamesThePromptTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("hello", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
         }).join();
         assertEquals(1, provider.received.size(), "the conversation still answers, on the loop it had");
     }

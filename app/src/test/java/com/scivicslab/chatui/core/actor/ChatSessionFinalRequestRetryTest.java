@@ -84,7 +84,7 @@ class ChatSessionFinalRequestRetryTest {
         String[] result = new String[2];
         chatRef.tellNow(c -> {
             c.start("find something", null, event -> {}, chatRef, TurnEnd.nobody(), "key", false);
-            c.runUntilEnd();
+            TurnToEnd.run(c);
             result[0] = c.getCompletedResult("key");
             result[1] = c.getCompletedEnding("key");
         }).join();

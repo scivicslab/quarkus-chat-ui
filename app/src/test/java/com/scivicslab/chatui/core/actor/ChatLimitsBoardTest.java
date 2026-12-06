@@ -59,7 +59,7 @@ class ChatLimitsBoardTest {
             com.scivicslab.pojoactor.core.ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tellNow(c -> {
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                c.runUntilEnd();
+                TurnToEnd.run(c);
             });
             assertEquals(true, provider.inTurn.await(10, TimeUnit.SECONDS));
             assertEquals(42, chat.getStepLimitDirect());
