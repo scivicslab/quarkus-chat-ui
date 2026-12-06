@@ -1,6 +1,7 @@
 package com.scivicslab.chatui.harness;
 
 import com.scivicslab.chatui.kernel.BlockingJob;
+import com.scivicslab.chatui.kernel.EventQueue;
 import com.scivicslab.chatui.kernel.StateOwner;
 
 import java.io.BufferedReader;
@@ -25,7 +26,7 @@ import java.util.regex.Pattern;
  * duplication.</p>
  *
  * <p>With {@code --input-format stream-json}, the process stays alive across turns.
- * {@link #sendPrompt} writes to stdin and returns; a job reads stdout and the events reach the prompt's listener as messages.</p>
+ * {@link #sendPrompt} writes to stdin and reads stdout until a result event arrives.</p>
  */
 public class CliProcess {
 
@@ -38,63 +39,25 @@ public class CliProcess {
     private final String binary;
     private final String apiKeyEnvVar;
     private final StreamEventParser parser = new StreamEventParser();
-    private final Delays delays;
-
-    /** How long a turn may go without an event before it is checked that the process still runs. */
-    static final long IDLE_CHECK_MS = 60_000;
-
-    /** How long an autonomous turn may go quiet before its drain ends. */
-    static final long AUTONOMOUS_QUIET_MS = 5_000;
 
     /**
-     * The party a prompt's turn reports to. Its methods run as messages of the turn's pump, in the order the turn's events
-     * happened; they may call this process's methods, which never wait for the pump.
-     */
-    public interface TurnListener {
-        /** One event of the turn. */
-        void onEvent(StreamEvent event);
-
-        /**
-         * The turn has ended, or could not start.
-         *
-         * @param status  0 at the turn's result, {@link #SUSPENDED} when the CLI is parked on calls, -1 when the turn was
-         *                interrupted, cancelled, or could not start
-         * @param failure why it could not go on: {@link EndedWithoutResult} when the process ended before the turn's
-         *                {@code result}, another {@link IOException} when the process could not be started or written to;
-         *                {@code null} otherwise
-         */
-        void onEnd(int status, IOException failure);
-    }
-
-    /** The party an autonomous drain reports to; its methods run as messages of the autonomous pump. */
-    public interface AutonomousListener {
-        /** One event of the autonomous turn. */
-        void onEvent(StreamEvent event);
-
-        /** The drain has ended: at the turn's result, when it went quiet, or when it was cancelled. */
-        void onEnd(boolean surfaced);
-    }
-
-    /**
-     * What several threads share of the process: the flags that route its events, the calls the CLI is parked on, the
-     * process and its options. It is a plain object for one owner, an actor: the reader of the process's output tells it
-     * each event, the conversation's calls change it, and a call to chat-ui's tools parks through it.
+     * What several threads share of the process: the events of the prompt's turn and the autonomous ones, the calls
+     * the CLI is parked on, and the flags that route them. It is a plain object for one owner, an actor: the reader of the
+     * process's output tells it each event, the turn waits on it, and a call to chat-ui's tools parks through it.
      *
-     * <p>Events produced while a prompt turn is in flight (between writeUserMessage and the turn's result event) go to the
-     * turn's pump and reach the prompt's {@link TurnListener}. Events produced while no prompt is active (the CLI emitting by
-     * itself: a background job finishing, a ScheduleWakeup firing) go to the autonomous pump and reach a drain. Routing by
-     * {@code turnActive} keeps autonomous output from being mis-delivered as the response to the next prompt.</p>
-     *
-     * <p>Its messages tell the pumps and never ask them, so a party of a pump may ask this owner.</p>
+     * <p>Events produced while a prompt turn is in flight (between writeUserMessage and the turn's result event) go to
+     * {@code turn} and are consumed by sendPrompt. Events produced while no prompt is active (the CLI emitting by itself:
+     * a background job finishing, a ScheduleWakeup firing) go to {@code autonomous} and are consumed by
+     * pollAutonomousEvent. Routing by {@code turnActive} keeps autonomous output from being mis-delivered as the response
+     * to the next prompt.</p>
      */
-    final class CliState {
-        /**
-         * Calls to chat-ui's tools the CLI waits on, by the id of their {@link StreamEvent#parkedCall} event: what the party
-         * that waits for the answer does with it (it tells its actor); run once, by {@link CliProcess#answer}.
-         */
-        final java.util.Map<String, java.util.function.Consumer<String>> parked = new java.util.LinkedHashMap<>();
+    static final class CliState {
+        final EventQueue<StreamEvent> turn = new EventQueue<>();
+        final EventQueue<StreamEvent> autonomous = new EventQueue<>();
+        /** Calls to chat-ui's tools the CLI waits on, by the id of their {@link StreamEvent#parkedCall} event. */
+        final java.util.Map<String, java.util.concurrent.CompletableFuture<String>> parked = new java.util.LinkedHashMap<>();
         long seq;
-        /** The turn is parked: its listener was told {@link CliProcess#SUSPENDED} and it has not been resumed. */
+        /** The turn is parked: {@link CliProcess#sendPrompt} returned {@link CliProcess#SUSPENDED} and has not been resumed. */
         boolean suspended;
         boolean turnActive;
         /** True from the first event of a turn the CLI started by itself until that turn's result. */
@@ -112,132 +75,48 @@ public class CliProcess {
         String lastSessionId;
         /** The model value the running process was started with, so a changed model or window can be seen between turns. */
         String launchedModel;
-        /** The number of the interrupted turn {@link CliProcess#endTurn} is ending, 0 when none is. */
-        long ending;
-        long endings;
-        /** How long the ending waits for the interrupted turn's result, for its warning. */
-        long endingWaitMs;
-        /** A prompt sent while a turn was being ended: it starts when the ending is over. */
-        DeferredPrompt afterEnding;
-        /** The job that started the latest deferred prompt, for a test. */
-        BlockingJob<Void> deferredStart;
 
         void route(StreamEvent event) {
             boolean isResult = "result".equals(event.type());
             if (!turnActive) {
-                autonomousPump.tell(p -> p.offer(event));
+                autonomous.offer(event);
                 autonomousTurnOpen = !isResult;
             } else if (autonomousTurnOpen) {
                 // A prompt was written while the CLI was part-way through a turn it started by itself.
                 // The CLI answers the two turns in order, so the events up to the first result still
                 // belong to the autonomous turn; the prompt's own events follow.
-                autonomousPump.tell(p -> p.offer(event));
+                autonomous.offer(event);
                 if (isResult) autonomousTurnOpen = false;
             } else {
-                turnPump.tell(p -> p.offer(event));
+                turn.offer(event);
                 if (isResult) turnActive = false;
             }
         }
 
-        /** Parks the call; {@code answered} gets the observation, at once when no turn of the conversation is running. */
-        void park(String tool, String argumentsJson, java.util.function.Consumer<String> answered) {
+        /** @return the future of the parked call, complete at once when no turn of the conversation is running */
+        java.util.concurrent.CompletableFuture<String> park(String tool, String argumentsJson) {
+            java.util.concurrent.CompletableFuture<String> result = new java.util.concurrent.CompletableFuture<>();
             if (!turnActive) {
                 // A turn the CLI started by itself (a background job, a wake-up) is no turn of the conversation.
-                answered.accept("error: no turn of this conversation is running, so the call was not run");
-                return;
+                result.complete("error: no turn of this conversation is running, so the call was not run");
+                return result;
             }
             String id = "chat-ui-call-" + (++seq);
-            parked.put(id, answered);
-            StreamEvent call = StreamEvent.parkedCall(id, tool, argumentsJson);
-            turnPump.tell(p -> p.offer(call));
-        }
-
-        /** The output of {@code closed} has closed: a prompt still waiting for its result is told, with the exit code. */
-        void outputClosed(Process closed, Integer exitCode) {
-            // Only for the process this reader reads: a process cancelled earlier must not end a later prompt.
-            if (process != closed || !turnActive) return;
-            StreamEvent event = StreamEvent.text(OUTPUT_CLOSED, exitCode == null ? null : String.valueOf(exitCode));
-            turnPump.tell(p -> p.offer(event));
-        }
-
-        /** Gives every parked call {@link #TURN_ENDED}. */
-        void answerAllParked() {
-            List<java.util.function.Consumer<String>> waiting = List.copyOf(parked.values());
-            parked.clear();
-            for (java.util.function.Consumer<String> answered : waiting) answered.accept(TURN_ENDED);
+            parked.put(id, result);
+            turn.offer(StreamEvent.parkedCall(id, tool, argumentsJson));
+            return result;
         }
 
         /** Forgets the prompt's turn. */
         void forgetTurn() {
             turnActive = false;
             autonomousTurnOpen = false;
-            turnPump.tell(TurnPump::forget);
-            autonomousPump.tell(TurnPump::forget);
-        }
-
-        /**
-         * Destroys the running process and resets all I/O handles. The process goes first, and with it the stdin: a prompt
-         * that has not written yet then fails at once, and one that has is ended by the interrupt of its pump, which a later
-         * start of a turn cannot take back.
-         */
-        void cancelNow() {
-            cancels++;
-            Process p = process;
-            process = null;
-            stdin = null;
-            BlockingJob<Void> reader = readerJob;
-            readerJob = null;
-            if (reader != null) reader.cancel();
-            suspended = false;
-            // Ends the turn and the drain that are reading events, as the interrupt of their thread did.
-            turnPump.tell(TurnPump::interrupt);
-            autonomousPump.tell(TurnPump::interrupt);
-            answerAllParked();
-            forgetTurn();
-            ending = 0;
-            DeferredPrompt deferred = afterEnding;
-            afterEnding = null;
-            if (deferred != null) turnPump.tell(pump -> deferred.listener().onEnd(-1, null));
-            if (p != null && p.isAlive()) {
-                p.destroy();
-                logger.info(binary + " CLI process cancelled");
-            }
-        }
-
-        /**
-         * The ending of turn {@code number} is over: its result came, its output closed, or its time ran out. A CLI still in
-         * the turn is stopped, its session kept for the next prompt to resume; a prompt sent meanwhile starts now.
-         */
-        void endingOver(long number) {
-            if (ending != number || number == 0) return;
-            ending = 0;
-            // Taken before a stop of the CLI, which ends a prompt still waiting as cancelled: this one is not cancelled.
-            DeferredPrompt deferred = afterEnding;
-            afterEnding = null;
-            if (turnActive) {
-                logger.warning(binary + " CLI did not end its interrupted turn in " + endingWaitMs + " ms; stopping it");
-                cancelNow();
-            } else {
-                // The interrupted turn's last events, its result included, belong to no prompt.
-                turnPump.tell(TurnPump::forget);
-            }
-            answerAllParked();
-            if (deferred != null) {
-                // Starting a process and writing to it block; that is a job's work, not this owner's.
-                deferredStart = BlockingJob.start("cli-deferred-prompt", () -> {
-                    startTurn(deferred.prompt(), deferred.imageDataUrls(), deferred.listener());
-                    return null;
-                }, null);
-            }
+            turn.clear();
+            autonomous.clear();
         }
     }
 
-    /** A prompt sent while an interrupted turn was being ended. */
-    private record DeferredPrompt(String prompt, List<String> imageDataUrls, TurnListener listener) { }
-
-    private final StateOwner<TurnPump> turnPump;
-    private final StateOwner<TurnPump> autonomousPump;
-    private final StateOwner<CliState> state;
+    private final StateOwner<CliState> state = new StateOwner<>("cli-process", new CliState());
 
     /** For a test: run when a start has counted the cancels so far, so a cancel sent after it is one that came during the start. */
     Runnable startBegan;
@@ -266,19 +145,9 @@ public class CliProcess {
      * @param config       the initial configuration for the subprocess
      */
     public CliProcess(String binary, String apiKeyEnvVar, CliConfig config) {
-        this(binary, apiKeyEnvVar, config, Delays.SCHEDULED);
-    }
-
-    /** As the public constructor, with the timers armed by {@code delays}: a test fires them itself. */
-    CliProcess(String binary, String apiKeyEnvVar, CliConfig config, Delays delays) {
         this.binary = binary;
         this.apiKeyEnvVar = apiKeyEnvVar;
-        this.delays = delays;
-        this.turnPump = TurnPump.create("cli-turn", PARK_SETTLE_MS, IDLE_CHECK_MS, delays);
-        this.autonomousPump = TurnPump.create("cli-autonomous", PARK_SETTLE_MS, AUTONOMOUS_QUIET_MS, delays);
-        CliState initial = new CliState();
-        initial.config = config;
-        this.state = new StateOwner<>("cli-process", initial);
+        state.run(s -> s.config = config);
     }
 
     /**
@@ -354,8 +223,9 @@ public class CliProcess {
         BufferedReader stdoutReader =
                 new BufferedReader(new InputStreamReader(started.getInputStream()));
 
-        // A job reads stdout for the life of the process and tells the owner each parsed event, which routes it to the
-        // turn or to the autonomous turns: both prompted and autonomous (background-job / ScheduleWakeup) turns.
+        // Background thread: read stdout continuously and route parsed events into the turn or
+        // autonomous queue. Keeps running while the process is alive, picking up both prompted and
+        // autonomous (background-job / ScheduleWakeup) turns.
         BlockingJob<Void> stdoutJob = BlockingJob.start("cli-stdout", () -> {
             try {
                 String line;
@@ -378,19 +248,10 @@ public class CliProcess {
                     }
                 }
             } catch (IOException ignored) {}
-            // The output closed: the process is ending. A prompt still waiting for its result is told at once, with how
-            // the process ended (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
-            Integer exitCode = null;
-            try {
-                started.onExit().get(5, TimeUnit.SECONDS);
-                exitCode = started.exitValue();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
-                // The process did not end in time: the exit code stays unknown.
-            }
-            Integer code = exitCode;
-            state.tell(s -> s.outputClosed(started, code));
+            // The output closed: the process is ending. A prompt still waiting for its result is told at once
+            // rather than at its next 60-second poll (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
+            // Only for the process this reader reads: a process cancelled earlier must not end a later prompt.
+            state.tell(s -> { if (s.process == started && s.turnActive) s.turn.offer(StreamEvent.text(OUTPUT_CLOSED, null)); });
             return null;
         }, started::destroy);
         state.run(s -> s.readerJob = stdoutJob);
@@ -411,72 +272,55 @@ public class CliProcess {
     }
 
     /**
-     * Sends a prompt and returns at once; the turn's events and its end reach {@code listener}. The process stays alive
-     * after a turn completes.
+     * Sends a prompt and streams response events to the callback.
+     * The process stays alive after a turn completes.
      *
-     * <p>Writes the user message to stdin and attaches the listener to the turn's pump, which hands it the events the
-     * output reader routes to the turn until a {@code result} event, or until the CLI is parked on calls.</p>
+     * <p>Writes the user message to stdin, then reads events from {@code turnQueue}
+     * (filled by the background reader thread while the turn is active) until a
+     * {@code result} event is received.</p>
+     *
+     * @throws EndedWithoutResult when the process ended before the prompt's {@code result}
      */
-    public void sendPrompt(String prompt, TurnListener listener) {
-        sendPrompt(prompt, List.of(), listener);
+    public int sendPrompt(String prompt, StreamCallback callback) throws IOException {
+        return sendPrompt(prompt, List.of(), callback);
     }
 
     /**
-     * Sends a prompt with attached images. See {@link #sendPrompt(String, TurnListener)} for the turn protocol;
-     * {@code imageDataUrls} are data URLs (e.g. {@code data:image/png;base64,...}) rendered as Claude image content
+     * Sends a prompt with attached images and streams response events to the callback.
+     * See {@link #sendPrompt(String, StreamCallback)} for the turn protocol; {@code imageDataUrls}
+     * are data URLs (e.g. {@code data:image/png;base64,...}) rendered as Claude image content
      * blocks alongside the text.
-     *
-     * <p>A prompt sent while an interrupted turn is being ended ({@link #endTurn}) starts when that ending is over.</p>
      */
-    public void sendPrompt(String prompt, List<String> imageDataUrls, TurnListener listener) {
-        boolean deferred = state.ask(s -> {
-            if (s.ending == 0) return false;
-            s.afterEnding = new DeferredPrompt(prompt, imageDataUrls, listener);
-            return true;
-        });
-        if (!deferred) startTurn(prompt, imageDataUrls, listener);
-    }
-
-    private void startTurn(String prompt, List<String> imageDataUrls, TurnListener listener) {
+    public int sendPrompt(String prompt, List<String> imageDataUrls, StreamCallback callback) throws IOException {
         // A model or window chosen since the process started reaches it only by starting it again (--model and the 1M switch
         // are read at start), so between turns the process is stopped here and started below, resuming the session.
         boolean changed = state.ask(s -> s.process != null && s.process.isAlive() && !s.suspended && !s.turnActive
                 && ClaudeModelChoice.needsRestart(s.launchedModel, s.config.model()));
         if (changed) restartBeforeNextPrompt();
-        long cancelsAtTurn;
-        try {
-            Process running = currentProcess();
-            if (running == null || !running.isAlive()) {
-                long cancelsAtStart = state.ask(s -> s.cancels);
-                if (startBegan != null) startBegan.run();
-                state.run(s -> {
-                    s.autonomousTurnOpen = false;
-                    turnPump.tell(TurnPump::forget);
-                    autonomousPump.tell(TurnPump::forget);
-                });
-                if (!startProcess(cancelsAtStart)) {
-                    listener.onEnd(-1, null);
-                    return;
-                }
+        Process running = currentProcess();
+        if (running == null || !running.isAlive()) {
+            long cancelsAtStart = state.ask(s -> s.cancels);
+            if (startBegan != null) startBegan.run();
+            state.run(s -> {
+                s.turn.clear();
+                s.autonomous.clear();
+                s.autonomousTurnOpen = false;
+            });
+            if (!startProcess(cancelsAtStart)) {
+                if (callback != null) callback.onComplete(-1);
+                return -1;
             }
-            // Mark the turn active before writing so the reader routes the response to the turn.
-            cancelsAtTurn = beginTurn();
-            writeUserMessage(prompt, imageDataUrls);
-        } catch (IOException e) {
-            listener.onEnd(-1, e);
-            return;
         }
-        PromptTurn turn = new PromptTurn(listener);
-        // A cancel that came since the turn began has interrupted no party yet; the turn ends as interrupted instead.
-        state.tell(s -> {
-            if (s.cancels != cancelsAtTurn) turnPump.tell(p -> listener.onEnd(-1, null));
-            else turnPump.tell(p -> p.attach(turn));
-        });
+
+        // Mark the turn active before writing so the reader routes the response to turnQueue.
+        beginTurn();
+        writeUserMessage(prompt, imageDataUrls);
+        return readTurn(callback);
     }
 
     /**
-     * The listener was told this: the CLI is parked on calls to chat-ui's tools, which the listener was given as
-     * {@link StreamEvent#parkedCall} events. Its turn goes on after {@link #answer} and {@link #resume}.
+     * {@link #sendPrompt} returned this: the CLI is parked on calls to chat-ui's tools, which the callback was given
+     * as {@link StreamEvent#parkedCall} events. Its turn goes on after {@link #answer} and {@link #resume}.
      */
     public static final int SUSPENDED = 1;
 
@@ -495,20 +339,15 @@ public class CliProcess {
             + "sends a new message when the work continues.";
 
     /**
-     * Goes on with the turn after the listener was told {@link #SUSPENDED} and the parked calls were answered; returns at
-     * once, and the turn's events from where it stopped reach {@code listener}, until its result or the next parked call.
+     * Reads the turn's events after {@link #sendPrompt} returned {@link #SUSPENDED} and the parked calls were
+     * answered, until its result or the next parked call.
      *
-     * @throws IllegalStateException when no turn of the CLI is parked
+     * @return 0 at the turn's result, {@link #SUSPENDED} when the CLI is parked on calls again, -1 when interrupted
+     * @throws EndedWithoutResult when the process ended before the turn's {@code result}
      */
-    public void resume(TurnListener listener) {
-        PromptTurn turn = new PromptTurn(listener);
-        boolean resumed = state.ask(s -> {
-            if (!s.suspended) return false;
-            s.suspended = false;
-            turnPump.tell(p -> p.attach(turn));
-            return true;
-        });
-        if (!resumed) throw new IllegalStateException("no turn of the CLI is parked");
+    public int resume(StreamCallback callback) throws IOException {
+        if (!isSuspended()) throw new IllegalStateException("no turn of the CLI is parked");
+        return readTurn(callback);
     }
 
     /** @return whether the CLI's turn is parked on calls to chat-ui's tools ({@link #SUSPENDED}) */
@@ -516,15 +355,15 @@ public class CliProcess {
 
     /**
      * Parks a call the CLI made to a tool of chat-ui's MCP server, from the thread that took the MCP request. The
-     * running turn reports it as a {@link StreamEvent#parkedCall} event; {@code answered} is run once with what
+     * running turn reports it as a {@link StreamEvent#parkedCall} event; the future completes with what
      * {@link #answer} gives, or with {@link #TURN_ENDED} when {@link #endTurn} comes first.
      *
      * @param tool          the tool's name
      * @param argumentsJson the arguments as a JSON object text
-     * @param answered      what the party that waits does with the observation the CLI receives (it tells its actor)
+     * @return the observation the CLI receives
      */
-    public void park(String tool, String argumentsJson, java.util.function.Consumer<String> answered) {
-        state.run(s -> s.park(tool, argumentsJson, answered));
+    public java.util.concurrent.CompletableFuture<String> park(String tool, String argumentsJson) {
+        return state.ask(s -> s.park(tool, argumentsJson));
     }
 
     /**
@@ -534,28 +373,21 @@ public class CliProcess {
      * @param text   the observation
      */
     public void answer(String callId, String text) {
-        java.util.function.Consumer<String> waiter = state.ask(s -> s.parked.remove(callId));
-        if (waiter != null) waiter.accept(text);
+        java.util.concurrent.CompletableFuture<String> call = state.ask(s -> s.parked.remove(callId));
+        if (call != null) call.complete(text);
     }
 
     /**
-     * The conversation's turn has ended; returns without waiting for the CLI. Calls still parked receive
-     * {@link #TURN_ENDED}; a CLI turn not yet at its result is interrupted and its events up to the result dropped, calls it
-     * parks meanwhile answered with {@link #TURN_ENDED}. A CLI that does not reach its result within {@code waitMs} is
-     * stopped; its session is kept, and the next prompt resumes it. A prompt sent before the ending is over starts when it
-     * is.
+     * The conversation's turn has ended. Calls still parked receive {@link #TURN_ENDED}; a CLI turn not yet at its
+     * result is interrupted and its events up to the result dropped. A CLI that does not reach its result within
+     * {@code waitMs} is stopped; its session is kept, and the next prompt resumes it.
      *
      * @param waitMs how long to wait for the interrupted turn's result
      */
     public void endTurn(long waitMs) {
-        long number = state.ask(s -> {
-            s.suspended = false;
-            if (!s.turnActive) return 0L;
-            s.ending = ++s.endings;
-            s.endingWaitMs = waitMs;
-            return s.ending;
-        });
-        if (number != 0 && isAlive()) {
+        state.run(s -> s.suspended = false);
+        Process turnProcess = currentProcess();
+        if (isTurnActive() && turnProcess != null && turnProcess.isAlive()) {
             try {
                 writeInterrupt();
             } catch (IOException e) {
@@ -563,20 +395,29 @@ public class CliProcess {
             }
         }
         answerAllParked();
-        if (number == 0) {
-            // The interrupted turn's last events, its result included, belong to no prompt.
-            state.run(s -> {
-                turnPump.tell(TurnPump::forget);
-                s.answerAllParked();
-            });
-            return;
+        long deadline = System.currentTimeMillis() + waitMs;
+        try {
+            while (isTurnActive()) {
+                long left = deadline - System.currentTimeMillis();
+                StreamEvent event = left <= 0 ? null : pollTurnEvent(left);
+                if (event == null || OUTPUT_CLOSED.equals(event.type())) break;
+                if (StreamEvent.PARKED_CALL.equals(event.type())) answer(event.toolUseId(), TURN_ENDED);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        turnPump.tell(p -> p.attach(new EndingTurn(number)));
-        delays.after(state, waitMs, s -> s.endingOver(number));
+        if (isTurnActive()) {
+            logger.warning(binary + " CLI did not end its interrupted turn in " + waitMs + " ms; stopping it");
+            cancel();
+        } else {
+            // The interrupted turn's last events, its result included, belong to no prompt.
+            state.run(s -> s.turn.clear());
+        }
+        answerAllParked();
     }
 
     private void answerAllParked() {
-        state.run(CliState::answerAllParked);
+        for (String id : state.ask(s -> List.copyOf(s.parked.keySet()))) answer(id, TURN_ENDED);
     }
 
     /** Writes Claude Code's stream-json interrupt, which ends the running turn with a result. */
@@ -588,112 +429,49 @@ public class CliProcess {
         stdinStream.flush();
     }
 
-    /** A prompt's turn, attached to the turn's pump: its events go to the listener until its result or a parked step. */
-    private final class PromptTurn implements TurnPump.Party {
-        private final TurnListener listener;
-        private boolean closed;
-        private Integer exitCode;
-
-        PromptTurn(TurnListener listener) {
-            this.listener = listener;
-        }
-
-        @Override
-        public TurnPump.Step event(StreamEvent event) {
-            if (OUTPUT_CLOSED.equals(event.type())) {
-                closed = true;
-                exitCode = event.content() == null ? null : Integer.valueOf(event.content());
-                return TurnPump.Step.LAST;
-            }
-            listener.onEvent(event);
-            return "result".equals(event.type()) ? TurnPump.Step.LAST : TurnPump.Step.GO_ON;
-        }
-
-        @Override
-        public boolean idle() {
-            Process alive = currentProcess();
-            if (alive != null && alive.isAlive()) {
-                // Process is alive but slow (e.g. 529 retries in progress) — keep waiting.
-                // Do NOT end here: the response will eventually arrive and must reach the listener.
-                logger.info(binary + " CLI: no event in 60s but process is alive — continuing to wait...");
-                return false;
-            }
-            exitCode = alive == null ? null : alive.exitValue();
-            closed = true;
-            return true;
-        }
-
-        @Override
-        public void ended(TurnPump.End how) {
-            switch (how) {
-                case LAST, IDLE -> {
-                    if (closed) listener.onEnd(-1, endedWithoutResult(exitCode));
-                    else listener.onEnd(0, null);
+    /** Reads the in-flight turn's events until its result, or until it is parked on calls. */
+    private int readTurn(StreamCallback callback) throws IOException {
+        state.run(s -> s.suspended = false);
+        try {
+            while (true) {
+                StreamEvent event = pollTurnEvent(60_000);
+                if (event == null) {
+                    Process alive = currentProcess();
+                    if (alive != null && alive.isAlive()) {
+                        // Process is alive but slow (e.g. 529 retries in progress) — keep waiting.
+                        // Do NOT return here: the response will eventually arrive and must reach the callback.
+                        logger.info(binary + " CLI: no event in 60s but process is alive — continuing to wait...");
+                        continue;
+                    }
+                    if (callback != null) callback.onComplete(-1);
+                    throw endedWithoutResult();
                 }
-                case SETTLED -> {
+                if (OUTPUT_CLOSED.equals(event.type())) {
+                    if (callback != null) callback.onComplete(-1);
+                    throw endedWithoutResult();
+                }
+                if (callback != null) callback.onEvent(event);
+                if ("result".equals(event.type())) return 0;
+                if (StreamEvent.PARKED_CALL.equals(event.type())) {
+                    // The calls the CLI makes alongside this one arrive within a moment; they are handed over
+                    // together, as one step's calls.
+                    StreamEvent more;
+                    while ((more = pollTurnEvent(PARK_SETTLE_MS)) != null) {
+                        if (OUTPUT_CLOSED.equals(more.type())) {
+                            if (callback != null) callback.onComplete(-1);
+                            throw endedWithoutResult();
+                        }
+                        if (callback != null) callback.onEvent(more);
+                        if ("result".equals(more.type())) return 0;
+                    }
                     state.run(s -> s.suspended = true);
-                    listener.onEnd(SUSPENDED, null);
+                    return SUSPENDED;
                 }
-                case INTERRUPTED -> listener.onEnd(-1, null);
             }
-        }
-    }
-
-    /**
-     * The turn {@link #endTurn} interrupted, attached to the turn's pump until its result: calls the CLI parks meanwhile
-     * are answered with {@link #TURN_ENDED}, and nothing reaches a prompt.
-     */
-    private final class EndingTurn implements TurnPump.Party {
-        private final long number;
-
-        EndingTurn(long number) {
-            this.number = number;
-        }
-
-        @Override
-        public TurnPump.Step event(StreamEvent event) {
-            if (StreamEvent.PARKED_CALL.equals(event.type())) {
-                answer(event.toolUseId(), TURN_ENDED);
-                return TurnPump.Step.GO_ON;
-            }
-            return "result".equals(event.type()) || OUTPUT_CLOSED.equals(event.type())
-                    ? TurnPump.Step.LAST : TurnPump.Step.GO_ON;
-        }
-
-        @Override
-        public boolean settles() { return false; }
-
-        @Override
-        public void ended(TurnPump.End how) {
-            state.tell(s -> s.endingOver(number));
-        }
-    }
-
-    /** An autonomous turn's drain, attached to the autonomous pump until the turn's result or until it goes quiet. */
-    private static final class AutonomousDrain implements TurnPump.Party {
-        private final AutonomousListener listener;
-        private boolean surfaced;
-
-        AutonomousDrain(AutonomousListener listener) {
-            this.listener = listener;
-        }
-
-        @Override
-        public TurnPump.Step event(StreamEvent event) {
-            listener.onEvent(event);
-            surfaced = true;
-            return "result".equals(event.type()) ? TurnPump.Step.LAST : TurnPump.Step.GO_ON;
-        }
-
-        @Override
-        public boolean settles() { return false; }
-
-        @Override
-        public boolean idle() { return true; }
-
-        @Override
-        public void ended(TurnPump.End how) {
-            listener.onEnd(surfaced);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (callback != null) callback.onComplete(-1);
+            return -1;
         }
     }
 
@@ -719,25 +497,32 @@ public class CliProcess {
     }
 
     /** Forgets the prompt's turn and says how the process ended. */
-    private EndedWithoutResult endedWithoutResult(Integer code) {
+    private EndedWithoutResult endedWithoutResult() {
         state.run(CliState::forgetTurn);
+        Process p = currentProcess();
+        Integer code = null;
+        if (p != null) {
+            try {
+                if (p.waitFor(5, TimeUnit.SECONDS)) code = p.exitValue();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         logger.warning(binary + " CLI ended in the middle of a prompt, exit code " + code);
         return new EndedWithoutResult(binary, code);
     }
 
     /**
-     * Drains one autonomous turn (output produced while no prompt's turn was active — e.g. a background job finishing or a
-     * ScheduleWakeup firing) and returns at once: its events reach {@code listener} until the turn's result, or until none
-     * has come for {@link #AUTONOMOUS_QUIET_MS}. With nothing buffered the listener is told at once that nothing surfaced.
+     * Polls for the next autonomous event (one produced while no {@link #sendPrompt} turn was
+     * active — e.g. a background job finishing or a ScheduleWakeup firing). Consumed by the
+     * ChatActor's idle monitor to surface such output as its own assistant turn.
+     *
+     * @param timeoutMs maximum wait in milliseconds; 0 means non-blocking
+     * @return the next autonomous event, or {@code null} if none arrived within the timeout
      */
-    public void drainAutonomous(AutonomousListener listener) {
-        autonomousPump.tell(p -> {
-            if (!p.hasBuffered()) {
-                listener.onEnd(false);
-                return;
-            }
-            p.attach(new AutonomousDrain(listener));
-        });
+    public StreamEvent pollAutonomousEvent(long timeoutMs) throws InterruptedException {
+        if (timeoutMs <= 0) return state.ask(s -> s.autonomous.pollNow());
+        return state.poll(s -> s.autonomous, timeoutMs);
     }
 
     /**
@@ -747,35 +532,27 @@ public class CliProcess {
      * @return {@code true} if at least one autonomous event is waiting
      */
     public boolean hasAutonomousEvent() {
-        return autonomousPump.ask(TurnPump::hasBuffered);
+        return !state.ask(s -> s.autonomous.isEmpty());
     }
 
-    /**
-     * Marks a prompt turn as started so subsequent events route to the turn.
-     *
-     * @return the cancels counted so far, so a cancel that comes after it can be told apart
-     */
-    long beginTurn() {
-        return state.ask(s -> {
+    /** Marks a prompt turn as started so subsequent events route to the turn queue. */
+    void beginTurn() {
+        state.run(s -> {
+            s.turn.resume();
             s.turnActive = true;
-            return s.cancels;
         });
-    }
-
-    /** For a test: attaches {@code listener} to the turn {@link #beginTurn} began, as {@link #sendPrompt} does after writing. */
-    void listenToTurn(TurnListener listener) {
-        PromptTurn turn = new PromptTurn(listener);
-        turnPump.tell(p -> p.attach(turn));
     }
 
     /** Returns whether a prompt turn is currently in flight (visible for testing). */
     boolean isTurnActive() { return state.ask(s -> s.turnActive); }
 
     /**
-     * Routes one parsed event to the turn or to the autonomous turns depending on whether a prompt turn is in flight. The
-     * {@code result} event is the turn boundary: it belongs to the active turn, and everything after it (until the next
-     * prompt) is autonomous. Flipping {@code turnActive} in the owner, in the order the reader told the events, closes the
-     * window in which a post-result event could leak into the turn and be mis-delivered as the next prompt's response.
+     * Routes one parsed event to the turn queue or the autonomous queue depending on whether a
+     * prompt turn is in flight. The {@code result} event is the turn boundary: it belongs to the
+     * active turn, and everything after it (until the next prompt) is autonomous. Flipping
+     * {@code turnActive} here — in the single reader thread — closes the window in which a
+     * post-result event could leak into the turn stream and be mis-delivered as the next prompt's
+     * response. Uses {@code offer} on unbounded queues, so it never blocks.
      *
      * @param event the parsed stream event to route
      */
@@ -783,34 +560,49 @@ public class CliProcess {
         state.tell(s -> s.route(event));
     }
 
-    /** For a test: the job that started the latest prompt deferred by {@link #endTurn}, or {@code null}. */
-    BlockingJob<Void> deferredStart() {
-        return state.ask(s -> s.deferredStart);
-    }
-
-    /** For a test: the job that reads the running process's stdout, or {@code null}. */
-    BlockingJob<Void> readerJob() {
-        return state.ask(s -> s.readerJob);
-    }
-
     /**
-     * For a test: returns when what was sent so far has been handled. A message to the state tells the pumps, and a party
-     * of a pump may tell the state again, so the owners are passed in that order twice.
+     * Polls the turn queue for the next event of the in-flight prompt.
+     *
+     * @param timeoutMs maximum wait in milliseconds
+     * @return the next turn event, or {@code null} if none arrived within the timeout
+     * @throws InterruptedException if interrupted while waiting
      */
-    void sync() {
-        for (int pass = 0; pass < 2; pass++) {
-            state.run(s -> { });
-            turnPump.run(p -> { });
-            autonomousPump.run(p -> { });
-        }
+    StreamEvent pollTurnEvent(long timeoutMs) throws InterruptedException {
+        return state.poll(s -> s.turn, timeoutMs);
     }
 
     /**
-     * Destroys the running CLI process and resets all I/O handles. A turn or drain that is reading events ends as
-     * interrupted, and the calls parked on it receive {@link #TURN_ENDED}.
+     * Destroys the running CLI process and resets all I/O handles.
      */
     public void cancel() {
-        state.run(CliState::cancelNow);
+        // The process goes first, and with it the stdin: a prompt that has not written yet then fails at once, and one that
+        // has is ended by the interrupt below, which a later start of a turn cannot take back (it can only clear one that was
+        // made before it).
+        Process p = state.ask(s -> {
+            s.cancels++;
+            Process x = s.process;
+            s.process = null;
+            s.stdin = null;
+            return x;
+        });
+        BlockingJob<Void> reader = state.ask(s -> {
+            BlockingJob<Void> job = s.readerJob;
+            s.readerJob = null;
+            return job;
+        });
+        if (reader != null) reader.cancel();
+        // Ends the wait of a turn that is reading events, as the interrupt of its thread did.
+        state.run(s -> {
+            s.turn.interrupt();
+            s.autonomous.cancelWaiting();
+            s.suspended = false;
+        });
+        answerAllParked();
+        state.run(CliState::forgetTurn);
+        if (p != null && p.isAlive()) {
+            p.destroy();
+            logger.info(binary + " CLI process cancelled");
+        }
     }
 
     /**
@@ -1033,4 +825,8 @@ public class CliProcess {
         return sb.toString();
     }
 
+    public interface StreamCallback {
+        void onEvent(StreamEvent event);
+        default void onComplete(int exitCode) {}
+    }
 }

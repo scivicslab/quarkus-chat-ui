@@ -2,25 +2,23 @@ package com.scivicslab.chatui.kernel;
 
 import com.scivicslab.pojoactor.core.ActorClosedException;
 import com.scivicslab.pojoactor.core.ActorRef;
-import com.scivicslab.pojoactor.core.scheduler.Scheduler;
 
-import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
  * The handle to state that one actor owns: the state is a plain object, every use of it is a message, and any thread may send one.
- * {@link #run} and {@link #ask} are answered after every message sent before them; {@link #tell} and {@link #tellAfter} do not
- * wait. {@link #run} and {@link #ask} must not be sent from a message of the same owner: the owner would wait for itself.
+ * {@link #run} and {@link #ask} are answered after every message sent before them; {@link #tell} does not wait.
  *
  * @param <S> the plain state
  */
 public final class StateOwner<S> implements AutoCloseable {
-
-    /** Fires every owner's {@link #tellAfter}; its tick threads are virtual and only hand the change to the owner. */
-    private static final Scheduler TIMERS = new Scheduler(1);
 
     private final ActorRef<S> owner;
 
@@ -56,22 +54,31 @@ public final class StateOwner<S> implements AutoCloseable {
     }
 
     /**
-     * Has the owner change the state after {@code delayMillis}; the caller does not wait. The change is a message to the
-     * owner like any {@link #tell}, sent by the one {@link Scheduler} every owner shares, so a timer needs no thread of its
-     * own. A timer cannot be taken back: a change that may come too late carries a token and checks it against the state.
-     * A change whose time comes after {@link #close()} is dropped. An owner that is about to close withdraws the timers still
-     * pending with {@link #cancelTimer}, so that the scheduler never sends to a closed actor.
+     * Waits for the next event of a queue the state holds, at most {@code timeoutMillis}. The wait is on a future outside the
+     * owner, so the owner stays free to take the next message.
      *
-     * @return what to give {@link #cancelTimer}
+     * @return the event, or {@code null} when none arrived in time
+     * @throws InterruptedException when the caller is interrupted, or the wait was cancelled with {@link EventQueue#cancelWaiting()}
      */
-    public String tellAfter(long delayMillis, Consumer<S> change) {
-        return TIMERS.scheduleOnce(owner.getName() + "-after-" + UUID.randomUUID(), owner, change,
-                Math.max(delayMillis, 0), TimeUnit.MILLISECONDS);
-    }
-
-    /** Withdraws a timer that has not fired; harmless when it has, or when {@code timer} is null. */
-    public static void cancelTimer(String timer) {
-        if (timer != null) TIMERS.cancelTask(timer);
+    public <E> E poll(Function<S, EventQueue<E>> queue, long timeoutMillis) throws InterruptedException {
+        CompletableFuture<E> reader = ask(s -> queue.apply(s).take());
+        try {
+            return reader.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            return ask(s -> queue.apply(s).abandon(reader));
+        } catch (CancellationException e) {
+            throw new InterruptedException("the wait was cancelled");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof CancellationException) throw new InterruptedException("the wait was cancelled");
+            throw new IllegalStateException(e.getCause());
+        } catch (InterruptedException e) {
+            // An event the owner handed to this reader just before the interrupt is not dropped: it is returned, and the
+            // interrupt is kept for the caller's next wait.
+            E arrived = ask(s -> queue.apply(s).abandon(reader));
+            if (arrived == null) throw e;
+            Thread.currentThread().interrupt();
+            return arrived;
+        }
     }
 
     /** @return whether the owner still runs */

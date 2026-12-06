@@ -2,7 +2,6 @@ package com.scivicslab.chatui.harness;
 
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.provider.LlmProvider;
-import com.scivicslab.chatui.kernel.BlockingJob;
 import com.scivicslab.chatui.kernel.StateOwner;
 import com.scivicslab.chatui.plugin.ConversationMcp;
 import com.scivicslab.chatui.core.provider.ProviderCapabilities;
@@ -30,7 +29,7 @@ import java.util.logging.Logger;
  * for the same conversation resumes it with {@code --resume}. Ported from {@code quarkus-chat-ui}'s
  * {@code CliLlmProvider}, without its slash-command handler.</p>
  *
- * <p>Inside one {@link #sendPromptThen} the harness runs its own tools as often as it likes. Each such
+ * <p>Inside one {@link #sendPrompt} the harness runs its own tools as often as it likes. Each such
  * call reaches the conversation as a {@code tool_use} event and its result as a {@code tool_result}
  * event, so the conversation can record them to the I/O log; with {@link ToolSet#FULL} the
  * built-in tools are disabled ({@code --tools ""}) and the conversation's own tools serve instead.</p>
@@ -157,8 +156,8 @@ public class ClaudeCodeProvider implements LlmProvider {
      * there, the id would be read back the next time a provider is created for this conversation,
      * and the conversation the command was meant to leave behind would come back.</p>
      *
-     * <p>Any other line is a command of the CLI, such as {@code /compact}: it is answered when the CLI has carried it
-     * out, so only {@link #handleCommandThen} sends it ({@link #sendToCli}); here it is refused.</p>
+     * <p>Any other line is a command of the CLI, such as {@code /compact}, and is sent to it
+     * ({@link #sendToCli}).</p>
      *
      * @param input the whole line, leading slash included
      * @return one event per thing to show
@@ -166,8 +165,7 @@ public class ClaudeCodeProvider implements LlmProvider {
     @Override
     public List<ChatEvent> handleCommand(String input) {
         if (!commandHandler.isLocalCommand(input)) {
-            return List.of(ChatEvent.error(input.trim().split("\\s+", 2)[0]
-                    + " is a command of the CLI and is answered only through handleCommandThen"));
+            return sendToCli(input.trim());
         }
         List<ChatEvent> responses = new ArrayList<>();
         commandHandler.handle(input, responses::add);
@@ -178,17 +176,7 @@ public class ClaudeCodeProvider implements LlmProvider {
     }
 
     /**
-     * Carries out one command and tells {@code answered} what the person should see: a command of this program at once,
-     * as {@link #handleCommand} does, and a command of the CLI when the CLI has answered it ({@link #sendToCli}).
-     */
-    @Override
-    public void handleCommandThen(String input, Consumer<List<ChatEvent>> answered) {
-        if (commandHandler.isLocalCommand(input)) answered.accept(handleCommand(input));
-        else sendToCli(input.trim(), answered);
-    }
-
-    /**
-     * Sends a line beginning with a slash to {@code claude} as it is, and tells {@code answered} the answer to show.
+     * Sends a line beginning with a slash to {@code claude} as it is, and returns the answer to show.
      *
      * <p>The line has to reach the CLI as the whole of the message: the CLI recognises a command
      * only at the start of the message, and the prompts the conversation builds for a turn open
@@ -200,15 +188,13 @@ public class ClaudeCodeProvider implements LlmProvider {
      * <p>Run with a turn in flight, the line would be answered in the middle of that turn's events,
      * so it is refused instead.</p>
      *
-     * @param line     the whole line, leading slash included
-     * @param answered told the CLI's answer as {@code info} events, or one {@code error} event; once, from the thread
-     *                 the turn ends on
+     * @param line the whole line, leading slash included
+     * @return the CLI's answer as {@code info} events, or one {@code error} event
      */
-    void sendToCli(String line, Consumer<List<ChatEvent>> answered) {
+    List<ChatEvent> sendToCli(String line) {
         if (cliProcess.isTurnActive()) {
-            answered.accept(List.of(ChatEvent.error(
-                    "A turn is running. Send " + line.split("\\s+", 2)[0] + " when it has finished.")));
-            return;
+            return List.of(ChatEvent.error(
+                    "A turn is running. Send " + line.split("\\s+", 2)[0] + " when it has finished."));
         }
         if (!cliProcess.isAlive()) {
             String lastSessionId = cliProcess.getLastSessionId();
@@ -222,27 +208,19 @@ public class ClaudeCodeProvider implements LlmProvider {
         // event and again in the result, and the flags are how the second is recognised.
         boolean[] staleSession = {false};
         boolean[] sawAssistant = {false};
-        // The listener's methods run one at a time, as messages of the turn, so the lists need no guard.
-        cliProcess.sendPrompt(line, List.of(), new CliProcess.TurnListener() {
-            @Override
-            public void onEvent(StreamEvent event) {
+        try {
+            cliProcess.sendPrompt(line, List.of(), event -> {
                 if (StreamEventParser.LOCAL_COMMAND_OUTPUT.equals(event.type())) {
                     printed.add(event.content());
                 } else {
                     dispatch(event, produced::add, staleSession, sawAssistant);
                 }
-            }
-
-            @Override
-            public void onEnd(int status, IOException failure) {
-                if (failure != null) {
-                    logger.log(Level.WARNING, "claude CLI failed on " + line, failure);
-                    answered.accept(List.of(ChatEvent.error("claude CLI error: " + failure.getMessage())));
-                    return;
-                }
-                answered.accept(commandAnswer(printed, produced));
-            }
-        });
+            });
+        } catch (IOException e) {
+            logger.log(Level.WARNING, "claude CLI failed on " + line, e);
+            return List.of(ChatEvent.error("claude CLI error: " + e.getMessage()));
+        }
+        return commandAnswer(printed, produced);
     }
 
     /**
@@ -352,8 +330,8 @@ public class ClaudeCodeProvider implements LlmProvider {
     @Override public boolean parksToolCalls() { return mcp != null; }
 
     @Override
-    public void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
-        cliProcess.park(name, argumentsJson, answered);
+    public java.util.concurrent.CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
+        return cliProcess.park(name, argumentsJson);
     }
 
     @Override
@@ -401,24 +379,8 @@ public class ClaudeCodeProvider implements LlmProvider {
     @Override public String detectEnvApiKey() { return System.getenv("ANTHROPIC_API_KEY"); }
     @Override public void cancel() { cliProcess.cancel(); }
 
-    /**
-     * A turn of the CLI ends later than the call that starts it, so a prompt is sent only by {@link #sendPromptThen}.
-     *
-     * @throws UnsupportedOperationException always
-     */
     @Override
     public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-        throw new UnsupportedOperationException("the claude provider sends a prompt only through sendPromptThen");
-    }
-
-    /**
-     * Sends the prompt, or resumes the turn parked on calls, and returns at once; the turn's events reach
-     * {@code emitter}, and its end reaches {@code ended}, from the thread the turn ends on. A session the CLI cannot
-     * find is retried once with a new session.
-     */
-    @Override
-    public void sendPromptThen(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx,
-                               Consumer<Throwable> ended) {
         if (ctx.apiKey() != null) cliProcess.setApiKey(ctx.apiKey());
         if (model != null && !model.equals(cliProcess.getConfig().model())) {
             cliProcess.updateConfig(c -> c.withModel(model));
@@ -433,72 +395,44 @@ public class ClaudeCodeProvider implements LlmProvider {
         final boolean[] staleSession = {false};
         final boolean[] sawAssistant = {false};
         firstRequestUsage = null;
-        CliProcess.TurnListener listener = new CliProcess.TurnListener() {
-            @Override
-            public void onEvent(StreamEvent event) {
+        try {
+            CliProcess.StreamCallback callback = event -> {
                 ctx.onActivity().run();
                 dispatch(event, emitter, staleSession, sawAssistant);
-            }
+            };
+            // A turn parked on calls to the conversation's tools goes on where it stopped: the calls' results were
+            // just given, and the blank prompt adds nothing.
+            if (cliProcess.isSuspended()) cliProcess.resume(callback);
+            else cliProcess.sendPrompt(prompt, ctx.imageDataUrls(), callback);
+        } catch (CliProcess.EndedWithoutResult e) {
+            // A session the CLI cannot find ends the process too; that one is retried below with a new session.
+            // Any other end is the prompt's failure, reported with the exit code: the turn fails, and the asker is
+            // told why (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
+            if (!staleSession[0]) throw new IllegalStateException(e.getMessage(), e);
+        } catch (IOException e) {
+            logger.log(Level.WARNING, "claude CLI failed", e);
+            emitter.accept(ChatEvent.error("claude CLI error: " + e.getMessage()));
+            return;
+        }
 
-            @Override
-            public void onEnd(int status, IOException failure) {
-                if (failure instanceof CliProcess.EndedWithoutResult) {
-                    // A session the CLI cannot find ends the process too; that one is retried below with a new
-                    // session. Any other end is the prompt's failure, reported with the exit code: the turn fails, and
-                    // the asker is told why (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
-                    if (!staleSession[0]) {
-                        ended.accept(new IllegalStateException(failure.getMessage(), failure));
-                        return;
-                    }
-                } else if (failure != null) {
-                    logger.log(Level.WARNING, "claude CLI failed", failure);
-                    emitter.accept(ChatEvent.error("claude CLI error: " + failure.getMessage()));
-                    ended.accept(null);
-                    return;
-                }
-                if (!staleSession[0]) {
-                    ended.accept(null);
-                    return;
-                }
-                // Stopping the process and starting another block; that is a job's work, not the turn's message.
-                BlockingJob.start("claude-retry", () -> {
-                    retryWithNewSession(prompt, emitter, ctx, ended);
-                    return null;
-                }, null);
+        if (staleSession[0]) {
+            logger.warning("Stale claude session detected; clearing it and retrying once");
+            cliProcess.cancel();
+            deleteSessionFile();
+            cliProcess.updateConfig(c -> c.withSessionId(null));
+            emitter.accept(ChatEvent.thinking("Session expired. Starting new session..."));
+            try {
+                final boolean[] retrySawAssistant = {false};
+                cliProcess.sendPrompt(prompt, ctx.imageDataUrls(), event -> {
+                    ctx.onActivity().run();
+                    dispatch(event, emitter, new boolean[]{false}, retrySawAssistant);
+                });
+            } catch (CliProcess.EndedWithoutResult e) {
+                throw new IllegalStateException(e.getMessage(), e);
+            } catch (IOException e) {
+                emitter.accept(ChatEvent.error("claude CLI error on retry: " + e.getMessage()));
             }
-        };
-        // A turn parked on calls to the conversation's tools goes on where it stopped: the calls' results were
-        // just given, and the blank prompt adds nothing.
-        if (cliProcess.isSuspended()) cliProcess.resume(listener);
-        else cliProcess.sendPrompt(prompt, ctx.imageDataUrls(), listener);
-    }
-
-    /** Sends the prompt again in a new session, after the CLI could not find the one it was asked to resume. */
-    private void retryWithNewSession(String prompt, Consumer<ChatEvent> emitter, ProviderContext ctx,
-                                     Consumer<Throwable> ended) {
-        logger.warning("Stale claude session detected; clearing it and retrying once");
-        cliProcess.cancel();
-        deleteSessionFile();
-        cliProcess.updateConfig(c -> c.withSessionId(null));
-        emitter.accept(ChatEvent.thinking("Session expired. Starting new session..."));
-        final boolean[] retrySawAssistant = {false};
-        cliProcess.sendPrompt(prompt, ctx.imageDataUrls(), new CliProcess.TurnListener() {
-            @Override
-            public void onEvent(StreamEvent event) {
-                ctx.onActivity().run();
-                dispatch(event, emitter, new boolean[]{false}, retrySawAssistant);
-            }
-
-            @Override
-            public void onEnd(int status, IOException failure) {
-                if (failure instanceof CliProcess.EndedWithoutResult) {
-                    ended.accept(new IllegalStateException(failure.getMessage(), failure));
-                    return;
-                }
-                if (failure != null) emitter.accept(ChatEvent.error("claude CLI error on retry: " + failure.getMessage()));
-                ended.accept(null);
-            }
-        });
+        }
     }
 
     /**
@@ -623,28 +557,29 @@ public class ClaudeCodeProvider implements LlmProvider {
 
     // ---- Autonomous events ----
 
+    private static final long AUTONOMOUS_EVENT_TIMEOUT_MS = 5_000;
+
     @Override public boolean supportsAutonomousEvents() { return true; }
     @Override public boolean hasAutonomousActivity() { return cliProcess.hasAutonomousEvent(); }
 
-    /**
-     * Drains one autonomous turn and returns at once: its events reach {@code emitter}, and {@code done} is told whether
-     * any surfaced when the turn's result came or the CLI went quiet ({@link CliProcess#drainAutonomous}).
-     */
     @Override
-    public void drainAutonomousActivityThen(Consumer<ChatEvent> emitter, Consumer<Boolean> done) {
+    public boolean drainAutonomousActivity(Consumer<ChatEvent> emitter) {
+        if (!cliProcess.hasAutonomousEvent()) return false;
         final boolean[] staleSession = {false};
         final boolean[] sawAssistant = {false};
-        cliProcess.drainAutonomous(new CliProcess.AutonomousListener() {
-            @Override
-            public void onEvent(StreamEvent event) {
+        boolean surfaced = false;
+        try {
+            while (true) {
+                StreamEvent event = cliProcess.pollAutonomousEvent(AUTONOMOUS_EVENT_TIMEOUT_MS);
+                if (event == null) break;
                 dispatch(event, emitter, staleSession, sawAssistant);
+                surfaced = true;
+                if ("result".equals(event.type())) break;
             }
-
-            @Override
-            public void onEnd(boolean surfaced) {
-                done.accept(surfaced);
-            }
-        });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return surfaced;
     }
 
     /**

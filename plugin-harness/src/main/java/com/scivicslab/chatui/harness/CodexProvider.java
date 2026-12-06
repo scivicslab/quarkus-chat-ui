@@ -5,6 +5,7 @@ import com.scivicslab.chatui.core.provider.ProviderCapabilities;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.kernel.BlockingJob;
+import com.scivicslab.chatui.kernel.EventQueue;
 import com.scivicslab.chatui.kernel.StateOwner;
 import com.scivicslab.chatui.plugin.ConversationMcp;
 
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -69,22 +71,21 @@ public class CodexProvider implements LlmProvider {
     private final ConversationMcp mcp;
     private final List<String> commandPrefix;
     /**
-     * What several threads share of a run: the calls it parks, the process, what was said on stderr, the flags the cancel
-     * and the turn read, and a copy of the session's settings that other threads read. A plain object for one owner, an
-     * actor: the readers of the process's output tell it, and the conversation's cancel and answers go through it. The
-     * run's events and the calls it parks go on, in the order they happen, to the run's pump, which this owner only ever
-     * tells.
+     * What several threads share of a run: the events of the run and the calls it parks, the process, what was said on
+     * stderr, the flags the cancel and the turn read, and a copy of the session's settings that other threads read. A plain
+     * object for one owner, an actor: the readers of the process's output tell it, the turn waits on it, and the
+     * conversation's cancel and answers go through it.
      */
-    final class CodexState {
+    static final class CodexState {
+        /** The run's events and the calls it parks, in the order they happen. */
+        final EventQueue<StreamEvent> events = new EventQueue<>();
         /** Calls to chat-ui's tools the run waits on, by the id of their {@link StreamEvent#parkedCall} event. */
-        final Map<String, java.util.function.Consumer<String>> parked = new java.util.LinkedHashMap<>();
+        final Map<String, CompletableFuture<String>> parked = new java.util.LinkedHashMap<>();
         long seq;
         /** The ids of the run's calls to the conversation's own tools, whose results are not passed on. */
         final Set<String> ownToolUseIds = new java.util.HashSet<>();
-        /** The run is parked on calls: the turn was ended before the run's end, and {@link #parkedRun} goes on with it. */
+        /** The run is parked on calls: {@link #sendPrompt} returned before its end. */
         boolean suspended;
-        /** The run a parked turn goes on with. */
-        Run parkedRun;
         /** Set by {@link #cancel}: a turn the person stopped shows no failure of its own. */
         boolean cancelled;
         Process process;
@@ -100,30 +101,26 @@ public class CodexProvider implements LlmProvider {
         long cancels;
         /** The number of the latest run; what an output reader of an older run tells is dropped. */
         long runId;
-        /** For a test: the job that reads the latest run's stdout; it ends after it has told the owner the run's end. */
-        BlockingJob<Void> stdoutJob;
-        /** For a test: the job that started the latest retry. */
-        BlockingJob<Void> retryJob;
 
         /** Queues an event of run {@code run}, unless a later run has begun. */
         void offerOfRun(long run, StreamEvent event) {
-            if (run == runId) runPump.tell(p -> p.offer(event));
+            if (run == runId) events.offer(event);
         }
 
         void appendStderrOfRun(long run, String line) {
             if (run == runId) appendStderr(line);
         }
 
-        /** Parks the call; {@code answered} gets the observation, at once when no run is going. */
-        void park(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
+        CompletableFuture<String> park(String name, String argumentsJson) {
+            CompletableFuture<String> result = new CompletableFuture<>();
             if (process == null || !process.isAlive()) {
-                answered.accept("error: no turn of this conversation is running, so the call was not run");
-                return;
+                result.complete("error: no turn of this conversation is running, so the call was not run");
+                return result;
             }
             String id = "chat-ui-call-" + (++seq);
-            parked.put(id, answered);
-            StreamEvent call = StreamEvent.parkedCall(id, name, argumentsJson);
-            runPump.tell(p -> p.offer(call));
+            parked.put(id, result);
+            events.offer(StreamEvent.parkedCall(id, name, argumentsJson));
+            return result;
         }
 
         void appendStderr(String line) {
@@ -134,11 +131,15 @@ public class CodexProvider implements LlmProvider {
         }
     }
 
-    /** Hands the run's events to the party that reads them ({@link RunParty}), one message at a time. */
-    private final StateOwner<TurnPump> runPump;
-
     private final StateOwner<CodexState> state = new StateOwner<>("codex-run", new CodexState());
 
+    private boolean sawResult;
+    /** The errors the run reported, shown when the turn ends unless the run is retried; the turn's own thread alone uses it. */
+    private final List<String> runErrors = new ArrayList<>();
+    private BlockingJob<Void> stderrReader;
+    private long turnStartedAt;
+    /** The cancels counted when this turn began: a cancel after that is one that came during the turn's start. */
+    private long turnCancels;
     /** For a test: run when the turn has counted the cancels so far. */
     Runnable startBegan;
 
@@ -188,30 +189,23 @@ public class CodexProvider implements LlmProvider {
      */
     public CodexProvider(HarnessSettings settings, String projectId, String chatId, Path workingDir,
                          ConversationMcp mcp) {
-        this(settings, projectId, chatId, workingDir, mcp, List.of("codex"), Delays.SCHEDULED);
+        this(settings, projectId, chatId, workingDir, mcp, List.of("codex"));
     }
 
     /** As the public constructor, running {@code binary} instead of {@code codex}: a test's fake CLI. */
     CodexProvider(HarnessSettings settings, String projectId, String chatId, Path workingDir,
                   ConversationMcp mcp, String binary) {
-        this(settings, projectId, chatId, workingDir, mcp, List.of(binary), Delays.SCHEDULED);
-    }
-
-    /** As the constructor for a test's fake CLI, with the timers armed by {@code delays}: the test fires them itself. */
-    CodexProvider(HarnessSettings settings, String projectId, String chatId, Path workingDir,
-                  ConversationMcp mcp, String binary, Delays delays) {
-        this(settings, projectId, chatId, workingDir, mcp, List.of(binary), delays);
+        this(settings, projectId, chatId, workingDir, mcp, List.of(binary));
     }
 
     /** As the public constructor, running {@code commandPrefix} instead of {@code codex}: a test's fake CLI. */
     CodexProvider(HarnessSettings settings, String projectId, String chatId, Path workingDir,
                   List<String> commandPrefix) {
-        this(settings, projectId, chatId, workingDir, null, commandPrefix, Delays.SCHEDULED);
+        this(settings, projectId, chatId, workingDir, null, commandPrefix);
     }
 
     private CodexProvider(HarnessSettings settings, String projectId, String chatId, Path workingDir,
-                          ConversationMcp mcp, List<String> commandPrefix, Delays delays) {
-        this.runPump = TurnPump.create("codex-turn", CliProcess.PARK_SETTLE_MS, CliProcess.IDLE_CHECK_MS, delays);
+                          ConversationMcp mcp, List<String> commandPrefix) {
         this.commandPrefix = List.copyOf(commandPrefix);
         this.sessionFile = settings.sessionFile(projectId, chatId, ID);
         this.workingDir = workingDir;
@@ -272,7 +266,6 @@ public class CodexProvider implements LlmProvider {
             s.cancels++;
             s.cancelled = true;
             s.suspended = false;
-            s.parkedRun = null;
             return s.process;
         });
         closeImages();
@@ -289,8 +282,8 @@ public class CodexProvider implements LlmProvider {
     @Override public boolean parksToolCalls() { return mcp != null; }
 
     @Override
-    public void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
-        state.run(s -> s.park(name, argumentsJson, answered));
+    public CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
+        return state.ask(s -> s.park(name, argumentsJson));
     }
 
     @Override
@@ -304,10 +297,7 @@ public class CodexProvider implements LlmProvider {
      */
     @Override
     public void endTurn() {
-        state.run(s -> {
-            s.suspended = false;
-            s.parkedRun = null;
-        });
+        state.run(s -> s.suspended = false);
         closeImages();
         Process p = state.ask(s -> s.process);
         if (p != null && p.isAlive()) {
@@ -324,137 +314,105 @@ public class CodexProvider implements LlmProvider {
     }
 
     private void answer(String callId, String text) {
-        java.util.function.Consumer<String> waiter = state.ask(s -> s.parked.remove(callId));
-        if (waiter != null) waiter.accept(text);
+        CompletableFuture<String> call = state.ask(s -> s.parked.remove(callId));
+        if (call != null) call.complete(text);
     }
 
     private void answerAllParked() {
         for (String id : state.ask(s -> List.copyOf(s.parked.keySet()))) answer(id, CliProcess.TURN_ENDED);
     }
 
-    /** The type of the event the output reader leaves when the run's output closes; its content is the exit code. */
+    /** The type of the event the output reader leaves when the run's output closes. */
     private static final String OUTPUT_CLOSED = "output_closed";
 
-    /** One prompt of the conversation, and what its runs end in: the run that answers it, and a retry of that run. */
-    private record Turn(String prompt, Consumer<ChatEvent> emitter, ProviderContext ctx, Consumer<Throwable> ended,
-                        long startedAt, long cancels, boolean mayRetrySession, boolean mayRetryModel) {
-        Turn withoutModelRetry() {
-            return new Turn(prompt, emitter, ctx, ended, startedAt, cancels, mayRetrySession, false);
-        }
-
-        Turn withoutSessionRetry() {
-            return new Turn(prompt, emitter, ctx, ended, startedAt, cancels, false, mayRetryModel);
-        }
-    }
-
-    /**
-     * One codex process: what it reported. Its parties read it one at a time, as messages of the run's pump, and a parked
-     * run passes from one party to the next through that pump.
-     */
-    private static final class Run {
-        final Process process;
-        final long startedAt;
-        boolean sawResult;
-        /** The errors the run reported, shown when the turn ends unless the run is retried. */
-        final List<String> errors = new ArrayList<>();
-
-        Run(Process process, long startedAt) {
-            this.process = process;
-            this.startedAt = startedAt;
-        }
-    }
-
-    /**
-     * A prompt is sent only by {@link #sendPromptThen}: a run ends later than the call that starts it.
-     *
-     * @throws UnsupportedOperationException always
-     */
     @Override
     public void sendPrompt(String prompt, String requestedModel, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-        throw new UnsupportedOperationException("the codex provider sends a prompt only through sendPromptThen");
-    }
-
-    /**
-     * Starts the turn's run, or goes on with the run parked on calls, and returns when the run has started; the run's
-     * events reach {@code emitter}, and the turn's end reaches {@code ended} from the thread the run ends on. A thread
-     * Codex no longer has and a model it refuses are each retried once.
-     */
-    @Override
-    public void sendPromptThen(String prompt, String requestedModel, Consumer<ChatEvent> emitter, ProviderContext ctx,
-                               Consumer<Throwable> ended) {
         if (requestedModel != null && !requestedModel.isBlank()) putModel(requestedModel);
-        Run parked = state.ask(s -> {
-            if (!s.suspended) return null;
-            s.suspended = false;
-            Run run = s.parkedRun;
-            s.parkedRun = null;
-            return run;
-        });
-        if (parked != null) {
+        if (state.ask(s -> s.suspended)) {
             // A run parked on calls to the conversation's tools goes on where it stopped: the calls' results were
             // just given, and the blank prompt adds nothing. Only a run's start can be retried, so there is no
             // retry here.
-            Turn resumed = new Turn(prompt, emitter, ctx, ended, parked.startedAt, -1, false, false);
-            runPump.tell(p -> p.attach(new RunParty(resumed, parked)));
+            RunEnd end = readRun(emitter, ctx);
+            if (end != null) finishTurn(end, emitter);
             return;
         }
-        long cancels = state.ask(s -> {
+        turnCancels = state.ask(s -> {
             s.cancelled = false;
             return s.cancels;
         });
         if (startBegan != null) startBegan.run();
-        Turn turn = new Turn(prompt, emitter, ctx, ended, System.nanoTime(), cancels,
-                threadId() != null, model() != null);
+        turnStartedAt = System.nanoTime();
+        boolean mayRetrySession = threadId() != null;
+        boolean mayRetryModel = model() != null;
         closeImages();
         try {
             PreparedImages prepared = PreparedImages.from(ctx.imageDataUrls());
             state.run(s -> s.heldImages = prepared);
         } catch (IOException e) {
             logger.log(Level.WARNING, "codex image could not be prepared", e);
-            finishTurn(turn, RunEnd.failed("Codex image could not be prepared: " + e.getMessage()));
+            finishTurn(RunEnd.failed("Codex image could not be prepared: " + e.getMessage()), emitter);
             return;
         }
-        startRun(turn);
+        while (true) {
+            RunEnd end = startRun(prompt, ctx, emitter);
+            if (end == null) return; // parked: the turn goes on in a later call of this method
+            if (!isCancelled() && mayRetryModel && end.isUnsupportedModel()) {
+                logger.warning("Selected Codex model is unavailable; retrying with Codex's default model");
+                putModel(null);
+                mayRetryModel = false;
+                emitter.accept(ChatEvent.thinking("Selected model is unavailable. Using the Codex default..."));
+                continue;
+            }
+            if (!isCancelled() && mayRetrySession && end.isStaleSession()) {
+                logger.warning("Codex thread is no longer available; retrying as a new thread");
+                clearSession();
+                mayRetrySession = false;
+                emitter.accept(ChatEvent.thinking("Session expired. Starting a new Codex session..."));
+                continue;
+            }
+            finishTurn(end, emitter);
+            return;
+        }
     }
 
-    /** Starts one codex process for the turn; its events reach a {@link RunParty}, which ends the turn or retries it. */
-    private void startRun(Turn turn) {
+    /**
+     * Starts one codex process for the turn and reads its run.
+     *
+     * @return how the run ended, or {@code null} when it is parked on calls to the conversation's tools
+     */
+    private RunEnd startRun(String prompt, ProviderContext ctx, Consumer<ChatEvent> emitter) {
         List<String> cmd = buildCommand(state.ask(s -> s.heldImages == null ? List.<Path>of() : s.heldImages.paths()));
         logger.fine(() -> "Starting codex: " + String.join(" ", cmd));
-        ProcessBuilder pb = launch(cmd, turn.ctx().apiKey()).processBuilder();
+        ProcessBuilder pb = launch(cmd, ctx.apiKey()).processBuilder();
 
         Process process;
         try {
             process = pb.start();
         } catch (IOException e) {
             logger.log(Level.WARNING, "codex could not be started", e);
-            runEnded(turn, RunEnd.failed("codex could not be started: " + e.getMessage()));
-            return;
+            return RunEnd.failed("codex could not be started: " + e.getMessage());
         }
+        sawResult = false;
+        runErrors.clear();
         // The process is the owner's from now on. A cancel that came while it was being started is not lost: the owner counts
         // cancels, and a start that began before one stops the process here instead of keeping it.
+        long cancelsAtStart = turnCancels;
         long run = state.ask(s -> {
-            if (s.cancels != turn.cancels()) return -1L;
+            if (s.cancels != cancelsAtStart) return -1L;
+            s.events.clear();
             s.stderr = new StringBuilder();
             s.process = process;
-            // What an earlier run left unread belongs to no turn.
-            runPump.tell(TurnPump::forget);
             return ++s.runId;
         });
         if (run < 0) {
             process.destroy();
             logger.info("codex process cancelled while it started");
-            runEnded(turn, RunEnd.failed("codex run cancelled while it started"));
-            return;
+            return RunEnd.failed("codex run cancelled while it started");
         }
-        Run started = new Run(process, turn.startedAt());
-        runPump.tell(p -> p.attach(new RunParty(turn, started)));
 
-        BlockingJob<Void> stderrReader =
-                BlockingJob.start("codex-stderr", () -> { readStderr(process, state, run); return null; }, process::destroy);
-        // The run's output, and the calls it parks, reach the run's pump in the order they happen; the end of the output is
-        // the run's end, told with the exit status once the process has exited and its stderr has been read.
-        BlockingJob<Void> stdoutJob = BlockingJob.start("codex-stdout", () -> {
+        stderrReader = BlockingJob.start("codex-stderr", () -> { readStderr(process, state, run); return null; }, process::destroy);
+        // The run's output, and the calls it parks, reach the turn through one queue, in the order they happen.
+        BlockingJob.start("codex-stdout", () -> {
             try (BufferedReader out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = out.readLine()) != null) {
@@ -463,126 +421,83 @@ public class CodexProvider implements LlmProvider {
             } catch (IOException e) {
                 logger.log(Level.FINE, "codex stdout closed", e);
             }
-            int exit;
-            try {
-                exit = process.onExit().get().exitValue();
-                try {
-                    stderrReader.result().get(1_000, TimeUnit.MILLISECONDS);
-                } catch (TimeoutException | ExecutionException ignored) {
-                    // The run's stderr is only what is shown with its failure; what was read so far is used.
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                process.destroy();
-                exit = -1;
-            } catch (ExecutionException e) {
-                process.destroy();
-                exit = -1;
-            }
-            StreamEvent closed = StreamEvent.text(OUTPUT_CLOSED, String.valueOf(exit));
-            state.tell(s -> s.offerOfRun(run, closed));
+            state.tell(s -> s.offerOfRun(run, StreamEvent.text(OUTPUT_CLOSED, null)));
             return null;
         }, process::destroy);
-        state.tell(s -> s.stdoutJob = stdoutJob);
 
         try (OutputStream stdin = process.getOutputStream()) {
-            stdin.write(turn.prompt().getBytes(StandardCharsets.UTF_8));
+            stdin.write(prompt.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             logger.log(Level.WARNING, "codex stdin could not be written", e);
         }
+        return readRun(emitter, ctx);
     }
 
     /**
-     * Reads one run's events, attached to the run's pump: until the run's output closes, or until the run is parked on
-     * calls to the conversation's tools and the calls it makes alongside have settled.
+     * Reads the run's events until it ends, or until it is parked on calls to the conversation's tools.
+     *
+     * @return how the run ended, or {@code null} when it is parked
      */
-    private final class RunParty implements TurnPump.Party {
-        private final Turn turn;
-        private final Run run;
-        /** A call was parked while this party read: the end of the output waits until the turn has been given the calls. */
-        private boolean sawParkedCall;
-        private int exit = -1;
-
-        RunParty(Turn turn, Run run) {
-            this.turn = turn;
-            this.run = run;
-        }
-
-        @Override
-        public TurnPump.Step event(StreamEvent event) {
-            if (OUTPUT_CLOSED.equals(event.type())) {
-                // The calls Codex made alongside a parked one are the turn's step; the run's end comes after them.
-                if (sawParkedCall && state.ask(s -> !s.parked.isEmpty())) return TurnPump.Step.HOLD;
-                exit = event.content() == null ? -1 : Integer.parseInt(event.content());
-                return TurnPump.Step.LAST;
+    private RunEnd readRun(Consumer<ChatEvent> emitter, ProviderContext ctx) {
+        state.run(s -> s.suspended = false);
+        Process process = state.ask(s -> s.process);
+        try {
+            while (true) {
+                StreamEvent event = state.poll(s -> s.events, 60_000);
+                if (event == null) {
+                    if (process != null && process.isAlive()) continue;
+                    break;
+                }
+                if (OUTPUT_CLOSED.equals(event.type())) break;
+                ctx.onActivity().run();
+                handle(event, emitter);
+                if (StreamEvent.PARKED_CALL.equals(event.type())) {
+                    // The calls Codex makes alongside this one arrive within a moment; they are handed over
+                    // together, as one step's calls.
+                    StreamEvent more;
+                    while ((more = state.poll(s -> s.events, CliProcess.PARK_SETTLE_MS)) != null) {
+                        if (OUTPUT_CLOSED.equals(more.type())) {
+                            StreamEvent closed = more;
+                            state.run(s -> s.events.offer(closed));
+                            break;
+                        }
+                        handle(more, emitter);
+                    }
+                    if (state.ask(s -> !s.parked.isEmpty())) {
+                        state.run(s -> s.suspended = true);
+                        return null;
+                    }
+                }
             }
-            turn.ctx().onActivity().run();
-            if (StreamEvent.PARKED_CALL.equals(event.type())) sawParkedCall = true;
-            handle(event, turn.emitter(), run);
-            return TurnPump.Step.GO_ON;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-
-        @Override
-        public boolean idle() {
-            if (run.process.isAlive()) return false;
-            exit = run.process.exitValue();
-            return true;
-        }
-
-        @Override
-        public void ended(TurnPump.End how) {
-            if (how == TurnPump.End.SETTLED) {
-                boolean parks = state.ask(s -> {
-                    if (s.parked.isEmpty()) return false;
-                    s.suspended = true;
-                    s.parkedRun = run;
-                    return true;
-                });
-                // Parked: the turn ends here, and a later prompt goes on with the run. Otherwise the run goes on.
-                if (parks) turn.ended().accept(null);
-                else runPump.tell(p -> p.attach(new RunParty(turn, run)));
-                return;
+        int exit;
+        try {
+            exit = process == null ? -1 : process.waitFor();
+            BlockingJob<Void> reader = stderrReader;
+            if (reader != null) {
+                try {
+                    reader.result().get(1_000, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException | ExecutionException ignored) {
+                    // The run's stderr is only what is shown with its failure; what was read so far is used.
+                }
             }
-            state.run(s -> {
-                if (s.process == run.process) s.process = null;
-            });
-            answerAllParked();
-            String stderr = state.ask(s -> s.stderr.toString().trim());
-            runEnded(turn, new RunEnd(run.sawResult, exit, stderr, List.copyOf(run.errors)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (process != null) process.destroy();
+            exit = -1;
+        } finally {
+            state.run(s -> s.process = null);
         }
-    }
-
-    /** A run has ended: the turn is retried once for a model Codex refuses and once for a thread it no longer has, or ends. */
-    private void runEnded(Turn turn, RunEnd end) {
-        if (!isCancelled() && turn.mayRetryModel() && end.isUnsupportedModel()) {
-            logger.warning("Selected Codex model is unavailable; retrying with Codex's default model");
-            putModel(null);
-            turn.emitter().accept(ChatEvent.thinking("Selected model is unavailable. Using the Codex default..."));
-            retry(turn.withoutModelRetry());
-            return;
-        }
-        if (!isCancelled() && turn.mayRetrySession() && end.isStaleSession()) {
-            logger.warning("Codex thread is no longer available; retrying as a new thread");
-            clearSession();
-            turn.emitter().accept(ChatEvent.thinking("Session expired. Starting a new Codex session..."));
-            retry(turn.withoutSessionRetry());
-            return;
-        }
-        finishTurn(turn, end);
-    }
-
-    /** Starts the run again; starting a process and writing to it block, which is a job's work, not a message's. */
-    private void retry(Turn turn) {
-        BlockingJob<Void> retryJob = BlockingJob.start("codex-retry", () -> {
-            startRun(turn);
-            return null;
-        }, null);
-        state.tell(s -> s.retryJob = retryJob);
+        answerAllParked();
+        List<String> errors = List.copyOf(runErrors);
+        String stderr = state.ask(s -> s.stderr.toString().trim());
+        return new RunEnd(sawResult, exit, stderr, errors);
     }
 
     /** Shows what the run reported and ends the turn: the errors, then the result. */
-    private void finishTurn(Turn turn, RunEnd end) {
-        Consumer<ChatEvent> emitter = turn.emitter();
+    private void finishTurn(RunEnd end, Consumer<ChatEvent> emitter) {
         closeImages();
         if (!isCancelled()) {
             Set<String> errors = new LinkedHashSet<>(end.errors());
@@ -593,35 +508,8 @@ public class CodexProvider implements LlmProvider {
             }
             errors.forEach(message -> emitter.accept(ChatEvent.error(message)));
         }
-        long durationMs = (System.nanoTime() - turn.startedAt()) / 1_000_000;
+        long durationMs = (System.nanoTime() - turnStartedAt) / 1_000_000;
         emitter.accept(ChatEvent.result(threadId(), -1, durationMs, model(), false));
-        turn.ended().accept(null);
-    }
-
-    /** For a test: the job that reads the latest run's stdout, or {@code null} before the first run. */
-    BlockingJob<Void> stdoutJob() {
-        return state.ask(s -> s.stdoutJob);
-    }
-
-    /** For a test: the job that started the latest retry of a run, or {@code null}; it ends once the retry's run has started. */
-    BlockingJob<Void> retryJob() {
-        return state.ask(s -> s.retryJob);
-    }
-
-    /** For a test: attaches {@code party} to the run's pump, as a run's start does. */
-    void attachToRun(TurnPump.Party party) {
-        runPump.tell(p -> p.attach(party));
-    }
-
-    /**
-     * For a test: returns when what was told so far has been handled. A message to the state tells the run's pump, and a
-     * party of the pump may tell the pump again, so the owners are passed in that order twice.
-     */
-    void sync() {
-        for (int pass = 0; pass < 2; pass++) {
-            state.run(s -> { });
-            runPump.run(p -> { });
-        }
     }
 
     private void closeImages() {
@@ -634,7 +522,7 @@ public class CodexProvider implements LlmProvider {
     }
 
     /** Passes one event of the run on to the conversation. */
-    private void handle(StreamEvent event, Consumer<ChatEvent> emitter, Run run) {
+    private void handle(StreamEvent event, Consumer<ChatEvent> emitter) {
         switch (event.type()) {
             case "system" -> {
                 if (event.sessionId() != null) saveSession(event.sessionId());
@@ -660,9 +548,9 @@ public class CodexProvider implements LlmProvider {
                         event.content() == null ? "" : event.content(), event.isError()));
             }
             case "error" -> {
-                run.errors.add(event.content());
+                runErrors.add(event.content());
             }
-            case "result" -> run.sawResult = true;
+            case "result" -> sawResult = true;
             default -> { }
         }
     }

@@ -13,7 +13,6 @@ import jakarta.inject.Inject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
 /**
  * chat-ui's conversations as the scopes of agent-connector-kernel's MCP server at {@code /mcp}
@@ -83,13 +82,16 @@ public class ChatUiMcpScopes implements McpScopes {
             }
 
             @Override
-            public void call(String tool, String argumentsJson, Consumer<String> answered) {
-                // tellNow: the provider's actor is busy in sendPrompt, which waits for this very call. The provider keeps
-                // the continuation and runs it when the conversation has run the call (or ended without running it).
-                provider.tellNow(p -> p.parkToolCall(tool, argumentsJson, answered)).exceptionally(failure -> {
-                    answered.accept("error: " + failure.getMessage());
-                    return null;
-                });
+            public String call(String tool, String argumentsJson) {
+                try {
+                    // askNow: the provider's actor is busy in sendPrompt, which waits for this very call
+                    return provider.askNow(p -> p.parkToolCall(tool, argumentsJson)).get().get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return "error: interrupted while the conversation ran the call";
+                } catch (Exception e) {
+                    return "error: " + e.getMessage();
+                }
             }
         };
     }

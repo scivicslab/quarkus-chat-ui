@@ -33,9 +33,10 @@ public interface LlmProvider {
     /**
      * Sends a prompt and streams events to the emitter.
      *
-     * <p>This method is blocking. It is called via {@code providerRef.tellNow(p -> p.sendPromptThen(...))},
-     * which runs it on a virtual thread of its own: the wait for the model's bytes holds no real thread, and the
-     * provider actor's mailbox stays free (a cancel, a tool call parked for the conversation).</p>
+     * <p>This method is blocking. It is called via
+     * {@code providerRef.ask(p -> p.sendPrompt(...), actorSystem.getManagedThreadPool())}
+     * so that the blocking I/O runs on a managed platform thread, not on an actor's
+     * virtual thread.</p>
      *
      * @param prompt  user prompt text
      * @param model   model name to use
@@ -43,35 +44,6 @@ public interface LlmProvider {
      * @param ctx     per-request context (api key, images, activity callback)
      */
     void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx);
-
-    /**
-     * Sends a prompt as {@link #sendPrompt} does, and tells {@code ended} how it ended instead of returning at its end.
-     *
-     * <p>This is the form the conversation's agent loop uses: the loop's step waits for nothing, and the provider's own
-     * end of the request reaches it as a message ({@code AntiPattern ProviderPollsItsRun_261206_oo01}). A provider whose
-     * request ends later than this call returns (a CLI that streams its turn) overrides it and calls {@code ended} when
-     * the turn ends, from whatever thread that happens on. The default suits a provider whose request is one blocking
-     * call: it runs {@link #sendPrompt} and tells {@code ended} when that returns, so it must be called off the actor's
-     * mailbox ({@code tellNow}), as {@link #sendPrompt} is.</p>
-     *
-     * <p>{@code ended} is told once.</p>
-     *
-     * @param prompt  user prompt text
-     * @param model   model name to use
-     * @param emitter callback for streaming ChatEvents
-     * @param ctx     per-request context
-     * @param ended   told {@code null} when the request ended, or why it could not finish
-     */
-    default void sendPromptThen(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx,
-                                Consumer<Throwable> ended) {
-        try {
-            sendPrompt(prompt, model, emitter, ctx);
-        } catch (RuntimeException | Error failure) {
-            ended.accept(failure);
-            return;
-        }
-        ended.accept(null);
-    }
 
     /** Cancels the currently running request. */
     void cancel();
@@ -289,16 +261,15 @@ public interface LlmProvider {
     /**
      * Parks one call the CLI made over MCP. Called on the thread that took the MCP request, not on the provider's
      * own actor thread, which is busy in {@link #sendPrompt}: the provider must take it safely from any thread.
-     * The running {@link #sendPrompt} reports the call as a {@link ChatEvent#toolCall} event and returns; {@code answered}
-     * is run once, by {@link #addToolResults}, or by {@link #endTurn} when the turn ends first.
+     * The running {@link #sendPrompt} reports the call as a {@link ChatEvent#toolCall} event and returns; the
+     * future is completed by {@link #addToolResults}, or by {@link #endTurn} when the turn ends first.
      *
      * @param name          the tool's name
      * @param argumentsJson the arguments as a JSON object text
-     * @param answered      what the party that waits does with the observation the CLI receives as the call's result:
-     *                      it tells that party's actor, and does not block
+     * @return the observation the CLI receives as the call's result
      */
-    default void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
-        answered.accept("error: this conversation takes no MCP calls");
+    default java.util.concurrent.CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
+        return java.util.concurrent.CompletableFuture.completedFuture("error: this conversation takes no MCP calls");
     }
 
     /**
@@ -402,27 +373,12 @@ public interface LlmProvider {
      * surfaced.
      *
      * <p>This method blocks until the autonomous turn's {@code result} arrives (or the buffer
-     * drains). It is called with {@code tellNow}, on a virtual thread of its own.</p>
+     * drains). It is called on a managed thread pool, never on an actor's virtual thread.</p>
      *
      * @param emitter callback that receives the streamed {@link ChatEvent} instances
      * @return {@code true} if at least one event was surfaced (an autonomous turn happened)
      */
     default boolean drainAutonomousActivity(Consumer<ChatEvent> emitter) { return false; }
-
-    /**
-     * Drains one autonomous turn as {@link #drainAutonomousActivity} does, and tells {@code done} whether any event was
-     * surfaced instead of returning it. A provider whose autonomous turn ends later than this call returns overrides it
-     * and tells {@code done} when the turn ends, from whatever thread that happens on. The default runs
-     * {@link #drainAutonomousActivity}, so it must be called with {@code tellNow}, as that is.
-     *
-     * <p>{@code done} is told once.</p>
-     *
-     * @param emitter callback that receives the streamed {@link ChatEvent} instances
-     * @param done    told whether at least one event was surfaced
-     */
-    default void drainAutonomousActivityThen(Consumer<ChatEvent> emitter, Consumer<Boolean> done) {
-        done.accept(drainAutonomousActivity(emitter));
-    }
 
     /** True if the given input is a slash command handled by this provider. */
     default boolean isCommand(String input) { return false; }
@@ -437,17 +393,6 @@ public interface LlmProvider {
     /** Handles a slash command and returns response events. */
     default List<ChatEvent> handleCommand(String input) {
         return List.of(ChatEvent.error("Slash commands not supported by provider: " + id()));
-    }
-
-    /**
-     * Handles a slash command as {@link #handleCommand} does, and tells {@code answered} the response events instead of
-     * returning them. A provider whose command is answered later than this call returns (a command a CLI carries out)
-     * overrides it and tells {@code answered} then, from whatever thread that happens on.
-     *
-     * <p>{@code answered} is told once.</p>
-     */
-    default void handleCommandThen(String input, Consumer<List<ChatEvent>> answered) {
-        answered.accept(handleCommand(input));
     }
 
     /** Provider capabilities for conditional feature activation. */

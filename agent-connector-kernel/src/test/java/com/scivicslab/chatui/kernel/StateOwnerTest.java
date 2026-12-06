@@ -5,19 +5,25 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What {@link StateOwner} promises per way of sending to the owner: {@code run} and {@code ask} answer after every message
- * before them; {@code tell} keeps its order; {@code tellAfter} is a message of the owner after its delay.
+ * What {@link StateOwner} and {@link EventQueue} promise per way of sending to the owner: {@code run} and {@code ask} answer after
+ * every message before them; {@code tell} keeps its order; a wait for an event is outside the owner, never loses an event to a
+ * reader that left, and can be cancelled.
  */
 class StateOwnerTest {
 
     static final class State {
+        final EventQueue<String> events = new EventQueue<>();
         final List<String> log = new ArrayList<>();
         int count;
     }
@@ -37,17 +43,76 @@ class StateOwnerTest {
 
     @Test
     void manyThreadsChangingTheStateLoseNoChange() throws Exception {
+        ExecutorService threads = Executors.newFixedThreadPool(8);   // test only: callers from outside the actors
         try (StateOwner<State> owner = new StateOwner<>("t-owner-many", new State())) {
-            // Callers from outside the actors: each is a job, and the test joins their results.
-            List<BlockingJob<Void>> callers = new ArrayList<>();
+            List<Future<?>> done = new ArrayList<>();
             for (int t = 0; t < 8; t++) {
-                callers.add(BlockingJob.start("t-caller-" + t, () -> {
+                done.add(threads.submit(() -> {
                     for (int i = 0; i < 250; i++) owner.run(s -> s.count++);
                     return null;
-                }, null));
+                }));
             }
-            for (BlockingJob<Void> caller : callers) caller.result().get(30, TimeUnit.SECONDS);
+            for (Future<?> f : done) f.get(30, TimeUnit.SECONDS);
             assertEquals(2000, (int) owner.ask(s -> s.count));
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    @Test
+    void aWaitReceivesAnEventOfferedAfterItBegan() throws Exception {
+        try (StateOwner<State> owner = new StateOwner<>("t-wait", new State())) {
+            CompletableFuture<String> got = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return owner.poll(s -> s.events, 10_000);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }, command -> Thread.ofVirtual().start(command));
+            Thread.sleep(100);
+            owner.run(s -> s.events.offer("hello"));
+            assertEquals("hello", got.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void anEventQueuedBeforeTheWaitIsTakenAtOnceAndInOrder() throws Exception {
+        try (StateOwner<State> owner = new StateOwner<>("t-queued", new State())) {
+            owner.run(s -> { s.events.offer("a"); s.events.offer("b"); });
+            assertEquals("a", owner.poll(s -> s.events, 1_000));
+            assertEquals("b", owner.poll(s -> s.events, 1_000));
+        }
+    }
+
+    @Test
+    void aWaitThatTimesOutLeavesNothingBehindToTakeTheNextEvent() throws Exception {
+        try (StateOwner<State> owner = new StateOwner<>("t-timeout", new State())) {
+            assertNull(owner.poll(s -> s.events, 100));
+            owner.run(s -> s.events.offer("later"));
+            assertEquals("later", owner.poll(s -> s.events, 1_000), "the abandoned reader did not swallow the event");
+        }
+    }
+
+    @Test
+    void aCancelledWaitEndsAsAnInterruptionAndTheNextWaitStillWorks() throws Exception {
+        try (StateOwner<State> owner = new StateOwner<>("t-cancel", new State())) {
+            CompletableFuture<Object> outcome = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return owner.poll(s -> s.events, 30_000);
+                } catch (InterruptedException e) {
+                    return "interrupted";
+                }
+            }, command -> Thread.ofVirtual().start(command));
+            Thread.sleep(100);
+            owner.run(s -> s.events.interrupt());
+            assertEquals("interrupted", outcome.get(5, TimeUnit.SECONDS));
+            assertThrows(InterruptedException.class, () -> owner.poll(s -> s.events, 1_000),
+                    "a wait that begins after the interrupt ends at once too");
+            owner.run(s -> {
+                s.events.resume();
+                s.events.offer("after");
+            });
+            assertEquals("after", owner.poll(s -> s.events, 1_000));
         }
     }
 
@@ -61,28 +126,29 @@ class StateOwnerTest {
         }
     }
 
-    /** A delayed change is a message like any other: it runs after the messages sent before its time, not at once. */
+    /** An event handed to a reader just as the reader is interrupted is returned, not dropped; the interrupt is kept. */
     @Test
-    void aDelayedChangeRunsLaterAsAMessageOfTheOwner() throws Exception {
-        try (StateOwner<State> owner = new StateOwner<>("t-after", new State())) {
-            // The one wait of this test: the scheduler's tick is the only thing that can end it, and nothing the code
-            // under test waits on is involved.
-            CompletableFuture<List<String>> fired = new CompletableFuture<>();
-            owner.tellAfter(50, s -> {
-                s.log.add("late");
-                fired.complete(List.copyOf(s.log));
-            });
-            owner.tell(s -> s.log.add("now"));
-            assertEquals(List.of("now"), owner.ask(s -> List.copyOf(s.log)), "the delayed change has not run yet");
-            assertEquals(List.of("now", "late"), fired.get(5, TimeUnit.SECONDS));
+    void anEventThatArrivesWithAnInterruptIsNotLost() throws Exception {
+        for (int round = 0; round < 300; round++) {
+            try (StateOwner<State> owner = new StateOwner<>("t-interrupt-" + round, new State())) {
+                java.util.concurrent.atomic.AtomicReference<Object> got = new java.util.concurrent.atomic.AtomicReference<>();
+                Thread waiter = Thread.ofVirtual().unstarted(() -> {
+                    try {
+                        got.set(owner.poll(s -> s.events, 10_000));
+                    } catch (InterruptedException e) {
+                        got.set("interrupted");
+                    }
+                });
+                waiter.start();
+                Thread.sleep(2);   // the waiter is waiting, or about to
+                owner.tell(s -> s.events.offer("event"));
+                waiter.interrupt();
+                waiter.join(5_000);
+                Object first = got.get();
+                String again = "interrupted".equals(first) ? owner.poll(s -> s.events, 200) : null;
+                assertTrue("event".equals(first) || "event".equals(again),
+                        "round " + round + ": the event was lost (first=" + first + ", again=" + again + ")");
+            }
         }
-    }
-
-    @Test
-    void aDelayedChangeWhoseOwnerClosedIsDropped() {
-        StateOwner<State> owner = new StateOwner<>("t-after-closed", new State());
-        owner.tellAfter(10_000, s -> s.count++);
-        owner.close();
-        assertTrue(!owner.isAlive());
     }
 }
