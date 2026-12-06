@@ -942,155 +942,6 @@ public class ChatSession extends Interpreter {
     // ---- Chat lifecycle ----
 
     /**
-     * Begins an asynchronous prompt. Dispatches blocking LLM I/O onto the managed thread pool,
-     * returning immediately so the actor can process other messages (cancel, log, etc.) while
-     * the request is in flight.
-     *
-     * <p>Convenience overload with no {@code resultKey} (human-typed prompts) and
-     * {@code noThink} left at its default ({@code false}).</p>
-     *
-     * @param prompt the prompt text to send to the LLM
-     * @param model  the model to use, or {@code null}/blank to keep the provider's current model
-     * @param emitter callback that receives {@link ChatEvent}s as the response streams in
-     * @param self   this actor's own reference, used to queue completion back onto the actor thread
-     * @param done   completed with the turn's {@link TurnReply} once the prompt has finished processing (success or error)
-     */
-    public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done) {
-        startPrompt(prompt, model, emitter, self, done, null, false);
-    }
-
-    /**
-     * Begins an asynchronous prompt with MCP result accumulation.
-     *
-     * <p>Convenience overload with {@code noThink} left at its default ({@code false}).</p>
-     *
-     * @param prompt    the prompt text to send to the LLM
-     * @param model     the model to use, or {@code null}/blank to keep the provider's current model
-     * @param emitter   callback that receives {@link ChatEvent}s as the response streams in
-     * @param self      this actor's own reference, used to queue completion back onto the actor thread
-     * @param done      completed with the turn's {@link TurnReply} once the prompt has finished processing (success or error)
-     * @param resultKey UUID under which the accumulated response is stored for later retrieval via
-     *                  {@link #getCompletedResult(String)}, or {@code null} for human-typed prompts
-     */
-    public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
-                            String resultKey) {
-        startPrompt(prompt, model, emitter, self, done, resultKey, false);
-    }
-
-    /**
-     * Begins an asynchronous prompt with optional result accumulation.
-     *
-     * <p>When {@code resultKey} is non-null (MCP-submitted prompts), the full assistant
-     * response text is accumulated and stored in {@code completedResults} under that key
-     * so that {@link #getCompletedResult(String)} can return it after completion.</p>
-     *
-     * @param prompt    the prompt text to send to the LLM
-     * @param model     the model to use, or {@code null}/blank to keep the provider's current model
-     * @param emitter   callback that receives {@link ChatEvent}s as the response streams in
-     * @param self      this actor's own reference, used to queue completion back onto the actor thread
-     * @param done      completed with the turn's {@link TurnReply} once the prompt has finished processing (success or error)
-     * @param resultKey UUID under which the accumulated response is stored for later retrieval via
-     *                  {@link #getCompletedResult(String)}, or {@code null} for human-typed prompts
-     * @param noThink   whether to ask the provider to skip its reasoning/thinking phase
-     */
-    public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
-                            String resultKey, boolean noThink) {
-        if (busy) {
-            emitter.accept(ChatEvent.error("Already processing a prompt. Please wait or cancel."));
-            done.complete(TurnReply.NONE);
-            return;
-        }
-        if (!isAuthenticated()) {
-            emitter.accept(ChatEvent.error(
-                    "No authentication configured. Please provide an API key."));
-            done.complete(TurnReply.NONE);
-            return;
-        }
-
-        busy = true;
-        publishStatus();
-        // Open (lazily) the conversation's I/O-log session and number this turn for the Sessions tab.
-        final long ioSession = (ioLog != null) ? ioLog.ensureSession(myChatName()) : -1;
-        final int ioTurnNo = ++ioTurn;
-        this.ioSession = ioSession;
-        publishStatus();
-        this.ioTurnNo = ioTurnNo;
-        publishStatus();
-        this.turnRequestId = null;
-        this.askCount = 0;
-        this.turnOriginal = null;
-        this.turnAnswer = null;
-        cancelScope.begin();
-        this.turnError = null;
-        this.turnTranscript.setLength(0);
-        cancelScope.clearPause();
-        recordHistory("user", prompt);
-        if (resultKey != null) {
-            pendingResultKeys.remove(resultKey);
-            activeResultKey = resultKey;
-        }
-        // StallMonitor is not yet ported (ChatSessionPorting_260823_oo01 Under the Hood);
-        // watchdogName is always null for the openai-compat provider this class targets.
-        boolean useWatchdog = false;
-
-        final String snapApiKey = apiKey;
-        ActorRef<LlmProvider> providerRef = providerRef();
-
-        // The provider call blocks for the whole LLM reply, so it runs on its own virtual thread
-        // (askNow), not on a ManagedThreadPool real thread and not on the provider actor's mailbox.
-        // This actor returns at once and stays free for other messages (cancel, log);
-        // whenComplete() queues onPromptComplete() back onto this actor when done.
-        providerRef.askNow(p -> {
-            try {
-                if (model != null && !model.isBlank()) p.setModel(model);
-
-                Runnable heartbeat = () -> {};
-
-                ProviderContext ctx = new ProviderContext(snapApiKey, List.of(), noThink, heartbeat).withCancel(cancelScope);
-
-                // Wrap emitter to intercept assistant content for history and optional result capture
-                StringBuilder assistantBuf = new StringBuilder();
-                StringBuilder thinkingBuf = new StringBuilder();
-                StringBuilder resultBuf = (resultKey != null) ? new StringBuilder() : null;
-                Consumer<ChatEvent> wrappedEmitter = event -> {
-                    if ("delta".equals(event.type()) && event.content() != null) {
-                        assistantBuf.append(event.content());
-                        if (resultBuf != null) resultBuf.append(event.content());
-                    } else if ("thinking".equals(event.type()) && event.content() != null) {
-                        thinkingBuf.append(event.content());
-                    } else if ("result".equals(event.type())) {
-                        if (!assistantBuf.isEmpty()) {
-                            String content = assistantBuf.toString();
-                            self.tell(b -> b.recordHistory("assistant", content));
-                        }
-                        if (resultBuf != null) {
-                            String captured = resultBuf.toString();
-                            self.tell(b -> b.storeCompletedResult(resultKey, captured));
-                        }
-                        // Persist the completed turn to the I/O log in the Sessions-tab marker format.
-                        recordTurnIo(ioSession, ioTurnNo, prompt, assistantBuf.toString(), thinkingBuf.toString(),
-                                event.usage());
-                        recordModelLimits(event.modelUsage(), p.getEffort());
-                    }
-                    emitter.accept(event);
-                };
-
-                emitter.accept(ChatEvent.status(p.getCurrentModel(), p.getSessionId(), true));
-                p.sendPrompt(prompt, p.getCurrentModel(), wrappedEmitter, ctx);
-
-            } catch (Exception e) {
-                logger.log(Level.WARNING, "Provider sendPrompt failed", e);
-                emitter.accept(ChatEvent.error("Error: " + e.getMessage()));
-            }
-            return null;
-        })
-        .whenComplete((r, ex) -> self.tell(b -> b.onPromptComplete(emitter, done, self)));
-    }
-
-    /**
      * Called when LLM processing finishes; queued back onto the actor via {@code self.tell()}.
      *
      * @param emitter callback that receives the final {@link ChatEvent} status update
@@ -3829,10 +3680,11 @@ public class ChatSession extends Interpreter {
      * started finishing — drains it as its own assistant turn: streamed to the browser over SSE and
      * recorded in history, with no preceding user message.
      *
-     * <p>Invoked periodically via {@code self.tell} by the scheduler in {@code ChatUiActorSystem}.
-     * Following the POJO-actor model, the cheap {@code hasAutonomousActivity()} check runs here on
-     * the actor thread, while the blocking drain is delegated to the managed thread pool so the
-     * actor's message loop stays responsive.</p>
+     * <p>Invoked periodically via {@code self.tell} by {@code AutonomousTurnWatcher}. The cheap
+     * {@code hasAutonomousActivity()} check runs here on the actor's own virtual thread; the drain can last as long as
+     * a turn, so it runs on a virtual thread of its own ({@code askNow}) and this message returns at once, which keeps
+     * the mailbox free for cancel and log messages. The drain's last act is a message to this actor,
+     * {@link #onAutonomousComplete}; no completion callback is attached.</p>
      *
      * @param self this actor's own reference, used to queue completion back onto the actor thread
      */
@@ -3847,8 +3699,8 @@ public class ChatSession extends Interpreter {
         final long ioSession = (ioLog != null) ? ioLog.ensureSession(myChatName()) : -1;
         ActorRef<LlmProvider> providerRef = providerRef();
 
-        // askNow runs the drain on its own virtual thread; this actor returns at once and onAutonomousComplete
-        // is queued back when the drain ends.
+        // askNow runs the drain on its own virtual thread; this actor returns at once. The drain ends with a message to
+        // this actor (onAutonomousComplete), whether it returned or threw.
         providerRef.askNow(p -> {
             StringBuilder assistantBuf = new StringBuilder();
             StringBuilder thinkingBuf = new StringBuilder();
@@ -3866,9 +3718,12 @@ public class ChatSession extends Interpreter {
                 }
                 emitToSse(event);
             };
-            return p.drainAutonomousActivity(wrapped);
-        })
-        .whenComplete((happened, ex) -> self.tell(b -> b.onAutonomousComplete(self)));
+            try {
+                return p.drainAutonomousActivity(wrapped);
+            } finally {
+                self.tell(b -> b.onAutonomousComplete(self));
+            }
+        });
     }
 
     /**
@@ -3908,8 +3763,7 @@ public class ChatSession extends Interpreter {
     }
 
     /**
-     * Cancels the currently running prompt, if any — a plain {@code startPrompt} call or an
-     * agent-loop turn alike.
+     * Cancels the currently running prompt, if any (an agent-loop turn).
      *
      * <p>Uses {@code tellNow()} to bypass the provider actor's queue so that the
      * cancel signal reaches the provider immediately, even while {@code sendPrompt()}
@@ -4444,7 +4298,7 @@ public class ChatSession extends Interpreter {
      * Streams a chat event straight to the connected browser via the SSE emitter, without buffering
      * it in the log ring (unlike {@link #emitEvent}). Used for autonomous-turn output, which is chat
      * content rather than a log entry. The emitter ({@code SseConnection::emit}) is safe to call from
-     * any thread, so this may be invoked from the managed thread pool during a drain.
+     * any thread, so this may be invoked from the drain's virtual thread.
      *
      * @param event the chat event to stream
      */
