@@ -1,0 +1,6 @@
+name: probe-child
+steps:
+  - states: ["0", "end"]
+    actions:
+      - actor: probe
+        method: wait
