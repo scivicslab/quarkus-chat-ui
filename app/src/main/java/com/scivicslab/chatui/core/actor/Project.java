@@ -601,21 +601,24 @@ public class Project {
                 runner.clearStop();
                 runner.reset();
                 runner.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
-                var result = runner.runUntilEnd();
-                // Reaching "end" through finish/reportFailure already completed `done`; this covers
-                // a run that stopped some other way, so nobody is left waiting on a runner that is
-                // no longer running.
-                String outcome;
-                if (runner.isStopRequested()) {
-                    // runUntilEnd's loop condition includes !stopRequested, so a stop falls out of
-                    // the loop and returns "Maximum iterations exceeded" — the wrong thing to report.
-                    outcome = "(plan stopped by request after " + runner.getCurrentState() + ")";
-                } else if (result.isSuccess()) {
-                    outcome = runner.lastResult() != null ? runner.lastResult() : "(plan finished with no result)";
-                } else {
-                    outcome = "(plan did not finish: " + result.getResult() + ")";
-                }
-                runner.complete(outcome);
+                // The run goes on as messages to the runner: a step that waits for a conversation's reply
+                // (chats.ask) leaves the runner's mailbox free until the reply arrives, so nothing here waits.
+                runner.runUntilEndThen(result -> {
+                    // Reaching "end" through finish/reportFailure already completed `done`; this covers
+                    // a run that stopped some other way, so nobody is left waiting on a runner that is
+                    // no longer running.
+                    String outcome;
+                    if (runner.isStopRequested()) {
+                        // The run's loop condition includes !stopRequested, so a stop falls out of
+                        // the loop and returns "Maximum iterations exceeded" — the wrong thing to report.
+                        outcome = "(plan stopped by request after " + runner.getCurrentState() + ")";
+                    } else if (result.isSuccess()) {
+                        outcome = runner.lastResult() != null ? runner.lastResult() : "(plan finished with no result)";
+                    } else {
+                        outcome = "(plan did not finish: " + result.getResult() + ")";
+                    }
+                    runner.complete(outcome);
+                });
             } catch (Throwable t) {
                 // The actor's message loop only catches Exception, so an Error thrown here would kill
                 // this runner's thread silently and the job would stay RUNNING until tick noticed.

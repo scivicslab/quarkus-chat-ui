@@ -22,6 +22,7 @@ import java.util.logging.Logger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What a closed owner does when it is used: the work is refused, the waiting are let go, a read answers as for a conversation with nothing in it. */
@@ -41,17 +42,13 @@ class ClosedOwnersTest {
     void closingTheRateSlotsLetsTheWaitingCallersGo() throws Exception {
         RateSlots slots = new RateSlots("closing", 60_000);
         slots.awaitSlot();   // the first is free
-        CompletableFuture<Void> waiting = CompletableFuture.runAsync(() -> {
-            try {
-                slots.awaitSlot();   // due in a minute
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }, command -> Thread.ofVirtual().start(command));
-        Thread.sleep(300);
-        assertFalse(waiting.isDone(), "the caller waits for its slot");
+        ActorRef<RateSlots> caller = new ActorRef<>("closing-caller", slots);
+        CompletableFuture<Void> waiting = caller.ask(r -> { r.awaitSlot(); return null; });   // due in a minute
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> waiting.get(300, TimeUnit.MILLISECONDS),
+                "the caller waits for its slot");
         slots.close();
         waiting.get(3, TimeUnit.SECONDS);   // let go by the close, as the javadoc says
+        caller.close();
     }
 
     @Test

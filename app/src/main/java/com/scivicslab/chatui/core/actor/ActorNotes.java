@@ -24,37 +24,19 @@ public final class ActorNotes {
 
     private ActorNotes() {}
 
-    /**
-     * The note of the transition running on this thread, or {@code null} outside one. Thread-scoped
-     * because two conversations run their workflows on their own threads at the same time.
-     */
-    private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
-
     /** The notes by actor name; one owner, an actor, holds them, and each use is a message to it. */
     private static final StateOwner<Map<String, String>> NOTES = new StateOwner<>("actor-notes", new HashMap<>());
 
     /**
-     * @param note the note of the transition about to run, or {@code null}
-     */
-    public static void enterTransition(String note) {
-        if (note == null || note.isBlank()) CURRENT.remove();
-        else CURRENT.set(note.strip());
-    }
-
-    /** Ends the window opened by {@link #enterTransition(String)}. */
-    public static void leaveTransition() {
-        CURRENT.remove();
-    }
-
-    /**
-     * Attaches the running transition's note to an actor just created by it. Does nothing outside a
-     * transition, or if that transition has no note.
+     * Attaches a note to an actor just created by the transition that carries it. Does nothing without a note.
      *
      * @param actorName the new actor's registry name
+     * @param note      the creating transition's note, or {@code null}
      */
-    public static void record(String actorName) {
-        String note = CURRENT.get();
-        if (note != null && actorName != null) NOTES.run(m -> m.put(actorName, note));
+    public static void record(String actorName, String note) {
+        if (note == null || note.isBlank() || actorName == null) return;
+        String stripped = note.strip();
+        NOTES.run(m -> m.put(actorName, stripped));
     }
 
     /**

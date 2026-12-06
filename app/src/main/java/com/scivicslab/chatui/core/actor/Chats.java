@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import java.util.function.Consumer;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.pojoactor.core.ActorRef;
@@ -52,21 +53,28 @@ public final class Chats {
 
 
     /**
-     * Sends a prompt to a conversation and waits for its reply.
+     * Sends a prompt to a conversation and passes its reply on when that conversation's turn ends. Nothing waits: the
+     * continuation is told once, from whichever thread ends the turn.
      *
-     * @param waiter who waits, the name the {@link CallWatchdog} records the wait under: the job's own actor name,
-     *               {@code jexl:self} in a workflow
-     * @return the reply
-     * @throws IllegalStateException when the conversation is not there, or gave no reply
+     * @param waiter  who waits, the name the {@link CallWatchdog} records the wait under: the job's own actor name,
+     *                {@code jexl:self} in a workflow
+     * @param replied told the reply
+     * @param failed  told why there is none, when the conversation is not there or gave no reply
      */
-    public String ask(String chat, String prompt, String waiter) {
-        require(chat, "chat");
-        require(prompt, "prompt");
-        require(waiter, "waiter");
-        String reply = AskChatTool.askQualified(system, watchdog, waiter.strip(), chat.strip(), prompt, ASK_TIMEOUT_SECONDS);
-        if (reply == null) throw new IllegalStateException("no reply from " + chat.strip());
-        if (reply.startsWith("error:")) throw new IllegalStateException(reply);
-        return reply;
+    public void ask(String chat, String prompt, String waiter, Consumer<String> replied, Consumer<String> failed) {
+        try {
+            require(chat, "chat");
+            require(prompt, "prompt");
+            require(waiter, "waiter");
+        } catch (IllegalArgumentException e) {
+            failed.accept(e.getMessage());
+            return;
+        }
+        AskChatTool.askQualifiedThen(system, watchdog, waiter.strip(), chat.strip(), prompt, ASK_TIMEOUT_SECONDS, reply -> {
+            if (reply == null) failed.accept("no reply from " + chat.strip());
+            else if (reply.startsWith("error:")) failed.accept(reply);
+            else replied.accept(reply);
+        });
     }
 
     /**

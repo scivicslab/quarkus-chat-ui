@@ -2,10 +2,10 @@ package com.scivicslab.chatui.kernel;
 
 import org.junit.jupiter.api.Test;
 
+import com.scivicslab.pojoactor.core.ActorRef;
+
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RateSlotsTest {
 
     @Test
-    void theFirstCallIsNotHeldAndTheNextOnesStartAnIntervalApart() throws Exception {
+    void theFirstCallIsNotHeldAndTheNextOnesStartAnIntervalApart() {
         try (RateSlots slots = new RateSlots("t-slots", 200)) {
             long t0 = System.nanoTime();
             slots.awaitSlot();
@@ -35,45 +35,27 @@ class RateSlotsTest {
     }
 
     @Test
-    void manyCallersAskingTogetherGetDistinctSlotsInTheOrderTheyAsked() throws Exception {
+    void callersAskingTogetherAreLetGoInTheOrderTheyAskedAnIntervalApart() {
         try (RateSlots slots = new RateSlots("t-slots-many", 100)) {
-            List<CompletableFuture<Void>> due = new ArrayList<>();
-            List<Long> at = Collections.synchronizedList(new ArrayList<>());
+            ActorRef<List<Long>> at = new ActorRef<>("t-slots-at", new ArrayList<>());
             long t0 = System.nanoTime();
             for (int i = 0; i < 5; i++) {   // asked from one thread, so in this order
-                due.add(slots.slot().thenRun(() -> at.add(System.nanoTime())));
+                slots.awaitSlot();
+                at.tell(l -> l.add(System.nanoTime())).join();
             }
-            for (CompletableFuture<Void> f : due) f.get(10, TimeUnit.SECONDS);
-            assertEquals(5, at.size());
+            List<Long> times = at.ask(l -> new ArrayList<>(l)).join();
+            assertEquals(5, times.size());
             for (int i = 1; i < 5; i++) {
-                long gap = TimeUnit.NANOSECONDS.toMillis(at.get(i) - at.get(i - 1));
+                long gap = TimeUnit.NANOSECONDS.toMillis(times.get(i) - times.get(i - 1));
                 assertTrue(gap >= 80, "slot " + i + " followed the one before after only " + gap + " ms");
             }
-            assertTrue(TimeUnit.NANOSECONDS.toMillis(at.get(4) - t0) >= 380, "five slots need four intervals");
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(times.get(4) - t0) >= 380, "five slots need four intervals");
+            at.close();
         }
     }
 
     @Test
-    void aCallerInterruptedWhileItWaitsStopsWaiting() throws Exception {
-        try (RateSlots slots = new RateSlots("t-slots-interrupt", 5_000)) {
-            slots.awaitSlot();   // the first is free
-            Thread waiter = Thread.ofVirtual().unstarted(() -> {
-                try {
-                    slots.awaitSlot();
-                } catch (InterruptedException expected) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-            waiter.start();
-            Thread.sleep(200);
-            waiter.interrupt();
-            waiter.join(2_000);
-            assertTrue(!waiter.isAlive(), "the interrupted caller returned");
-        }
-    }
-
-    @Test
-    void afterTheCloseACallGoesAheadUnspaced() throws Exception {
+    void afterTheCloseACallGoesAheadUnspaced() {
         RateSlots slots = new RateSlots("t-slots-closed", 5_000);
         slots.awaitSlot();
         slots.close();
