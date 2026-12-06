@@ -1,14 +1,13 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,27 +36,29 @@ class OwnedMapTest {
     @Test
     void aStepIsOneMessageSoManyThreadsCountWithoutALoss() throws Exception {
         OwnedMap<Integer> map = new OwnedMap<>("t-count");
-        ExecutorService threads = Executors.newFixedThreadPool(8);   // test only: callers from outside the actors
+        // Test only: callers from outside the owner, each one an actor of its own, all released at once.
+        List<ActorRef<String>> callers = new ArrayList<>();
         try {
-            CountDownLatch go = new CountDownLatch(1);
-            List<Future<?>> done = new ArrayList<>();
+            CompletableFuture<Void> go = new CompletableFuture<>();
+            List<CompletableFuture<Void>> done = new ArrayList<>();
             for (int t = 0; t < 8; t++) {
-                done.add(threads.submit(() -> {
-                    go.await();
+                ActorRef<String> caller = new ActorRef<>("t-count-caller-" + t, "caller");
+                callers.add(caller);
+                done.add(caller.tell(c -> {
+                    go.join();
                     for (int i = 0; i < 250; i++) {
                         map.apply(m -> {
                             m.put("n", m.getOrDefault("n", 0) + 1);
                             return null;
                         });
                     }
-                    return null;
                 }));
             }
-            go.countDown();
-            for (Future<?> f : done) f.get(30, TimeUnit.SECONDS);
+            go.complete(null);
+            for (CompletableFuture<Void> f : done) Waits.join(f, 30_000, "a caller did not finish");
             assertEquals(2000, map.get("n"), "read and write in one step: no increment is lost");
         } finally {
-            threads.shutdownNow();
+            callers.forEach(ActorRef::close);
             map.close();
         }
     }

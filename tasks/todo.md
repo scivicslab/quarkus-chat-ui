@@ -1808,5 +1808,7 @@ Review
 - [x] CLI providers: `TurnPump` is owned by a `StateOwner`; `SyncWaiter`, `EventQueue`, `StateOwner.poll` deleted.
 - [x] Turing-workflow (`message-driven-action`): continuation actions; 645 tests green on W206.
 - [x] W206 full `mvn install` (no `-DskipTests`): plugin-api 6, kernel 148, app 1254, web-tools 17, shell 14, harness 117, ssh-tools 39, ssh-connector 11, all green.
-- Kept, stated plainly: `RateSlots` (timed wait in the owner's message; POJO-actor has no delayed-reply future and may not be changed), `ScopeKeyInterceptor` (`thenApplyAsync` onto the Vert.x context, no thread made).
-- Not done: handmade async inside test code (see the report for counts).
+- t1398 fix 1: `RateSlots` no longer sleeps. `reserve` tells the Book; a later slot is a `StateOwner.tellAfter` (Scheduler) message to the Book that completes the caller's future; the caller joins it. `close` cancels pending timers and releases the waiters (no tick to a closed actor).
+- t1398 fix 2: `ScopeKeyInterceptor` returns to the Vert.x context with `Future.fromCompletionStage(stage, context)` (Vert.x's own hand-over, as `RelayProxy` does); no executor.
+- t1398 fix 3: tests use `Waits` (pause / join / await / until: scheduler message completes a future the test joins). `Process.waitFor` in main became `Process.onExit().get(...)` (a future the JDK completes, joined on the spot).
+- Scanner test data (`ConcurrencyPrimitiveRatchetTest` text blocks) names the primitives as strings to detect; it is not a use.

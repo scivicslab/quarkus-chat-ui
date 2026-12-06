@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.iolog.IoLogView;
 import com.scivicslab.chatui.core.provider.LlmProvider;
@@ -76,12 +77,11 @@ class NoThinkAndEffortSurviveRestartTest {
 
     private static Project.JobView run(ActorRef<Project> project) throws Exception {
         Project.JobView started = project.ask(p -> p.submitJob("set-thinking-and-effort", WORKFLOW, Map.of())).join();
-        for (int i = 0; i < 400; i++) {
+        Project.JobView ended = Waits.answer(25, 10_000, () -> {
             Project.JobView job = project.ask(p -> p.job(started.jobId())).join();
-            if (!Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state())) return job;
-            Thread.sleep(25);
-        }
-        return project.ask(p -> p.job(started.jobId())).join();
+            return !Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state()) ? job : null;
+        });
+        return ended != null ? ended : project.ask(p -> p.job(started.jobId())).join();
     }
 
     @Test

@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.scivicslab.chatui.core.provider.CancelScope;
 import com.scivicslab.chatui.openaicompat.client.HttpExchange;
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ManagedThreadPool;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
@@ -18,7 +21,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -28,31 +31,39 @@ import org.junit.jupiter.api.Test;
 /** What {@link HttpExchange} promises: a plain send answers, a cancel ends a request that waits, a cancelled scope sends nothing. */
 class HttpExchangeTest {
 
-    /** A scope the test cancels by hand. */
+    /** A scope the test cancels by hand; its state is owned by an actor. */
     private static final class TestScope implements CancelScope {
-        private final List<Runnable> cancellers = new ArrayList<>();
-        private boolean cancelled;
-
-        @Override public synchronized Registration register(Runnable canceller) {
-            if (cancelled) return null;
-            cancellers.add(canceller);
-            return () -> { synchronized (this) { cancellers.remove(canceller); } };
+        private static final class State {
+            final List<Runnable> cancellers = new ArrayList<>();
+            boolean cancelled;
         }
 
-        @Override public synchronized boolean isCancelled() { return cancelled; }
+        private final ActorRef<State> state = new ActorRef<>("test-scope", new State());
+
+        @Override public Registration register(Runnable canceller) {
+            boolean accepted = state.ask(s -> {
+                if (s.cancelled) return false;
+                s.cancellers.add(canceller);
+                return true;
+            }).join();
+            if (!accepted) return null;
+            return () -> state.tell(s -> s.cancellers.remove(canceller));
+        }
+
+        @Override public boolean isCancelled() { return state.ask(s -> s.cancelled).join(); }
 
         void cancel() {
-            List<Runnable> toRun;
-            synchronized (this) {
-                cancelled = true;
-                toRun = new ArrayList<>(cancellers);
-            }
+            List<Runnable> toRun = state.ask(s -> {
+                s.cancelled = true;
+                return new ArrayList<>(s.cancellers);
+            }).join();
             toRun.forEach(Runnable::run);
         }
     }
 
     private HttpServer server;
-    private final CountDownLatch release = new CountDownLatch(1);
+    private final CompletableFuture<Void> release = new CompletableFuture<>();
+    private final ManagedThreadPool handlers = new ManagedThreadPool(4);
     private HttpClient client;
 
     @BeforeEach
@@ -66,21 +77,22 @@ class HttpExchangeTest {
         });
         server.createContext("/hang", exchange -> {
             try {
-                release.await(20, TimeUnit.SECONDS);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+                Waits.join(release, 20_000, "the test released the hanging request");
+            } catch (AssertionError ignored) {
+                // timed out or interrupted: the request is closed all the same
             }
             exchange.close();
         });
-        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        server.setExecutor(handlers);
         server.start();
         client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     }
 
     @AfterEach
     void stop() {
-        release.countDown();
+        release.complete(null);
         server.stop(0);
+        handlers.shutdownNow();
     }
 
     private HttpRequest request(String path) {
@@ -103,13 +115,10 @@ class HttpExchangeTest {
     void aCancelEndsARequestThatWaitsForTheServer() throws Exception {
         TestScope scope = new TestScope();
         HttpExchange exchange = HttpExchange.begin(scope);
-        Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException ignored) {
-                // the test ends
-            }
+        DisconnectDetectingServer.apart(() -> {
+            Waits.pause(300);
             scope.cancel();
+            return null;
         });
         long start = System.nanoTime();
         try {

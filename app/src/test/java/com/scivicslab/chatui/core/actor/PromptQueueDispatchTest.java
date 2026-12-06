@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -12,7 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -34,7 +35,7 @@ class PromptQueueDispatchTest {
     private static final class RecordingProvider implements LlmProvider {
         final List<String> receivedPrompts = Collections.synchronizedList(new ArrayList<>());
         final List<List<String>> receivedImages = Collections.synchronizedList(new ArrayList<>());
-        final CountDownLatch holdLatch = new CountDownLatch(1);
+        final CompletableFuture<Void> holdLatch = new CompletableFuture<>();
         volatile boolean holdNext = false;
 
         @Override public String id() { return "fake"; }
@@ -50,7 +51,9 @@ class PromptQueueDispatchTest {
             receivedImages.add(ctx.imageDataUrls());
             if (holdNext) {
                 holdNext = false;
-                try { holdLatch.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                try { holdLatch.get(2, TimeUnit.SECONDS); }
+                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) { /* the hold ended; go on */ }
             }
             emitter.accept(ChatEvent.delta("reply #" + receivedPrompts.size()));
             emitter.accept(ChatEvent.result(null, 0, 0));
@@ -76,12 +79,7 @@ class PromptQueueDispatchTest {
     }
 
     private static void waitUntil(BooleanSupplier cond, long timeoutMs) {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            if (cond.getAsBoolean()) return;
-            try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-        }
-        fail("condition not met within " + timeoutMs + "ms");
+        Waits.await(timeoutMs, "condition not met within " + timeoutMs + "ms", cond);
     }
 
     @Test
@@ -109,7 +107,7 @@ class PromptQueueDispatchTest {
         assertTrue(emitted.stream().anyMatch(e -> "queue".equals(e.type())),
                 "the enqueue must emit a queue event: " + emitted);
         assertEquals(1, r.queueRef().askNow(PromptQueue::getQueueSize).join());
-        r.provider().holdLatch.countDown();
+        r.provider().holdLatch.complete(null);
     }
 
     @Test
@@ -144,9 +142,9 @@ class PromptQueueDispatchTest {
         Boolean paused = r.queueRef().askNow(q -> q.setAuto(0, false)).join();
         assertTrue(paused);
 
-        r.provider().holdLatch.countDown(); // let "first" finish -> onPromptComplete -> tryDispatch(force=false)
+        r.provider().holdLatch.complete(null); // let "first" finish -> onPromptComplete -> tryDispatch(force=false)
         waitUntil(() -> !r.chatRef().askNow(ChatSession::isBusy).join(), 2000);
-        try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        Waits.pause(200);
         assertEquals(1, r.provider().receivedPrompts.size(), "paused item must not auto-dispatch");
         assertEquals(1, r.queueRef().askNow(PromptQueue::getQueueSize).join());
 
@@ -180,7 +178,7 @@ class PromptQueueDispatchTest {
         assertEquals(1, snap.size());
         assertEquals("second", snap.get(0).prompt());
 
-        r.provider().holdLatch.countDown(); // release the held first turn so no thread leaks past the test
+        r.provider().holdLatch.complete(null); // release the held first turn so no thread leaks past the test
     }
 
     @Test
@@ -202,7 +200,7 @@ class PromptQueueDispatchTest {
         assertEquals(false, r.queueRef().askNow(q -> q.moveToFront(0)).join(), "already at the front");
         assertEquals(false, r.queueRef().askNow(q -> q.moveToFront(3)).join(), "no such item");
 
-        r.provider().holdLatch.countDown();
+        r.provider().holdLatch.complete(null);
         waitUntil(() -> r.provider().receivedPrompts.size() == 4, 3000);
         assertTrue(r.provider().receivedPrompts.get(1).endsWith("\n\nc"), "c is sent next");
     }

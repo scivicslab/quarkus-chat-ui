@@ -2,6 +2,7 @@ package com.scivicslab.chatui.suggestprompt;
 
 import com.scivicslab.chatui.suggestprompt.SuggestKeeperDoubles.FakeTurns;
 import com.scivicslab.chatui.suggestprompt.SuggestKeeperDoubles.Repo;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.pojoactor.core.ActorSystem;
 import org.junit.jupiter.api.AfterEach;
@@ -12,7 +13,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -40,7 +40,7 @@ class SuggestPromptKeeperActorTest {
     private final AtomicInteger inCall = new AtomicInteger();
     private final AtomicInteger mostInCall = new AtomicInteger();
     private final List<String> prompts = Collections.synchronizedList(new ArrayList<>());
-    private volatile CountDownLatch holdTheCall = new CountDownLatch(0);
+    private volatile CompletableFuture<Void> holdTheCall = CompletableFuture.completedFuture(null);
 
     @BeforeEach
     void start() {
@@ -58,7 +58,7 @@ class SuggestPromptKeeperActorTest {
             mostInCall.accumulateAndGet(now, Math::max);
             try {
                 prompts.add(prompt);
-                holdTheCall.await(10, TimeUnit.SECONDS);
+                Waits.join(holdTheCall, 10_000, "the test released the model call");
                 return SuggestKeeperDoubles.REPLY;
             } finally {
                 inCall.decrementAndGet();
@@ -106,7 +106,7 @@ class SuggestPromptKeeperActorTest {
         ActorRef<SuggestPromptKeeper> ref = actor();
         ref.tell(SuggestPromptKeeper::startNewFrame).join();
         turns.finish(2);
-        holdTheCall = new CountDownLatch(1);
+        holdTheCall = new CompletableFuture<>();
 
         ref.tell(SuggestPromptKeeper::bringUpToDate).join();
         waitUntil(() -> inCall.get() == 1);
@@ -115,7 +115,7 @@ class SuggestPromptKeeperActorTest {
         assertTrue(ref.ask(SuggestPromptKeeper::calling).get(5, TimeUnit.SECONDS));
         assertEquals(0, ref.ask(k -> k.frame().digestedTurn()).get(5, TimeUnit.SECONDS));
 
-        holdTheCall.countDown();
+        holdTheCall.complete(null);
         waitUntil(() -> ref.ask(k -> k.frame().digestedTurn()).join() == 2);
         assertFalse(ref.ask(SuggestPromptKeeper::calling).get(5, TimeUnit.SECONDS));
     }
@@ -128,12 +128,12 @@ class SuggestPromptKeeperActorTest {
             turns.rows.add(new SuggestPatchPrompt.Message(t, false, "a".repeat(2900)));
         }
         turns.finished = 8;
-        holdTheCall = new CountDownLatch(1);
+        holdTheCall = new CompletableFuture<>();
 
         List<CompletableFuture<Void>> sent = new ArrayList<>();
         for (int i = 0; i < 20; i++) sent.add(ref.tell(SuggestPromptKeeper::bringUpToDate));
         CompletableFuture.allOf(sent.toArray(new CompletableFuture[0])).join();
-        holdTheCall.countDown();
+        holdTheCall.complete(null);
         waitUntil(() -> ref.ask(k -> k.frame().digestedTurn()).join() == 8);
 
         assertEquals(1, mostInCall.get(), "never two calls at once, however many updates came");
@@ -146,24 +146,20 @@ class SuggestPromptKeeperActorTest {
     void tellNowDoesNotWaitInTheQueueSoTheKeeperIsNeverToldThatWay() throws Exception {
         ActorRef<SuggestPromptKeeper> ref = actor();
         ref.tell(SuggestPromptKeeper::startNewFrame).join();
-        CountDownLatch inTheLoop = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<Void> inTheLoop = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
         ref.tell(k -> {   // occupies the message loop
-            inTheLoop.countDown();
-            try {
-                release.await(10, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            inTheLoop.complete(null);
+            Waits.join(release, 10_000, "the test released the message loop");
         });
-        assertTrue(inTheLoop.await(5, TimeUnit.SECONDS));
+        Waits.join(inTheLoop, 5000, "the message loop is occupied");
 
         CompletableFuture<Integer> queued = ref.ask(k -> k.frame().epoch());
         CompletableFuture<Integer> now = ref.askNow(k -> k.frame().epoch());
 
         assertEquals(1, now.get(5, TimeUnit.SECONDS), "askNow runs beside the occupied loop: it is not serialised");
         assertFalse(queued.isDone(), "the queued ask is still waiting behind the loop");
-        release.countDown();
+        release.complete(null);
         assertEquals(1, queued.get(5, TimeUnit.SECONDS));
     }
 
@@ -182,11 +178,7 @@ class SuggestPromptKeeperActorTest {
                 "the caller's own time limit (or a closed-actor failure) ends the wait: " + ended);
     }
 
-    private static void waitUntil(java.util.function.BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > end) throw new AssertionError("the condition did not come true in 10 seconds");
-            Thread.sleep(20);
-        }
+    private static void waitUntil(java.util.function.BooleanSupplier condition) {
+        Waits.await(10_000, "the condition did not come true in 10 seconds", condition);
     }
 }

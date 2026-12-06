@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExternalMcpToolsTest {
 
     HttpServer server;
-    final List<JSONObject> calls = new ArrayList<>();
+    final List<JSONObject> calls = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void start() throws Exception {
@@ -43,7 +44,7 @@ class ExternalMcpToolsTest {
                                 .put("inputSchema", new JSONObject().put("type", "object")))
                         .put(new JSONObject().put("name", "bad name").put("description", "x")));
             } else {
-                synchronized (calls) { calls.add(req.getJSONObject("params")); }
+                calls.add(req.getJSONObject("params"));
                 result = new JSONObject().put("isError", false).put("content", new JSONArray()
                         .put(new JSONObject().put("type", "text").put("text", "found 3 documents")));
             }

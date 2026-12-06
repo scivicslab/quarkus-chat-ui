@@ -4,6 +4,7 @@ import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,7 @@ class ParkedCallsTurnTest {
     private static final class CapturingIoLog extends IoLogStore {
         record Rec(String label, String content) {}
         final List<Rec> records = new CopyOnWriteArrayList<>();
-        @Override public synchronized long ensureSession(String conversationSquadId) { return 7L; }
+        @Override public long ensureSession(String conversationSquadId) { return 7L; }
         @Override public void record(long sessionId, String node, String label, String content) {
             records.add(new Rec(label, content));
         }
@@ -120,8 +121,7 @@ class ParkedCallsTurnTest {
         assertTrue(answer.contains("The tool said: 1081"), answer);
         assertFalse(provider.systemMessages.isEmpty(), "the system message is handed over, not put in the prompt");
         assertFalse(provider.systemMessages.get(0).contains("<invoke"), provider.systemMessages.get(0));
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (provider.turnsEnded.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 5_000, () -> provider.turnsEnded.get() != 0);
         assertEquals(1, provider.turnsEnded.get(), "the provider is told the turn has ended");
     }
 
@@ -137,8 +137,7 @@ class ParkedCallsTurnTest {
         assertEquals(1, provider.prompts.size(), "the CLI is not resumed after ask_person");
         assertTrue(answer.strip().endsWith("Chapter 1 first, or all six?"), answer);
         assertTrue(done.get().ending().startsWith("[ended: asked;"), done.get().ending());
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (provider.turnsEnded.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 5_000, () -> provider.turnsEnded.get() != 0);
         assertEquals(1, provider.turnsEnded.get(), "the provider answers the parked call and stops the CLI's turn");
     }
 }

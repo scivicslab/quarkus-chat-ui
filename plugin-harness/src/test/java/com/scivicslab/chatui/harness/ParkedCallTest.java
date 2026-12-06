@@ -41,7 +41,7 @@ class ParkedCallTest {
     /** A named pipe: the fake CLI's read of it blocks until the test writes the line. */
     private static Path pipe(Path dir, String name) throws Exception {
         Path pipe = dir.resolve(name);
-        assertEquals(0, new ProcessBuilder("mkfifo", pipe.toString()).start().waitFor());
+        assertEquals(0, new ProcessBuilder("mkfifo", pipe.toString()).start().onExit().get().exitValue());
         return pipe;
     }
 

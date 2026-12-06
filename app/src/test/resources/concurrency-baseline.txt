@@ -1,2 +1,1 @@
 # path primitive count; may only shrink (ConcurrencyPrimitiveRatchetTest)
-agent-connector-kernel/src/main/java/com/scivicslab/chatui/kernel/RateSlots.java sleep 1

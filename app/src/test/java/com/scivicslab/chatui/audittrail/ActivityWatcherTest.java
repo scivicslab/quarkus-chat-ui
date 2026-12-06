@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.audittrail;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.pojoactor.core.ActorSystem;
 
@@ -105,15 +106,7 @@ class ActivityWatcherTest {
 
     /** Waits for the renewal, which finishes on the pool and comes back through the mailbox. */
     private static void awaitSummary(ActorRef<ActivityWatcher> ref, String expected) {
-        for (int i = 0; i < 100; i++) {
-            if (expected.equals(ref.ask(ActivityWatcher::current).join().summary())) return;
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
+        Waits.until(20, 2_000, () -> expected.equals(ref.ask(ActivityWatcher::current).join().summary()));
         assertEquals(expected, ref.ask(ActivityWatcher::current).join().summary());
     }
 }

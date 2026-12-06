@@ -7,8 +7,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.iolog.IoLogView;
@@ -73,9 +76,7 @@ class OpenRequestsSurviveRestartTest {
     }
 
     private static void waitFor(java.util.function.BooleanSupplier done, String what) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (!done.getAsBoolean() && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        assertTrue(done.getAsBoolean(), what);
+        Waits.await(20_000, what, done);
     }
 
     /** The link back to a sender on another instance is part of the received request, recorded and put back with it. */
@@ -102,6 +103,8 @@ class OpenRequestsSurviveRestartTest {
         IoLogStore log = new IoLogStore();
         log.useDatabaseAt(dir.resolve("open-requests").toString());
         IoLogView view = IoLogView.over(log);
+        // chat-03 stays in its turn until the test ends.
+        CompletableFuture<Void> neverAnswers = new CompletableFuture<>();
         try {
             // Before the restart: chat-02 is asked, asks chat-03 (which never answers), and ends its turn waiting.
             IIActorSystem before = new IIActorSystem("open-requests-before");
@@ -113,7 +116,7 @@ class OpenRequestsSurviveRestartTest {
                 @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
                     prompts.add(p);
                     // Stays in its turn past the end of the test, so its reply never comes before the restart.
-                    try { Thread.sleep(60_000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                    try { neverAnswers.get(60, TimeUnit.SECONDS); } catch (Exception ignored) { }
                 }
             }, null);
             String sent = AskChatTool.send(before, "project1", "01", "02", "do the work", "project1/chat-01:s1:t1:r1");
@@ -144,6 +147,7 @@ class OpenRequestsSurviveRestartTest {
                     && asker.prompts.get(0).contains("The work is done."), asker.prompts.get(0));
             after.terminate();
         } finally {
+            neverAnswers.complete(null);
             log.store().close();
         }
     }

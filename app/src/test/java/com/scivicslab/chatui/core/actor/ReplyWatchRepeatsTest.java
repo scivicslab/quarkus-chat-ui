@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -11,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -33,8 +34,8 @@ class ReplyWatchRepeatsTest {
         final List<String> prompts = new CopyOnWriteArrayList<>();
         final List<String> replies;
         final boolean hold;
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         Scripted(boolean hold, String... replies) {
             this.hold = hold;
@@ -51,9 +52,10 @@ class ReplyWatchRepeatsTest {
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
-            if (hold && started.getCount() > 0) {
-                started.countDown();
-                try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (hold && !started.isDone()) {
+                started.complete(null);
+                try { release.get(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) { /* the hold ended; go on */ }
             }
             emitter.accept(ChatEvent.delta(replies.get(Math.min(prompts.size() - 1, replies.size() - 1))));
             emitter.accept(ChatEvent.result(null, 0, 0));
@@ -103,15 +105,13 @@ class ReplyWatchRepeatsTest {
 
     /** Waits until the conversation has finished its turn and nothing waits in its queue. */
     private static void waitIdle(Squad squad) throws Exception {
-        long deadline = System.currentTimeMillis() + 15_000;
-        Thread.sleep(100);
-        while (System.currentTimeMillis() < deadline) {
+        Waits.pause(100);
+        Boolean idle = Waits.answer(25, 15_000, () -> {
             boolean busy = squad.chat().isBusyDirect();
             boolean pending = squad.queue().ask(PromptQueue::hasPending).get(5, TimeUnit.SECONDS);
-            if (!busy && !pending) return;
-            Thread.sleep(25);
-        }
-        throw new AssertionError("the conversation did not become idle");
+            return !busy && !pending ? Boolean.TRUE : null;
+        });
+        if (idle == null) throw new AssertionError("the conversation did not become idle");
     }
 
     /** Ticks the conversation's own timekeeper actor at a given time and waits for what it queued to be answered. */
@@ -131,7 +131,7 @@ class ReplyWatchRepeatsTest {
         Squad two = squad(system, "02", worker);
 
         personTypes(one, "have chat-02 do the long job");
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS));
+        Waits.join(worker.started, 10000, "worker.started");
         waitIdle(one);
         assertEquals(1, one.chat().outstandingChildrenDirect().size(), "the request is open");
 
@@ -148,9 +148,8 @@ class ReplyWatchRepeatsTest {
         assertEquals(3, notices(liaison), "and a third: " + liaison.prompts);
 
         // The reply arrives: the request is closed, and no notice follows however long one waits.
-        worker.release.countDown();
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (!one.chat().outstandingChildrenDirect().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(25);
+        worker.release.complete(null);
+        Waits.until(25, 15_000, () -> one.chat().outstandingChildrenDirect().isEmpty());
         waitIdle(one);
         assertTrue(one.chat().outstandingChildrenDirect().isEmpty(), "the reply closed the request");
         tickAt(one, System.currentTimeMillis() + 3 * WARN);
@@ -168,7 +167,7 @@ class ReplyWatchRepeatsTest {
         squad(system, "02", worker);
 
         personTypes(one, "have chat-02 do the long job");
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS));
+        Waits.join(worker.started, 10000, "worker.started");
         waitIdle(one);
         tickAt(one, System.currentTimeMillis() + WARN + 60_000);
         assertEquals(1, notices(liaison));
@@ -190,7 +189,7 @@ class ReplyWatchRepeatsTest {
         tickAt(one, armed + WARN + 60_000);
         assertEquals(2, notices(liaison), "the next notice comes one interval after the watch was armed: "
                 + liaison.prompts.size() + " prompts");
-        worker.release.countDown();
+        worker.release.complete(null);
     }
 
     @Test
@@ -203,14 +202,14 @@ class ReplyWatchRepeatsTest {
         squad(system, "02", worker);
 
         personTypes(one, "have chat-02 do the long job");
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS));
+        Waits.join(worker.started, 10000, "worker.started");
         waitIdle(one);
         String id = one.chat().outstandingChildrenDirect().get(0).requestId();
         assertEquals(List.of("reply watch already pending: " + id), lines(one), "the first watch is the one the send armed");
 
         tickAt(one, System.currentTimeMillis() + WARN + 60_000);
         assertEquals(List.of("reply watch re-armed: " + id), lines(one), "the notice turn armed it again");
-        worker.release.countDown();
+        worker.release.complete(null);
     }
 
     @Test

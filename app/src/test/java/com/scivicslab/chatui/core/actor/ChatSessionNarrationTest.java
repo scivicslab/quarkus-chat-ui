@@ -64,7 +64,7 @@ class ChatSessionNarrationTest {
     private static List<ChatEvent> runTurn(Provider provider) {
         IIActorSystem system = new IIActorSystem("narration-test");
         ChatSessionIIAR iiar = new ChatSessionIIAR("chat", provider, Optional.empty(), new IoLogStore() {
-            @Override public synchronized long ensureSession(String id) { return 7L; }
+            @Override public long ensureSession(String id) { return 7L; }
             @Override public void record(long s, String node, String label, String content) {}
         }, system);
         system.addIIActor(iiar);

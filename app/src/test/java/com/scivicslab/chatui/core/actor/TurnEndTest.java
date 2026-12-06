@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,7 @@ class TurnEndTest {
         probe.end().ended(new TurnReply("second", null, "t2"));
         assertSame(answer, probe.get(5, TimeUnit.SECONDS));
         assertTrue(probe.end().isEnded());
-        Thread.sleep(50);
+        Waits.pause(50);
         assertSame(answer, probe.peek(), "a second end does not replace the first");
     }
 
@@ -51,12 +52,10 @@ class TurnEndTest {
         TurnReply answer = new TurnReply("yes", null, "t1");
         TurnEnd end = TurnEnd.onJob("test-delivery", reply -> where.tell(l -> l.add(Thread.currentThread())));
         end.ended(answer);
-        Thread worker = null;
-        for (int i = 0; i < 500 && worker == null; i++) {
+        Thread worker = Waits.answer(10, 5_000, () -> {
             List<Thread> now = where.ask(l -> List.copyOf(l)).get(5, TimeUnit.SECONDS);
-            if (!now.isEmpty()) worker = now.get(0);
-            else Thread.sleep(10);
-        }
+            return now.isEmpty() ? null : now.get(0);
+        });
         assertTrue(worker != null, "the delivery ran");
         assertNotSame(Thread.currentThread(), worker);
         assertTrue(worker.isVirtual());

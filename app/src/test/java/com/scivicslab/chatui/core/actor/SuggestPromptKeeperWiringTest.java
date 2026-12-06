@@ -1,6 +1,7 @@
 package com.scivicslab.chatui.core.actor;
 
 import com.scivicslab.chatui.suggestprompt.SuggestKeeperDoubles.Repo;
+import com.scivicslab.chatui.testing.Waits;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,12 +27,8 @@ class SuggestPromptKeeperWiringTest {
         return squad.children().stream().map(ActorNode::name).toList();
     }
 
-    private static void waitUntil(java.util.function.BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > end) throw new AssertionError("the condition did not come true in 10 seconds");
-            Thread.sleep(20);
-        }
+    private static void waitUntil(java.util.function.BooleanSupplier condition) {
+        Waits.await(10_000, "the condition did not come true in 10 seconds", condition);
     }
 
     @Test

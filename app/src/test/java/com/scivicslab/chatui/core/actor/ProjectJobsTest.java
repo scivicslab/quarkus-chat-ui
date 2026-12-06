@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -36,12 +37,11 @@ class ProjectJobsTest {
             + "        execution: direct\n";
 
     private static Project.JobView await(ActorRef<Project> ref, String jobId, String state) throws Exception {
-        for (int i = 0; i < 200; i++) {
+        Project.JobView reached = Waits.answer(25, 5_000, () -> {
             Project.JobView job = ref.ask(p -> p.job(jobId)).join();
-            if (job != null && state.equals(job.state())) return job;
-            Thread.sleep(25);
-        }
-        return ref.ask(p -> p.job(jobId)).join();
+            return job != null && state.equals(job.state()) ? job : null;
+        });
+        return reached != null ? reached : ref.ask(p -> p.job(jobId)).join();
     }
 
     private static ActorRef<Project> boundProject(IIActorSystem system) {

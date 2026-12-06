@@ -465,7 +465,7 @@ public class CodexProvider implements LlmProvider {
             }
             int exit;
             try {
-                exit = process.waitFor();
+                exit = process.onExit().get().exitValue();
                 try {
                     stderrReader.result().get(1_000, TimeUnit.MILLISECONDS);
                 } catch (TimeoutException | ExecutionException ignored) {
@@ -473,6 +473,9 @@ public class CodexProvider implements LlmProvider {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                process.destroy();
+                exit = -1;
+            } catch (ExecutionException e) {
                 process.destroy();
                 exit = -1;
             }

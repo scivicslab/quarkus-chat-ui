@@ -6,6 +6,7 @@ import com.scivicslab.chatui.core.provider.OneShotReply;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.logging.RecentEntriesAccumulator;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -495,8 +496,7 @@ class ConversationToolsTest {
         assertTrue(sent.startsWith("sent to project1/chat-02 as request project1/chat-01:s7:t3:r1"), sent);
         assertTrue(sent.contains("conversation chat-02 of project project1 on this chat-ui instance"), sent);
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (caller.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> caller.prompts.size() >= 2);
         assertEquals(1, callee.prompts.size(), "the target got the prompt");
         assertTrue(callee.prompts.get(0).endsWith("[request project1/chat-01:s7:t3:r1 from project1/chat-01]\nquestion"),
                 callee.prompts.get(0));
@@ -553,8 +553,7 @@ class ConversationToolsTest {
         ActorRef<PromptQueue> newQueue = one.createChild("project1/chat-01.queue", new PromptQueue());
         newQueue.tellNow(q -> q.setSelf(newQueue)).join();
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (caller.prompts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> !caller.prompts.isEmpty());
         assertEquals(1, callee.prompts.size(), "the target got the prompt");
         assertTrue(!caller.prompts.isEmpty() && caller.prompts.get(0).contains(
                 "[reply to request project1/chat-01:s9:t1:r1, from project1/chat-02:t1]\nthe answer"),
@@ -566,11 +565,7 @@ class ConversationToolsTest {
         Slow() { super(List.of("the answer", "the next turn's answer"), List.of()); }
         @Override
         public void sendPrompt(String prompt, String m, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-            try {
-                Thread.sleep(prompts.isEmpty() ? 1_000 : 8_000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            Waits.pause(prompts.isEmpty() ? 1_000 : 8_000);
             super.sendPrompt(prompt, m, emitter, ctx);
         }
     }
@@ -597,8 +592,7 @@ class ConversationToolsTest {
         // The continuation of the request completes this; the test joins it on the spot.
         CompletableFuture<String> asked = new CompletableFuture<>();
         AskChatTool.askQualifiedThen(system, watchdog, "project1/chat-01", "project1/chat-02", "question", 30, asked::complete);
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (callee.prompts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 5_000, () -> !callee.prompts.isEmpty());
         // While the asked turn is still answering, another prompt joins chat-02's queue.
         queue2.tell(q -> q.enqueue("next", null, "queue", e -> {}, two.asChatSessionRef(), "human"));
 
@@ -677,10 +671,8 @@ class ConversationToolsTest {
 
         AskChatTool.send(system, "project1", "01", "02", "do the work", "project1/chat-01:s7:t3:r1");
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (supervisor.prompts.size() < 7 && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        while (asker.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        Thread.sleep(500);
+        Waits.until(50, 20_000, () -> supervisor.prompts.size() >= 7 && asker.prompts.size() >= 2);
+        Waits.pause(500);
         assertEquals(7, supervisor.prompts.size(), "the supervisor answered both replies: " + supervisor.prompts);
         assertEquals(1, asker.prompts.stream().filter(p -> p.contains("[reply to request ")).count(),
                 "one reply only: " + asker.prompts);
@@ -709,9 +701,8 @@ class ConversationToolsTest {
 
         AskChatTool.send(system, "project1", "01", "02", "run the tests", "project1/chat-01:t1:r1");
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (asker.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        Thread.sleep(500);
+        Waits.until(50, 20_000, () -> asker.prompts.size() >= 2);
+        Waits.pause(500);
         assertEquals(2, asker.prompts.size(), "asked once for a decision, then the turn ended: " + asker.prompts);
         assertTrue(asker.prompts.get(1).contains("This turn began with project1/chat-02's reply to request "
                 + "project1/chat-01:t1:r1, and you have recorded no decision on it."), asker.prompts.get(1));
@@ -742,13 +733,12 @@ class ConversationToolsTest {
                 new Timekeeper("project1/chat-02", two, queue2, e -> {}, 600_000, 1_800_000));
 
         AskChatTool.send(system, "project1", "01", "02", "run the tests", request);
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (asker.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> asker.prompts.size() >= 2);
         assertTrue(asker.prompts.get(1).contains("reminder 1"), "the tool said which reminder: " + asker.prompts.get(1));
 
         keeper.tell(k -> k.tick(System.currentTimeMillis() + 120_000));
-        while (asker.prompts.size() < 4 && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        Thread.sleep(500);
+        Waits.until(50, 20_000, () -> asker.prompts.size() >= 4);
+        Waits.pause(500);
 
         assertTrue(promiser.prompts.get(1).contains("[reminder 1 for request " + request + " from project1/chat-01]"),
                 promiser.prompts.get(1));
@@ -783,7 +773,7 @@ class ConversationToolsTest {
         keeper.tick(System.currentTimeMillis() + 1);
 
         waitUntil(() -> asker.prompts.size() >= 4);
-        Thread.sleep(500);
+        Waits.pause(500);
         assertEquals(4, asker.prompts.size(), asker.prompts.toString());
         assertTrue(asker.prompts.get(1).endsWith("how far?"), "the urgent request came next, not a decision note: "
                 + asker.prompts.get(1));
@@ -827,7 +817,7 @@ class ConversationToolsTest {
         keeper.tick(System.currentTimeMillis() + 1);
 
         waitUntil(() -> asker.prompts.size() >= 4);
-        Thread.sleep(500);
+        Waits.pause(500);
         assertEquals(4, promiser.prompts.size(), promiser.prompts.toString());
         assertTrue(promiser.prompts.get(3).contains("[resume paused turn "), promiser.prompts.get(3));
         assertTrue(asker.prompts.size() >= 3, asker.prompts.toString());
@@ -897,8 +887,7 @@ class ConversationToolsTest {
         assertTrue(sent.startsWith("sent to project1/chat-02 as urgent request project1/chat-01:s7:t3:r1, ahead of 0 waiting"),
                 sent);
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (caller.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> caller.prompts.size() >= 2);
         assertTrue(callee.prompts.get(0).endsWith("[urgent request project1/chat-01:s7:t3:r1 from project1/chat-01]\nhow far are you?"),
                 callee.prompts.get(0));
         assertEquals(2, caller.prompts.size(), "the reply went ahead of the held item and was sent, then accept_reply's result");
@@ -916,15 +905,14 @@ class ConversationToolsTest {
         public void sendPrompt(String prompt, String m, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             entered.add(prompt);
             if (slow.contains(prompts.size() + 1)) {
-                try { Thread.sleep(3_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                Waits.pause(3_000);
             }
             super.sendPrompt(prompt, m, emitter, ctx);
         }
     }
 
     private static void waitUntil(java.util.function.BooleanSupplier done) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (!done.getAsBoolean() && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, done);
     }
 
     /**
@@ -1171,7 +1159,7 @@ class ConversationToolsTest {
         waitUntil(() -> manager.prompts.size() >= 4);
         keeper.tick(System.currentTimeMillis() + 120_000);
         waitUntil(() -> manager.prompts.size() >= 6 && liaison.prompts.size() >= 2);
-        Thread.sleep(300);
+        Waits.pause(300);
 
         long replies = liaison.prompts.stream().filter(p -> p.contains("[reply to request " + task)).count();
         assertEquals(1, replies, "chat-01 gets one reply: " + liaison.prompts);
@@ -1308,7 +1296,7 @@ class ConversationToolsTest {
     private static final class SlowOneShot extends Scripted {
         SlowOneShot() { super(List.of("unused"), List.of()); }
         @Override public OneShotReply completeFromMessages(String json, String m, Boolean noThink) {
-            try { Thread.sleep(3_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            Waits.pause(3_000);
             return new OneShotReply("STEP-A-DONE", json, null);
         }
     }
@@ -1328,12 +1316,12 @@ class ConversationToolsTest {
         chat(system, "03", new SlowOneShot(), controls);
         queueOf(two);
         ActorRef<ChatSession> ref = two.asChatSessionRef();
-        CompletableFuture<Void> turn = CompletableFuture.runAsync(() -> ref.tellNow(c -> {
+        CompletableFuture<Void> turn = ref.tellNow(c -> {
             c.start("do step A", null, e -> {}, ref, TurnEnd.nobody(), null, false);
             TurnToEnd.run(c);
-        }).join());
+        });
         waitUntil(() -> worker.prompts.size() == 1);
-        Thread.sleep(500);                      // the tool is now running in chat-03
+        Waits.pause(500);                       // the tool is now running in chat-03
         ref.tellNow(ChatSession::pauseForUrgent).join();
         turn.get(20, java.util.concurrent.TimeUnit.SECONDS);
 

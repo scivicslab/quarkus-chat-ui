@@ -51,3 +51,5 @@
 - `ActorRef.close()` waits for a running pool action; never call it on a path others wait on (cancel). Tell the actor to close itself instead.
 - A blocking Turing run cannot take a late answer; use `runUntilEndThen`/`execCodeThen` wherever an action may answer later.
 - When a test hangs, put a log line in each action the failing scan visits before theorising.
+- Saying "no replacement possible" for a wait (`RateSlots`: POJO-actor has no delayed-reply future) was antipattern 080 itself. Before declaring a wait irreplaceable, read how the reference project (AI-workspace `Ticks`, `E2eWait`) does it: a scheduler message completes a future the caller joins.
+- Do not hand work back to the Vert.x context with an own executor; use `Future.fromCompletionStage(stage, context)`.

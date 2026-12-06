@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
 import org.junit.jupiter.api.AfterEach;
@@ -74,12 +75,12 @@ class PlanFinishTest {
 
     /** Looks at the party told until it holds a result. */
     private String oneResult() throws Exception {
-        for (int i = 0; i < 1000; i++) {
+        String result = Waits.answer(5, 5_000, () -> {
             List<String> now = told.ask(l -> List.copyOf(l)).get();
-            if (!now.isEmpty()) return now.get(0);
-            Thread.sleep(5);
-        }
-        throw new AssertionError("the plan told no result");
+            return now.isEmpty() ? null : now.get(0);
+        });
+        if (result == null) throw new AssertionError("the plan told no result");
+        return result;
     }
 
     @Test
@@ -89,7 +90,7 @@ class PlanFinishTest {
         runner.reportFailure();
 
         assertEquals("(plan finished with no result)", oneResult());
-        Thread.sleep(50);
+        Waits.pause(50);
         assertEquals(1, told.ask(l -> l.size()).get());
     }
 

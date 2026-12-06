@@ -108,10 +108,12 @@ public final class SshRunner {
             return null;
         }, killProcess);
         try {
-            if (!process.waitFor(limits.time().toMillis(), TimeUnit.MILLISECONDS)) {
+            try {
+                process.onExit().get(limits.time().toMillis(), TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
                 firstLimit(limit, "the time limit of " + describe() + " was reached; ssh was killed");
                 kill(process);
-                process.waitFor();
+                process.onExit().get();
             }
             awaitEnd(outReader);
             awaitEnd(errReader);
@@ -123,6 +125,12 @@ public final class SshRunner {
             errReader.cancel();
             Thread.currentThread().interrupt();
             return new Result(-1, "", "interrupted", outCount[0], "the run was interrupted; ssh was killed");
+        } catch (ExecutionException e) {
+            kill(process);
+            feeder.cancel();
+            outReader.cancel();
+            errReader.cancel();
+            return new Result(-1, "", "failed", outCount[0], "waiting for ssh to end failed: " + e.getCause());
         }
         String stdout = outBuffer.toString(StandardCharsets.UTF_8);
         String stderr = errBuffer.toString(StandardCharsets.UTF_8);

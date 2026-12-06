@@ -10,6 +10,11 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
+
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ManagedThreadPool;
 
 /**
  * A test server that answers slowly and notices when the client closes the connection, by reading the socket until it
@@ -30,12 +35,42 @@ public final class DisconnectDetectingServer implements AutoCloseable {
     private final CompletableFuture<Void> firstEventSent = new CompletableFuture<>();
     private final CompletableFuture<Long> connectionClosed = new CompletableFuture<>();
     private final CopyOnWriteArrayList<String> requestLines = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<Socket> clients = new CopyOnWriteArrayList<>();
+    /** The pool the server's blocking work (accepting, serving, streaming) runs on; it ends with the server. */
+    private final ManagedThreadPool pool = new ManagedThreadPool(16);
+
+    /** Where the work of {@link #apart} runs. */
+    private static final ManagedThreadPool APART = new ManagedThreadPool(16);
+
+    /**
+     * Runs {@code work} apart from the test, as a turn runs apart from the thread that waits for it: one ask on an actor,
+     * on a managed pool. The work's thread is the one a test may interrupt; its interrupt flag is cleared when the work
+     * ends, so the pool's thread is clean for the next task.
+     */
+    public static <T> CompletableFuture<T> apart(Supplier<T> work) {
+        ActorRef<Supplier<T>> turn = new ActorRef<>("test-turn", work);
+        return turn.ask(w -> {
+            try {
+                return w.get();
+            } finally {
+                Thread.interrupted();
+            }
+        }, APART);
+    }
+
+    /** Runs {@code action} on the server's pool, as one ask on an actor of its own. */
+    private <A> void onPool(String name, A object, java.util.function.Consumer<A> action) {
+        new ActorRef<>(name, object).ask(o -> {
+            action.accept(o);
+            return null;
+        }, pool);
+    }
 
     public DisconnectDetectingServer(Mode mode) throws IOException {
         this.mode = mode;
         this.socket = new ServerSocket();
         socket.bind(new InetSocketAddress("127.0.0.1", 0));
-        Thread.ofVirtual().start(this::acceptLoop);
+        onPool("accept-loop", this, DisconnectDetectingServer::acceptLoop);
     }
 
     public String url() { return "http://127.0.0.1:" + socket.getLocalPort(); }
@@ -53,7 +88,8 @@ public final class DisconnectDetectingServer implements AutoCloseable {
         try {
             while (!socket.isClosed()) {
                 Socket client = socket.accept();
-                Thread.ofVirtual().start(() -> serve(client));
+                clients.add(client);
+                onPool("serve", client, this::serve);
             }
         } catch (IOException ignored) {
             // closed
@@ -94,7 +130,7 @@ public final class DisconnectDetectingServer implements AutoCloseable {
                 out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
                         .getBytes(StandardCharsets.UTF_8));
                 out.flush();
-                Thread.ofVirtual().start(() -> stream(out));
+                onPool("stream", out, this::stream);
             }
             // The client sends nothing more: this read ends when the client closes the connection.
             while (in.read() >= 0) {
@@ -113,9 +149,9 @@ public final class DisconnectDetectingServer implements AutoCloseable {
                 out.write((Integer.toHexString(event.length()) + "\r\n" + event + "\r\n").getBytes(StandardCharsets.UTF_8));
                 out.flush();
                 firstEventSent.complete(null);
-                Thread.sleep(50);
+                Waits.pause(50);
             }
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
             // the client went away
         }
     }
@@ -137,5 +173,13 @@ public final class DisconnectDetectingServer implements AutoCloseable {
     @Override
     public void close() throws IOException {
         socket.close();
+        for (Socket client : clients) {
+            try {
+                client.close();
+            } catch (IOException ignored) {
+                // already closed
+            }
+        }
+        pool.shutdownNow();
     }
 }

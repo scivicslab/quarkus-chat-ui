@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.audittrail;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorSystem;
 import io.smallrye.mutiny.helpers.test.AssertSubscriber;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,7 @@ class PooledStreamTest {
         try {
             AssertSubscriber<String> sub = PooledStream.of(system.getManagedThreadPool(), send -> {
                 send.accept("a");
-                Thread.sleep(20);                       // blocking work is what the pool is for
+                Waits.pause(20);                        // blocking work is what the pool is for
                 send.accept("b");
             }, t -> "failed").subscribe().withSubscriber(AssertSubscriber.create(Long.MAX_VALUE));
 

@@ -27,7 +27,7 @@ class RemoteTextTest {
             Process p = new ProcessBuilder("sh", "-c", "printf %s " + RemoteText.quote(value)).start();
             p.getOutputStream().close();
             String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertTrue(p.waitFor(10, TimeUnit.SECONDS));
+            p.onExit().get(10, TimeUnit.SECONDS);
             assertEquals(value, out, "quoted " + RemoteText.quote(value));
         }
     }

@@ -382,9 +382,12 @@ public class CliProcess {
             // the process ended (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
             Integer exitCode = null;
             try {
-                if (started.waitFor(5, TimeUnit.SECONDS)) exitCode = started.exitValue();
+                started.onExit().get(5, TimeUnit.SECONDS);
+                exitCode = started.exitValue();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+                // The process did not end in time: the exit code stays unknown.
             }
             Integer code = exitCode;
             state.tell(s -> s.outputClosed(started, code));

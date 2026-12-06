@@ -6,6 +6,8 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.WaitUntilState;
 
+import com.scivicslab.chatui.testing.Waits;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -386,12 +388,11 @@ public class TokensTabE2E {
     }
 
     private static void waitIdle(String chat) throws Exception {
-        Thread.sleep(500);
-        for (int i = 0; i < 240; i++) {
-            if (rest("GET", "/api/projects/project1/chats/" + chat + "/status", null).contains("\"busy\":false")) return;
-            Thread.sleep(500);
-        }
-        check(false, "chat-" + chat + " did not become idle");
+        Waits.pause(500);
+        Boolean idle = Waits.answer(500, 120_000, () ->
+                rest("GET", "/api/projects/project1/chats/" + chat + "/status", null).contains("\"busy\":false")
+                        ? Boolean.TRUE : null);
+        if (idle == null) check(false, "chat-" + chat + " did not become idle");
     }
 
     private static void check(boolean condition, String what) {

@@ -13,7 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import com.scivicslab.chatui.testing.Waits;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -35,8 +36,8 @@ class CancelRequestTest {
         final List<String> prompts = new CopyOnWriteArrayList<>();
         final List<String> replies;
         final boolean hold;
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         Fake(boolean hold, String... replies) {
             this.hold = hold;
@@ -54,15 +55,15 @@ class CancelRequestTest {
         @Override public void cancel() {
             cancelCalls.incrementAndGet();
             cancelled = true;
-            release.countDown();
+            release.complete(null);
         }
 
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
-            if (hold && started.getCount() > 0) {
-                started.countDown();
-                try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (hold && !started.isDone()) {
+                started.complete(null);
+                try { release.get(10, TimeUnit.SECONDS); } catch (Exception ignored) { }
             }
             if (cancelled) return;
             emitter.accept(ChatEvent.delta(replies.get(Math.min(prompts.size() - 1, replies.size() - 1))));
@@ -94,7 +95,7 @@ class CancelRequestTest {
     private static void startRunning(Squad squad, Fake provider, String text) throws Exception {
         squad.queue().tellNow(q -> q.enqueue(text, null, "queue", e -> { }, squad.chat().asChatSessionRef(),
                 "human")).join();
-        assertTrue(provider.started.await(10, TimeUnit.SECONDS), "the running prompt did not start");
+        Waits.join(provider.started, 10_000, "the running prompt did not start");
     }
 
     private static List<String> waiting(Squad squad) {
@@ -103,9 +104,7 @@ class CancelRequestTest {
     }
 
     private static void waitFor(java.util.function.BooleanSupplier condition, String what) throws Exception {
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) Thread.sleep(25);
-        assertTrue(condition.getAsBoolean(), what);
+        Waits.await(15_000, what, condition);
     }
 
     private static String invoke(String name, String... kv) {
@@ -136,8 +135,8 @@ class CancelRequestTest {
         assertTrue(result.startsWith("removed"), result);
         assertEquals(List.of(), waiting(two), "the request is out of the queue");
 
-        worker.release.countDown();
-        Thread.sleep(500);
+        worker.release.complete(null);
+        Waits.pause(500);
         assertEquals(1, worker.prompts.size(), "the worker ran only the first prompt: " + worker.prompts);
         assertTrue(worker.prompts.get(0).endsWith("running"), "and never saw the cancelled request");
         assertEquals(List.of(), asker.prompts, "no reply, and no 'ended without a reply' message, comes back");
@@ -153,7 +152,7 @@ class CancelRequestTest {
 
         String request = "project1/chat-01:s1:t1:r1";
         AskChatTool.send(system, "project1", "01", "02", "do the thing", request);
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS), "the request did not start");
+        Waits.join(worker.started, 10_000, "the request did not start");
 
         String result = AskChatTool.cancel(system, ONE, request);
         assertTrue(result.startsWith(AskChatTool.CANCELLED_RUNNING), result);
@@ -179,7 +178,7 @@ class CancelRequestTest {
 
         String request = "project1/chat-01:s1:t1:r1";
         AskChatTool.send(system, "project1", "01", "02", "do the thing", request);
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS), "the request did not start");
+        Waits.join(worker.started, 10_000, "the request did not start");
         two.queue().tellNow(q -> q.enqueue("the next message", null, "queue", e -> { },
                 two.chat().asChatSessionRef(), "human")).join();
         assertEquals(1, waiting(two).size(), "the next message waits behind the running turn");
@@ -202,12 +201,12 @@ class CancelRequestTest {
 
         String request = "project1/chat-01:s1:t1:r1";
         AskChatTool.send(system, "project1", "01", "02", "do the thing", request);
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS), "the request did not start");
+        Waits.join(worker.started, 10_000, "the request did not start");
 
         String byAnother = AskChatTool.cancel(system, "project1/chat-03", request);
         assertTrue(byAnother.startsWith("not found"), byAnother);
         assertEquals(0, worker.cancelCalls.get(), "a request someone else sent does not stop the turn");
-        worker.release.countDown();
+        worker.release.complete(null);
         waitFor(() -> !asker.prompts.isEmpty(), "the reply did not arrive");
         assertTrue(asker.prompts.get(0).contains("[reply to request " + request), asker.prompts.get(0));
     }
@@ -230,7 +229,7 @@ class CancelRequestTest {
         assertTrue(AskChatTool.cancel(system, ONE, request).startsWith("already answered"));
         assertEquals(0, slow.cancelCalls.get(), "a turn for no request of the sender is left alone");
         assertEquals(0, worker.cancelCalls.get());
-        slow.release.countDown();
+        slow.release.complete(null);
     }
 
     /** A conversation takes back a request of its own with the tool while the turn runs, as the LLM would call it. */
@@ -247,7 +246,7 @@ class CancelRequestTest {
 
         AskChatTool.send(system, "project1", "01", "02", "do the work", "project1/chat-01:s1:t1:r1");
 
-        assertTrue(three.started.await(10, TimeUnit.SECONDS), "chat-03 did not start the side job");
+        Waits.join(three.started, 10_000, "chat-03 did not start the side job");
         waitFor(() -> two.prompts.size() >= 3, "chat-02 did not get the result of the tool: " + two.prompts);
         waitFor(() -> three.cancelCalls.get() == 1, "the cancel tool stopped chat-03's running turn");
         assertTrue(two.prompts.get(2).contains(AskChatTool.CANCELLED_RUNNING), two.prompts.get(2));
@@ -287,7 +286,7 @@ class CancelRequestTest {
         String byAnother = AskChatTool.cancel(system, "project1/chat-03", request);
         assertTrue(byAnother.startsWith("not found"), "only the sender may cancel: " + byAnother);
         assertEquals(1, waiting(two).size(), "the request is still waiting");
-        worker.release.countDown();
+        worker.release.complete(null);
     }
 
     /**
@@ -314,7 +313,7 @@ class CancelRequestTest {
         assertTrue(one.prompts.get(0).contains("final report"), one.prompts.get(0));
         assertTrue(two.prompts.get(2).contains("removed"), "the tool said what it did: " + two.prompts.get(2));
         assertEquals(List.of(), waiting(three), "the side job is out of chat-03's queue");
-        busy.release.countDown();
+        busy.release.complete(null);
         assertFalse(busy.prompts.contains("side job"));
     }
 
@@ -335,6 +334,6 @@ class CancelRequestTest {
         String told = asker.prompts.get(0);
         assertTrue(told.contains("[request " + request + " to project1/chat-02 ended without a reply: "), told);
         assertTrue(told.contains("removed from the queue before it ran"), told);
-        worker.release.countDown();
+        worker.release.complete(null);
     }
 }

@@ -3,6 +3,7 @@ package com.scivicslab.chatui.llm;
 import com.scivicslab.chatui.kernel.BlockingJob;
 import com.scivicslab.llmrelay.proxy.RelayInterceptor;
 import io.vertx.core.Context;
+import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
 import io.vertx.httpproxy.ProxyRequest;
@@ -11,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Executor;
 
 /**
  * The LLM proxy's rule on llm-relay-proxy (tasks/todo.md, step 4a.2): {@link LlmProxyRequests} decides, and the request
@@ -35,11 +35,14 @@ final class ScopeKeyInterceptor implements RelayInterceptor {
         String afterPrefix = uri.startsWith("/llm") ? uri.substring("/llm".length()) : uri;
         Map<String, List<String>> headers = new LinkedHashMap<>();
         request.headers().forEach(e -> headers.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(e.getValue()));
-        // The decision asks the keys actor, so it runs off the event loop; the request is rewritten back in its own
-        // Vert.x context.
+        // The decision asks the keys actor, so it runs off the event loop. Vert.x brings the answer back to the request's own
+        // context: the request is rewritten there, by Vert.x's own hand-over and not by an executor of this class.
         Context context = Vertx.currentContext();
-        Executor onContext = context == null ? Runnable::run : task -> context.runOnContext(v -> task.run());
-        return BlockingJob.start("llm-proxy-decision", () -> requests.decide(afterPrefix, headers), null).result().thenApplyAsync(decision -> {
+        CompletionStage<LlmProxyRequests.Decision> decided =
+                BlockingJob.start("llm-proxy-decision", () -> requests.decide(afterPrefix, headers), null).result();
+        Future<LlmProxyRequests.Decision> onContext = context == null
+                ? Future.fromCompletionStage(decided) : Future.fromCompletionStage(decided, context);
+        return onContext.map(decision -> {
             if (decision instanceof LlmProxyRequests.Refuse refuse) {
                 return new Refusal(refuse.status(), "application/json",
                         "{\"error\":\"" + refuse.message().replace("\"", "'") + "\"}");
@@ -52,6 +55,6 @@ final class ScopeKeyInterceptor implements RelayInterceptor {
             out.remove("authorization");
             out.set(credentialHeader, forward.headers().get(credentialHeader.toLowerCase(java.util.Locale.ROOT)));
             return null;
-        }, onContext);
+        }).toCompletionStage();
     }
 }

@@ -59,11 +59,19 @@ public final class StateOwner<S> implements AutoCloseable {
      * Has the owner change the state after {@code delayMillis}; the caller does not wait. The change is a message to the
      * owner like any {@link #tell}, sent by the one {@link Scheduler} every owner shares, so a timer needs no thread of its
      * own. A timer cannot be taken back: a change that may come too late carries a token and checks it against the state.
-     * A change whose time comes after {@link #close()} is dropped.
+     * A change whose time comes after {@link #close()} is dropped. An owner that is about to close withdraws the timers still
+     * pending with {@link #cancelTimer}, so that the scheduler never sends to a closed actor.
+     *
+     * @return what to give {@link #cancelTimer}
      */
-    public void tellAfter(long delayMillis, Consumer<S> change) {
-        TIMERS.scheduleOnce(owner.getName() + "-after-" + UUID.randomUUID(), owner, change,
+    public String tellAfter(long delayMillis, Consumer<S> change) {
+        return TIMERS.scheduleOnce(owner.getName() + "-after-" + UUID.randomUUID(), owner, change,
                 Math.max(delayMillis, 0), TimeUnit.MILLISECONDS);
+    }
+
+    /** Withdraws a timer that has not fired; harmless when it has, or when {@code timer} is null. */
+    public static void cancelTimer(String timer) {
+        if (timer != null) TIMERS.cancelTask(timer);
     }
 
     /** @return whether the owner still runs */

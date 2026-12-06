@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.remote;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.actor.ChatSession;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
@@ -24,7 +25,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -47,8 +48,8 @@ class RemoteAskChatTest {
         final List<Boolean> noThinks = new CopyOnWriteArrayList<>();
         final List<String> replies;
         final boolean hold;
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         Scripted(boolean hold, String... replies) {
             this.hold = hold;
@@ -66,9 +67,10 @@ class RemoteAskChatTest {
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
             noThinks.add(ctx.noThink());
-            if (hold && started.getCount() > 0) {
-                started.countDown();
-                try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (hold && !started.isDone()) {
+                started.complete(null);
+                try { release.get(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) { /* the hold ended; go on */ }
             }
             emitter.accept(ChatEvent.delta(replies.get(Math.min(prompts.size() - 1, replies.size() - 1))));
             emitter.accept(ChatEvent.result(null, 0, 0));
@@ -115,11 +117,7 @@ class RemoteAskChatTest {
     }
 
     private static void waitUntil(BooleanSupplier condition, String what) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (!condition.getAsBoolean()) {
-            if (System.currentTimeMillis() > deadline) throw new AssertionError("timed out waiting: " + what);
-            Thread.sleep(25);
-        }
+        Waits.await(20_000, "timed out waiting: " + what, condition);
     }
 
     @TempDir Path dir;
@@ -233,7 +231,7 @@ class RemoteAskChatTest {
             bOne.queue().tellNow(q -> q.recordsTo(bEntries, "project1/chat-01")).join();
             startNodes(a, b);
             personTypes(bOne, "a long job");
-            assertTrue(busy.started.await(10, TimeUnit.SECONDS), "b is in a long turn");
+            Waits.join(busy.started, 10000, "b is in a long turn");
 
             personTypes(aOne, "have the other instance do the job");
             waitUntil(() -> {
@@ -261,7 +259,7 @@ class RemoteAskChatTest {
             waitUntil(() -> worker.prompts.stream().anyMatch(p -> p.contains("do the job")), "b ran the request after the restart");
             waitUntil(() -> asker.prompts.stream().anyMatch(p -> p.contains("[reply to request project1/chat-01:")
                     && p.contains("the job is done after the restart")), "the reply reached a over the remote path");
-            busy.release.countDown();
+            busy.release.complete(null);
         } finally {
             if (log.store() != null) log.store().close();
         }
@@ -346,7 +344,7 @@ class RemoteAskChatTest {
             Squad bOne = recordingSquad(b, busy, entriesOf(log));
             startNodes(a, b);
             personTypes(bOne, "a long job");
-            assertTrue(busy.started.await(10, TimeUnit.SECONDS));
+            Waits.join(busy.started, 10000, "busy.started");
             assertTrue(AskChatTool.sendRemote(a, "project1", "01", "b", "project1/chat-01", "job one", "project1/chat-01:s9:t2:r1", false)
                     .startsWith("sent"));
             assertTrue(AskChatTool.sendRemote(a, "project1", "01", "b", "project1/chat-01", "job two", "project1/chat-01:s9:t2:r2", false)
@@ -361,12 +359,12 @@ class RemoteAskChatTest {
 
             remoteB.close();
             b.terminate();
-            busy.release.countDown();
+            busy.release.complete(null);
             IIActorSystem bAgain = new IIActorSystem("instance-b-cancel-after");
             Squad bOneAgain = recordingSquad(bAgain, runner, entriesOf(log));
             remoteB = RemoteNodes.start(bAgain, "a=127.0.0.1:" + portA, "b", portB, dir.resolve("b-ids.txt"));
             bOneAgain.queue().tell(q -> q.restore(bOneAgain.chat().asChatSessionRef(), e -> { })).get(5, TimeUnit.SECONDS);
-            assertTrue(runner.started.await(10, TimeUnit.SECONDS), "job one runs on b after the restart");
+            Waits.join(runner.started, 10000, "job one runs on b after the restart");
 
             assertTrue(AskChatTool.cancel(a, "project1/chat-01", "project1/chat-01:s9:t2:r2").startsWith("cancel sent"));
             waitUntil(() -> asker.prompts.stream().anyMatch(p -> p.contains("project1/chat-01:s9:t2:r2") && p.contains("removed")),
@@ -375,7 +373,7 @@ class RemoteAskChatTest {
             waitUntil(() -> asker.prompts.stream().anyMatch(p -> p.contains("project1/chat-01:s9:t2:r1") && p.contains("cancelled while running")),
                     "job one was running and was stopped: " + asker.prompts);
         } finally {
-            runner.release.countDown();
+            runner.release.complete(null);
             if (log.store() != null) log.store().close();
         }
     }
@@ -400,7 +398,7 @@ class RemoteAskChatTest {
 
         waitUntil(() -> asker.prompts.stream().anyMatch(p -> p.contains("[reply to request project1/chat-01:s1:t1:r1")),
                 "the reply");
-        Thread.sleep(500);
+        Waits.pause(500);
         assertEquals(1, worker.prompts.stream().filter(p -> p.contains("count me once")).count(),
                 "the second copy was dropped: " + worker.prompts.size() + " prompts");
     }
@@ -420,7 +418,7 @@ class RemoteAskChatTest {
         // A conversation's own actors are not reachable at all: they live in the instance's own actor system.
         assertFalse(new RemoteActorRef("project1/chat-01.queue", nodeB).send("enqueueRequest", "{}").accepted());
         assertFalse(new RemoteActorRef("project1/chat-01.chat", nodeB).send("stepExpectingAction", "").accepted());
-        Thread.sleep(300);
+        Waits.pause(300);
         assertTrue(worker.prompts.isEmpty(), "nothing ran on b: " + worker.prompts);
         assertEquals(7, RemoteNodes.ALLOWED.size());
     }
@@ -439,7 +437,7 @@ class RemoteAskChatTest {
         startNodes(a, b);
 
         personTypes(one, "hand out two jobs");
-        assertTrue(worker.started.await(15, TimeUnit.SECONDS), "b runs the first job and holds");
+        Waits.join(worker.started, 15000, "b runs the first job and holds");
         waitUntil(() -> one.chat().outstandingChildrenDirect().size() == 2, "two requests out");
         String second = one.chat().outstandingChildrenDirect().stream()
                 .map(o -> o.requestId()).sorted().reduce((x, y) -> y).orElseThrow();
@@ -454,9 +452,9 @@ class RemoteAskChatTest {
         waitUntil(() -> one.chat().outstandingChildrenDirect().stream().noneMatch(o -> o.requestId().equals(second)),
                 "the taken-back request is no longer waited for");
 
-        worker.release.countDown();
+        worker.release.complete(null);
         waitUntil(() -> asker.prompts.stream().anyMatch(p -> p.contains("first job done")), "the first reply");
-        Thread.sleep(500);
+        Waits.pause(500);
         assertFalse(worker.prompts.stream().anyMatch(p -> p.contains("second job")), "the second job never ran on b");
         assertFalse(asker.prompts.stream().anyMatch(p -> p.contains("[reply to request " + second)), "and has no reply");
     }
@@ -495,8 +493,8 @@ class RemoteAskChatTest {
     /** Answers each prompt by what it asks for: "job from X" is answered "answer to X". */
     private static final class Echo implements LlmProvider {
         final List<String> prompts = new CopyOnWriteArrayList<>();
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         @Override public String id() { return "echo"; }
         @Override public String displayName() { return "Echo"; }
@@ -508,9 +506,10 @@ class RemoteAskChatTest {
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
-            if (prompt.contains("warm-up job") && started.getCount() > 0) {
-                started.countDown();
-                try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (prompt.contains("warm-up job") && !started.isDone()) {
+                started.complete(null);
+                try { release.get(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) { /* the hold ended; go on */ }
             }
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("job from (\\w+)").matcher(prompt);
             String who = null;
@@ -553,7 +552,7 @@ class RemoteAskChatTest {
             String same = "project1/chat-01:t1:r1";
             // b is held by a first job, so the next two wait in its queue.
             assertTrue(gateway.send("enqueueRequest", request("project1/chat-01:t0:r9", "a", "warm-up job")).accepted());
-            assertTrue(worker.started.await(15, TimeUnit.SECONDS));
+            Waits.join(worker.started, 15000, "worker.started");
             assertTrue(gateway.send("enqueueRequest", request(same, "a", "do the job from a")).accepted());
             assertTrue(gateway.send("enqueueRequest", request(same, "c", "do the job from c")).accepted());
 
@@ -565,11 +564,11 @@ class RemoteAskChatTest {
             assertTrue(askerC.prompts.stream().anyMatch(p -> p.contains("[cancel result for request " + same) && p.contains(": removed]")),
                     "c's request was removed: " + askerC.prompts);
 
-            worker.release.countDown();
+            worker.release.complete(null);
             waitUntil(() -> askerA.prompts.stream().anyMatch(p -> p.contains("[reply to request " + same)), "a's reply");
             String replyA = askerA.prompts.stream().filter(p -> p.contains("[reply to request " + same)).findFirst().orElseThrow();
             assertTrue(replyA.contains("answer to a"), "a's own request ran and its reply came to a: " + replyA);
-            Thread.sleep(500);
+            Waits.pause(500);
             assertFalse(worker.prompts.stream().anyMatch(p -> p.contains("do the job from c")), "c's request never ran");
             assertFalse(askerC.prompts.stream().anyMatch(p -> p.contains("[reply to request " + same)), "c got no reply");
         } finally {
@@ -598,10 +597,10 @@ class RemoteAskChatTest {
             RemoteActorRef gateway = new RemoteActorRef(RemoteNodes.GATEWAY, new NodeInfo("b", "127.0.0.1", portB));
             String same = "project1/chat-01:t1:r1";
             assertTrue(gateway.send("enqueueRequest", request("project1/chat-01:t0:r9", "a", "warm-up job")).accepted());
-            assertTrue(worker.started.await(15, TimeUnit.SECONDS));
+            Waits.join(worker.started, 15000, "worker.started");
             assertTrue(gateway.send("enqueueRequest", request(same, "a", "do the job from a")).accepted());
             assertTrue(gateway.send("enqueueRequest", request(same, "c", "do the job from c")).accepted());
-            worker.release.countDown();
+            worker.release.complete(null);
 
             waitUntil(() -> askerA.prompts.stream().anyMatch(p -> p.contains("[reply to request " + same))
                     && askerC.prompts.stream().anyMatch(p -> p.contains("[reply to request " + same)), "both replies");

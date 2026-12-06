@@ -1,6 +1,8 @@
 package com.scivicslab.chatui.core.remote;
 
 import com.scivicslab.chatui.openaicompat.DisconnectDetectingServer;
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorSystem;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,8 +31,10 @@ class RefreshDoesNotBlockReadsTest {
             String url = server.url();
             WorkspaceNodeDiscovery discovery = new WorkspaceNodeDiscovery(
                     new com.scivicslab.pojoactor.distributed.NodeInfo("me", "127.0.0.1", 1), url);
-            CompletableFuture<Boolean> refresh = CompletableFuture.supplyAsync(discovery::refresh,
-                    command -> Thread.ofVirtual().start(command));
+            // The refresh is a message to an actor of the library's pool; the reads below are made by the test itself.
+            ActorSystem callers = new ActorSystem("refresh-callers", 1);
+            try {
+            CompletableFuture<Boolean> refresh = callers.actorOf("refresher", discovery).ask(d -> d.refresh());
             server.requestSeen().get(10, TimeUnit.SECONDS);
             long start = System.nanoTime();
             discovery.peers();
@@ -39,6 +43,9 @@ class RefreshDoesNotBlockReadsTest {
             assertTrue(millis(start) < 500, "the reads waited " + millis(start) + " ms for the refresh");
             assertTrue(!refresh.isDone(), "the refresh was still waiting for the workspace");
             refresh.get(15, TimeUnit.SECONDS);
+            } finally {
+                callers.terminate();
+            }
         }
     }
 
@@ -55,15 +62,21 @@ class RefreshDoesNotBlockReadsTest {
             assertNotNull(remote);
             try {
                 int before = server.requestLines().size();   // the start's own read of the lists
-                CompletableFuture<Void> refresh = CompletableFuture.runAsync(remote::refreshPeers,
-                        command -> Thread.ofVirtual().start(command));
-                long until = System.currentTimeMillis() + 10_000;
-                while (server.requestLines().size() <= before && System.currentTimeMillis() < until) Thread.sleep(10);
+                ActorSystem callers = new ActorSystem("refresh-callers", 1);
+                try {
+                CompletableFuture<Void> refresh = callers.actorOf("refresher", remote).ask(r -> {
+                    r.refreshPeers();
+                    return null;
+                });
+                Waits.until(10, 10_000, () -> server.requestLines().size() > before);
                 assertTrue(server.requestLines().size() > before, "the refresh asked the workspace");
                 long start = System.nanoTime();
                 assertNotNull(RemoteNodes.of(local));
                 assertTrue(millis(start) < 500, "the lookup waited " + millis(start) + " ms for the refresh");
                 refresh.get(15, TimeUnit.SECONDS);
+                } finally {
+                    callers.terminate();
+                }
             } finally {
                 remote.close();
             }

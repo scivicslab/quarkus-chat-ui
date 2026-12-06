@@ -17,6 +17,7 @@ import com.scivicslab.chatui.core.iolog.SessionEntries;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -162,14 +163,19 @@ class QueueSurvivesRestartTest {
             ChatSessionIIAR two = chat(before, "02", new Scripted("unused") {
                 @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
                     prompts.add(p);
-                    try { Thread.sleep(60_000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                    try {
+                        new CompletableFuture<Void>().get(60, TimeUnit.SECONDS);   // a long turn nobody completes
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {
+                        // the turn ends with the wait
+                    }
                 }
             }, SessionEntries.ofConversation(log, view, "project1/chat-02"));
             ActorRef<PromptQueue> queue2 = before.getActor("project1/chat-02.queue");
             // chat-02 is busy with a long turn, so chat-01's request waits in its queue.
             queue2.tell(q -> q.enqueue("a long job", null, "queue", e -> { }, two.asChatSessionRef(), "human"));
-            long deadline = System.currentTimeMillis() + 10_000;
-            while (!two.isBusyDirect() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+            Waits.until(20, 10_000, two::isBusyDirect);
             AskChatTool.send(before, "project1", "01", "02", "please report", "project1/chat-01:s1:t1:r1");
             assertEquals(1, queue2.ask(PromptQueue::snapshot).get(5, TimeUnit.SECONDS).size(), "the request waits");
             before.terminate();
@@ -182,8 +188,7 @@ class QueueSurvivesRestartTest {
             ActorRef<PromptQueue> queueAgain = after.getActor("project1/chat-02.queue");
             queueAgain.tell(q -> q.restore(twoAgain.asChatSessionRef(), e -> { })).get(5, TimeUnit.SECONDS);
 
-            deadline = System.currentTimeMillis() + 20_000;
-            while (asker.prompts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50);
+            Waits.until(50, 20_000, () -> !asker.prompts.isEmpty());
             assertTrue(!asker.prompts.isEmpty() && asker.prompts.get(0).contains("[reply to request project1/chat-01:s1:t1:r1")
                     && asker.prompts.get(0).contains("Here is the report."), "chat-01 got the answer: " + asker.prompts);
             after.terminate();

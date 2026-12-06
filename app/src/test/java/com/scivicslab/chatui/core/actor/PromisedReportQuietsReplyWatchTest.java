@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,6 +17,7 @@ import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -76,8 +79,16 @@ class PromisedReportQuietsReplyWatchTest {
         @Override public String getCurrentModel() { return "m"; }
         @Override public void setModel(String m) { }
         @Override public void cancel() { }
+        /** Never completed by the test: the render outlasts it. */
+        private final CompletableFuture<Void> render = new CompletableFuture<>();
         @Override public void sendPrompt(String prompt, String m, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-            try { Thread.sleep(60_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try {
+                render.get(60, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                // the render ended abnormally; the turn ends with it
+            }
         }
     }
 
@@ -111,15 +122,17 @@ class PromisedReportQuietsReplyWatchTest {
 
     /** Waits until the conversation has nothing running and nothing queued. */
     private static void settle(Squad squad) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(100);
+        AtomicInteger idleChecks = new AtomicInteger();
+        Boolean settled = Waits.answer(100, 20_000, () -> {
             boolean queued = !squad.queue().ask(PromptQueue::snapshot).get(5, TimeUnit.SECONDS).isEmpty();
-            if (!queued && !squad.chat().isBusyDirect()) {
-                Thread.sleep(200);
-                if (!squad.chat().isBusyDirect()) return;
+            if (queued || squad.chat().isBusyDirect()) {
+                idleChecks.set(0);
+                return null;
             }
-        }
+            // idle for three checks in a row (about 200 ms), as a turn that ends may start the next at once
+            return idleChecks.incrementAndGet() >= 3 ? Boolean.TRUE : null;
+        });
+        if (settled != null) return;
         throw new AssertionError("the conversation did not settle");
     }
 

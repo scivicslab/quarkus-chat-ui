@@ -4,15 +4,14 @@ import com.scivicslab.chatui.core.plugin.PluginRegistry;
 import com.scivicslab.chatui.plugin.ChatUiPlugin;
 import com.scivicslab.chatui.plugin.ConversationTool;
 
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ActorSystem;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,20 +51,20 @@ class PluginRegistryActorTest {
     @Test
     void manyThreadsRegisteringLoseNone() throws Exception {
         PluginRegistry registry = new PluginRegistry();
-        ExecutorService threads = Executors.newFixedThreadPool(8);   // test only: callers from outside the actors
+        ActorSystem callers = new ActorSystem("registry-callers", 2);   // test only: callers from outside the registry's actor
         try {
-            List<Future<?>> done = new ArrayList<>();
+            List<CompletableFuture<Void>> done = new ArrayList<>();
             for (int t = 0; t < 8; t++) {
                 int base = t * 100;
-                done.add(threads.submit(() -> {
+                ActorRef<Object> caller = callers.actorOf("caller-" + t, new Object());
+                done.add(caller.tell(o -> {
                     for (int i = 0; i < 100; i++) registry.register(tool("t-" + (base + i)));
-                    return null;
                 }));
             }
-            for (Future<?> f : done) f.get(30, TimeUnit.SECONDS);
+            for (CompletableFuture<Void> f : done) Waits.join(f, 30_000, "a caller registering");
             assertEquals(800, registry.tools().size());
         } finally {
-            threads.shutdownNow();
+            callers.terminate();
         }
     }
 

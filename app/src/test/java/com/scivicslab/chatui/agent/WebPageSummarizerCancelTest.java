@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.agent;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.actor.TurnCancel;
 import com.scivicslab.chatui.core.provider.CancelScope;
 import com.scivicslab.chatui.openaicompat.DisconnectDetectingServer;
@@ -42,13 +43,11 @@ class WebPageSummarizerCancelTest {
             }
             try {
                 if (page.startsWith("BAD")) throw new IllegalStateException("this page's completion failed");
-                ended.get(30, TimeUnit.SECONDS);
+                Waits.join(ended, 30_000, "the scope was cancelled");
                 cancelled.add(page.substring(0, 4));
                 return null;
-            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
-                return null;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            } catch (AssertionError e) {
+                // the scope was not cancelled in time, or the wait was interrupted: no page summary
                 return null;
             } finally {
                 registration.close();
@@ -68,8 +67,7 @@ class WebPageSummarizerCancelTest {
 
         assertEquals(observation, result, "passed through when a page's completion failed");
         assertTrue(millis < 2000, "ended after " + millis + " ms, not after the slow pages' own time");
-        long until = System.currentTimeMillis() + 3000;
-        while (cancelled.size() < 2 && System.currentTimeMillis() < until) Thread.sleep(20);
+        Waits.until(20, 3000, () -> cancelled.size() >= 2);
         assertEquals(2, cancelled.size(), "both slow siblings were cancelled: " + cancelled);
     }
 
@@ -78,17 +76,16 @@ class WebPageSummarizerCancelTest {
         List<String> cancelled = new CopyOnWriteArrayList<>();
         WebPageSummarizer summarizer = new WebPageSummarizer(slowCompletion(cancelled));
         String observation = observation("slowA", "slowB", "slowC");
-        Thread[] caller = new Thread[1];
-        CompletableFuture<String> done = CompletableFuture.supplyAsync(() -> {
-            caller[0] = Thread.currentThread();
+        java.util.concurrent.atomic.AtomicReference<Thread> caller = new java.util.concurrent.atomic.AtomicReference<>();
+        CompletableFuture<String> done = DisconnectDetectingServer.apart(() -> {
+            caller.set(Thread.currentThread());
             return summarizer.summarize(observation);
-        }, command -> Thread.ofVirtual().start(command));
-        Thread.sleep(300);
+        });
+        Waits.pause(300);
         long start = System.nanoTime();
-        caller[0].interrupt();
-        assertEquals(observation, done.get(3, TimeUnit.SECONDS));
-        long until = System.currentTimeMillis() + 3000;
-        while (cancelled.size() < 3 && System.currentTimeMillis() < until) Thread.sleep(20);
+        caller.get().interrupt();
+        assertEquals(observation, Waits.join(done, 3000, "done"));
+        Waits.until(20, 3000, () -> cancelled.size() >= 3);
         assertEquals(3, cancelled.size(), "all three were cancelled: " + cancelled);
         assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3000);
     }
@@ -101,11 +98,10 @@ class WebPageSummarizerCancelTest {
         TurnCancel turn = new TurnCancel("turn");
         turn.begin();
         try {
-            CompletableFuture<String> done = CompletableFuture.supplyAsync(() -> summarizer.summarize(observation, turn),
-                    command -> Thread.ofVirtual().start(command));
-            Thread.sleep(300);
+            CompletableFuture<String> done = DisconnectDetectingServer.apart(() -> summarizer.summarize(observation, turn));
+            Waits.pause(300);
             turn.cancel();
-            String result = done.get(3, TimeUnit.SECONDS);   // the pages stay as they were: a cancelled call must not lose the page
+            String result = Waits.join(done, 3000, "done");   // the pages stay as they were: a cancelled call must not lose the page
             assertTrue(result.contains("Title 1") && result.contains("Title 2"), result);
             assertEquals(2, cancelled.size(), cancelled.toString());
         } finally {
@@ -121,16 +117,15 @@ class WebPageSummarizerCancelTest {
             TurnCancel scope = new TurnCancel("completion");
             scope.begin();
             try {
-                CompletableFuture<String> reply = CompletableFuture.supplyAsync(
-                        () -> provider.completeOutsideConversation("summarise", scope),
-                        command -> Thread.ofVirtual().start(command));
-                server.requestSeen().get(10, TimeUnit.SECONDS);
-                Thread.sleep(200);
+                CompletableFuture<String> reply = DisconnectDetectingServer.apart(
+                        () -> provider.completeOutsideConversation("summarise", scope));
+                Waits.join(server.requestSeen(), 10000, "server.requestSeen()");
+                Waits.pause(200);
                 long cancelledAt = System.nanoTime();
                 scope.cancel();
-                long closedAt = server.connectionClosed().get(2, TimeUnit.SECONDS);
+                long closedAt = Waits.join(server.connectionClosed(), 2000, "server.connectionClosed()");
                 System.out.printf("cancel -> summary request closed: %.3f s%n", (closedAt - cancelledAt) / 1e9);
-                assertEquals(null, reply.get(3, TimeUnit.SECONDS));
+                assertEquals(null, Waits.join(reply, 3000, "reply"));
             } finally {
                 scope.close();
             }

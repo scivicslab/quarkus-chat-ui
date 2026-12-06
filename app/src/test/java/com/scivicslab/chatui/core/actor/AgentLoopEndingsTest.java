@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.iolog.IoLogView;
 import com.scivicslab.chatui.core.provider.LlmProvider;
@@ -39,7 +40,7 @@ class AgentLoopEndingsTest {
     private static final class CapturingIoLog extends IoLogStore {
         record Rec(String label, String content) {}
         final List<Rec> records = new CopyOnWriteArrayList<>();
-        @Override public synchronized long ensureSession(String conversationSquadId) { return 3L; }
+        @Override public long ensureSession(String conversationSquadId) { return 3L; }
         @Override public void record(long sessionId, String node, String label, String content) {
             records.add(new Rec(label, content));
         }
@@ -123,8 +124,7 @@ class AgentLoopEndingsTest {
             result[0] = c.getCompletedResult("key");
             result[1] = c.getCompletedEnding("key");
         }).join();
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (provider.collapsedWithoutAnswer.get() == null && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 5_000, () -> provider.collapsedWithoutAnswer.get() != null);
         system.terminate();
         return new Run(provider, log, result[0], result[1]);
     }

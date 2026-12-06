@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.provider.LlmProvider;
@@ -59,7 +60,7 @@ class AskPersonEndsTheTurnTest {
     private static final class CapturingIoLog extends IoLogStore {
         record Rec(String label, String content) {}
         final List<Rec> records = new CopyOnWriteArrayList<>();
-        @Override public synchronized long ensureSession(String conversationSquadId) { return 7L; }
+        @Override public long ensureSession(String conversationSquadId) { return 7L; }
         @Override public void record(long sessionId, String node, String label, String content) {
             records.add(new Rec(label, content));
         }
@@ -294,8 +295,7 @@ class AskPersonEndsTheTurnTest {
         Turn turn = runTurn(worker, Timekeeper.SOURCE, null);
 
         assertTrue(turn.reply().ending().contains("ended: asked"), turn.reply().ending());
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (workerModel.prompts.size() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(25);
+        Waits.until(25, 10_000, () -> workerModel.prompts.size() >= 2);
         assertEquals(1, bossModel.prompts.size(), "the superior got the question as one request");
         String got = bossModel.prompts.get(0);
         assertTrue(got.contains("[question from project9/chat-02") && got.contains(QUESTION), got);
@@ -318,7 +318,7 @@ class AskPersonEndsTheTurnTest {
         Turn turn = runTurn(worker, "screen", null);
 
         assertTrue(turn.answer().strip().endsWith(QUESTION));
-        Thread.sleep(300);
+        Waits.pause(300);
         assertTrue(bossModel.prompts.isEmpty(), "the person who began the turn reads the question");
     }
 }

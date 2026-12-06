@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.openaicompat;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.actor.TurnCancel;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -35,14 +36,14 @@ class CancelPathTest {
         return p;
     }
 
-    /** Runs sendPrompt on a thread of its own, as the turn's provider actor does, and returns its events when it ends. */
+    /** Runs sendPrompt apart from the test, as the turn's provider actor does, and returns its events when it ends. */
     private static CompletableFuture<List<ChatEvent>> sendInBackground(OpenAiCompatProvider p, TurnCancel scope) {
-        return CompletableFuture.supplyAsync(() -> {
+        return DisconnectDetectingServer.apart(() -> {
             List<ChatEvent> events = new ArrayList<>();
             p.sendPrompt("hello", null, events::add,
                     new ProviderContext(null, List.of(), true, () -> {}, null, true).withCancel(scope));
             return events;
-        }, command -> Thread.ofVirtual().start(command));
+        });
     }
 
     @Test
@@ -52,17 +53,17 @@ class CancelPathTest {
             OpenAiCompatProvider p = provider(server.url());
             scope.begin();
             CompletableFuture<List<ChatEvent>> turn = sendInBackground(p, scope);
-            server.firstEventSent().get(10, TimeUnit.SECONDS);
-            Thread.sleep(200);   // the client is inside its read loop
+            Waits.join(server.firstEventSent(), 10000, "server.firstEventSent()");
+            Waits.pause(200);   // the client is inside its read loop
 
             long cancelledAt = System.nanoTime();
             scope.cancel();
-            long closedAt = server.connectionClosed().get(5, TimeUnit.SECONDS);
+            long closedAt = Waits.join(server.connectionClosed(), 5000, "server.connectionClosed()");
             System.out.printf("cancel -> server saw the connection close (stream being read): %.3f s%n",
                     seconds(cancelledAt, closedAt));
             assertTrue(closedAt - cancelledAt < LIMIT_NANOS, "closed after " + seconds(cancelledAt, closedAt) + " s");
 
-            List<ChatEvent> events = turn.get(5, TimeUnit.SECONDS);
+            List<ChatEvent> events = Waits.join(turn, 5000, "turn");
             assertTrue(events.stream().anyMatch(e -> "error".equals(e.type()) && "Request cancelled".equals(e.content())),
                     events.toString());
         } finally {
@@ -77,13 +78,13 @@ class CancelPathTest {
             OpenAiCompatProvider p = provider(server.url());
             scope.begin();
             CompletableFuture<List<ChatEvent>> turn = sendInBackground(p, scope);
-            server.firstEventSent().get(10, TimeUnit.SECONDS);
-            Thread.sleep(300);   // the client is reading the body of the error answer, which never ends
+            Waits.join(server.firstEventSent(), 10000, "server.firstEventSent()");
+            Waits.pause(300);   // the client is reading the body of the error answer, which never ends
 
             long cancelledAt = System.nanoTime();
             scope.cancel();
-            List<ChatEvent> events = turn.get(2, TimeUnit.SECONDS);
-            long closedAt = server.connectionClosed().get(2, TimeUnit.SECONDS);
+            List<ChatEvent> events = Waits.join(turn, 2000, "turn");
+            long closedAt = Waits.join(server.connectionClosed(), 2000, "server.connectionClosed()");
             assertTrue(closedAt - cancelledAt < LIMIT_NANOS, "closed after " + seconds(cancelledAt, closedAt) + " s");
             assertTrue(events.stream().anyMatch(e -> "error".equals(e.type())), events.toString());
         } finally {
@@ -98,17 +99,17 @@ class CancelPathTest {
             OpenAiCompatProvider p = provider(server.url());
             scope.begin();
             CompletableFuture<List<ChatEvent>> turn = sendInBackground(p, scope);
-            server.requestSeen().get(10, TimeUnit.SECONDS);
-            Thread.sleep(200);
+            Waits.join(server.requestSeen(), 10000, "server.requestSeen()");
+            Waits.pause(200);
 
             long cancelledAt = System.nanoTime();
             scope.cancel();
-            long closedAt = server.connectionClosed().get(5, TimeUnit.SECONDS);
+            long closedAt = Waits.join(server.connectionClosed(), 5000, "server.connectionClosed()");
             System.out.printf("cancel -> server saw the connection close (waiting for the response): %.3f s%n",
                     seconds(cancelledAt, closedAt));
             assertTrue(closedAt - cancelledAt < LIMIT_NANOS, "closed after " + seconds(cancelledAt, closedAt) + " s");
 
-            List<ChatEvent> events = turn.get(5, TimeUnit.SECONDS);
+            List<ChatEvent> events = Waits.join(turn, 5000, "turn");
             assertTrue(events.stream().anyMatch(e -> "error".equals(e.type()) && "Request cancelled".equals(e.content())),
                     events.toString());
         } finally {
@@ -123,16 +124,16 @@ class CancelPathTest {
             McpToolClient mcp = new McpToolClient(server.url() + "/mcp", "project1/chat-01");
             OpenAiCompatProvider p = new OpenAiCompatProvider(List.of(server.url()), "m", mcp);
             scope.begin();
-            CompletableFuture<String> call = CompletableFuture.supplyAsync(
-                    () -> p.callTool("slow", "{}", scope), command -> Thread.ofVirtual().start(command));
-            server.requestSeen().get(10, TimeUnit.SECONDS);
-            Thread.sleep(200);
+            CompletableFuture<String> call = DisconnectDetectingServer.apart(
+                    () -> p.callTool("slow", "{}", scope));
+            Waits.join(server.requestSeen(), 10000, "server.requestSeen()");
+            Waits.pause(200);
 
             long cancelledAt = System.nanoTime();
             scope.cancel();
-            String result = call.get(1, TimeUnit.SECONDS);
+            String result = Waits.join(call, 1000, "call");
             long returnedAt = System.nanoTime();
-            long closedAt = server.connectionClosed().get(5, TimeUnit.SECONDS);
+            long closedAt = Waits.join(server.connectionClosed(), 5000, "server.connectionClosed()");
             System.out.printf("cancel -> tool call returned: %.3f s; cancel -> server saw the connection close: %.3f s%n",
                     seconds(cancelledAt, returnedAt), seconds(cancelledAt, closedAt));
             assertTrue(result.startsWith("error: ") && result.contains("cancelled"), result);

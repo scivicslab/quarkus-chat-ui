@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -19,6 +18,7 @@ import com.scivicslab.chatui.core.iolog.SessionEntries;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -76,8 +76,7 @@ class TurnWithoutAnAnswerTellsTheAskerTest {
 
     /** The message about the request that started chat-01's first turn: its prompt ends with it, after the preface. */
     private static String firstMessage(Scripted asker) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (asker.prompts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> !asker.prompts.isEmpty());
         assertTrue(!asker.prompts.isEmpty(), "chat-01 heard back about its request");
         String prompt = asker.prompts.get(0);
         int at = Math.max(prompt.lastIndexOf("[request " + REQUEST), prompt.lastIndexOf("[reply to request " + REQUEST));
@@ -122,17 +121,21 @@ class TurnWithoutAnAnswerTellsTheAskerTest {
             @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
                 // A Bash render step of several minutes: the instance stops before the step ends.
                 e.accept(ChatEvent.toolUse("toolu_1", "Bash", "{\"command\":\"render 480-599\"}"));
-                try { Thread.sleep(60_000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                try {
+                    new CompletableFuture<Void>().get(60, TimeUnit.SECONDS);   // a render nobody completes
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {
+                    // the step ends with the wait
+                }
             }
         }, workerEntries);
         AskChatTool.send(before, "project1", "01", "24", "render the video", REQUEST);
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (!worker.isBusyDirect() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 10_000, worker::isBusyDirect);
         assertTrue(worker.isBusyDirect(), "chat-24 is in its turn for the request");
         // The turn is busy before the request's record is written (the turn opens its I/O-log session first), so
         // "busy" does not say the record reached the database. Wait for the record itself, read back through the log.
-        deadline = System.currentTimeMillis() + 10_000;
-        while (!hasOpenRequest(workerEntries) && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        Waits.until(20, 10_000, () -> hasOpenRequest(workerEntries));
         assertTrue(hasOpenRequest(workerEntries), "the request's record has reached the I/O log before it is closed");
         log.store().close();
         before.terminate();
@@ -164,17 +167,19 @@ class TurnWithoutAnAnswerTellsTheAskerTest {
 
     /** An I/O log whose write of the open-requests record hangs until the instance is stopped, as a stop inside the window does. */
     private static final class StoppedBeforeTheOpenRequestsRecord extends IoLogStore {
-        final CountDownLatch inTheWindow = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> inTheWindow = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         @Override
         public void record(long sessionId, String node, String label, String content) {
             if (ChatSession.OPEN_REQUESTS_LABEL.equals(label)) {
-                inTheWindow.countDown();
+                inTheWindow.complete(null);
                 try {
-                    release.await(60, TimeUnit.SECONDS);
+                    release.get(60, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                    // the wait ended abnormally; the record is dropped as before
                 }
                 return;   // the instance stopped: this record is never told
             }
@@ -196,7 +201,7 @@ class TurnWithoutAnAnswerTellsTheAskerTest {
         chat(before, "01", new Scripted("unused"), null);
         chat(before, "24", new Scripted("unused"), SessionEntries.ofConversation(log, IoLogView.over(log), "project1/chat-24"));
         AskChatTool.send(before, "project1", "01", "24", "render the video", REQUEST);
-        assertTrue(log.inTheWindow.await(10, TimeUnit.SECONDS), "chat-24's turn is inside the window");
+        Waits.join(log.inTheWindow, 10_000, "chat-24's turn is inside the window");
         log.flush();   // what the instance had written when it stopped
         log.store().close();
         before.terminate();
@@ -242,20 +247,22 @@ class TurnWithoutAnAnswerTellsTheAskerTest {
     /** A turn cancelled while it works for a request tells the asker it was cancelled. */
     @Test
     void cancelledTurn_askerIsToldItWasCancelled() throws Exception {
-        CountDownLatch inside = new CountDownLatch(1);
-        CountDownLatch cancelled = new CountDownLatch(1);
+        CompletableFuture<Void> inside = new CompletableFuture<>();
+        CompletableFuture<Void> cancelled = new CompletableFuture<>();
         String told = askerIsTold(new Scripted("unused") {
             @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
-                inside.countDown();
-                try { cancelled.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                inside.complete(null);
+                try {
+                    cancelled.get(20, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {
+                    // the turn ends with the wait
+                }
             }
-            @Override public void cancel() { cancelled.countDown(); }
+            @Override public void cancel() { cancelled.complete(null); }
         }, w -> {
-            try {
-                assertTrue(inside.await(10, TimeUnit.SECONDS));
-            } catch (InterruptedException ex) {
-                throw new IllegalStateException(ex);
-            }
+            Waits.join(inside, 10_000, "the turn is inside the provider");
             w.tellNow(a -> ((ChatSession) a).cancel());
         });
         assertEquals("[request " + REQUEST + " to project1/chat-24 ended without a reply: its turn was cancelled]", told);

@@ -2,6 +2,8 @@ package com.scivicslab.chatui.core.actor;
 
 import com.scivicslab.pojoactor.core.ActorRef;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -14,13 +16,19 @@ public final class TurnProbe {
     /** What the probe's actor holds. */
     public static final class Held {
         private TurnReply reply;
+        /** Completed by the message that holds the answer, so a test joins it instead of looking again and again. */
+        private final CompletableFuture<TurnReply> answered = new CompletableFuture<>();
 
         void hold(TurnReply r) {
-            if (reply == null) reply = r;
+            if (reply == null) {
+                reply = r;
+                answered.complete(r);
+            }
         }
     }
 
-    private final ActorRef<Held> held = new ActorRef<>("turn-probe", new Held());
+    private final Held state = new Held();
+    private final ActorRef<Held> held = new ActorRef<>("turn-probe", state);
     private final TurnEnd end = TurnEnd.to(held, Held::hold);
 
     /** @return the end to pass where a turn's {@code done} goes */
@@ -37,20 +45,18 @@ public final class TurnProbe {
         return peek() != null;
     }
 
-    /** Looks at the actor until it holds the answer. */
+    /** Joins the future the held answer completes. */
     public TurnReply get(long timeout, TimeUnit unit) throws TimeoutException {
-        long deadline = System.nanoTime() + unit.toNanos(timeout);
-        TurnReply r;
-        while ((r = peek()) == null) {
-            if (System.nanoTime() > deadline) throw new TimeoutException("the turn did not end in " + timeout + " " + unit);
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(e);
-            }
+        try {
+            return state.answered.get(timeout, unit);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause());
+        } catch (TimeoutException e) {
+            throw new TimeoutException("the turn did not end in " + timeout + " " + unit);
         }
-        return r;
     }
 
     public TurnReply get() throws TimeoutException {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
@@ -102,12 +103,11 @@ class BuildTeamWorkflowTest {
     private Project.JobView run(Map<String, String> values) throws Exception {
         String yaml = workflow();
         Project.JobView started = project.ask(p -> p.submitJob("build-team", yaml, values)).join();
-        for (int i = 0; i < 400; i++) {
+        Project.JobView ended = Waits.answer(25, 10_000, () -> {
             Project.JobView job = project.ask(p -> p.job(started.jobId())).join();
-            if (!Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state())) return job;
-            Thread.sleep(25);
-        }
-        return project.ask(p -> p.job(started.jobId())).join();
+            return !Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state()) ? job : null;
+        });
+        return ended != null ? ended : project.ask(p -> p.job(started.jobId())).join();
     }
 
     @Test
@@ -133,8 +133,7 @@ class BuildTeamWorkflowTest {
         assertTrue(job.result().contains("project1/chat-03 \"Wikipedia summaries / worker 1-1\" - worker, fake sonnet, superior chat-02"),
                 "the job's result is the tree: " + job.result());
 
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (PROMPTS.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> !PROMPTS.isEmpty());
         assertEquals(1, PROMPTS.size(), "the liaison got one message: " + PROMPTS);
         String notice = PROMPTS.get(0);
         assertTrue(notice.contains("[team built by job project1/job-01]\nThis is a notice, not a request: no reply is expected."), notice);
@@ -150,7 +149,7 @@ class BuildTeamWorkflowTest {
         assertEquals(Project.STOPPED, job.state(), "result was: " + job.result());
         assertTrue(job.result().startsWith("(plan stopped:") && job.result().contains("room for 5"), job.result());
         assertEquals(List.of("project1/chat-01"), system.getChatNames().stream().filter(n -> n.startsWith("project1/")).toList());
-        Thread.sleep(300);
+        Waits.pause(300);
         assertTrue(PROMPTS.isEmpty(), "nothing was sent to the liaison: " + PROMPTS);
     }
 
