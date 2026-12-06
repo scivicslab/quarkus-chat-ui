@@ -79,8 +79,6 @@ class ReminderStepTest {
         }).join();
         ActorRef<PromptQueue> queue = iiar.createChild("project1/chat-" + chatId + ".queue", new PromptQueue());
         queue.tellNow(q -> q.setSelf(queue)).join();
-        // As in production: the chat tells its queue when a turn ends, so the next waiting message starts.
-        iiar.tellNow(a -> ((ChatSession) a).setPromptQueueName(queue.getName())).join();
         ActorRef<Timekeeper> keeper = iiar.createChild("project1/chat-" + chatId + ".timekeeper",
                 new Timekeeper("project1/chat-" + chatId, iiar, queue, e -> { }, 600_000, 300_000));
         return new Squad(iiar, queue, keeper);

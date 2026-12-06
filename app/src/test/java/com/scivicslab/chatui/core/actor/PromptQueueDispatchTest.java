@@ -72,8 +72,6 @@ class PromptQueueDispatchTest {
 
         ActorRef<PromptQueue> queueRef = iiar.createChild(iiar.getName() + ".queue", new PromptQueue());
         queueRef.tellNow(q -> q.setSelf(queueRef)).join();
-        // As in production: the chat tells its queue when a turn ends, so the next waiting message starts.
-        iiar.tellNow(a -> ((ChatSession) a).setPromptQueueName(queueRef.getName())).join();
 
         return new Rig(iiar.asChatSessionRef(), queueRef, provider);
     }

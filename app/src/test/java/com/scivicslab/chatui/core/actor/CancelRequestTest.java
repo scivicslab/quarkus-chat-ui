@@ -86,8 +86,6 @@ class CancelRequestTest {
         }).join();
         ActorRef<PromptQueue> queue = iiar.createChild("project1/chat-" + chatId + ".queue", new PromptQueue());
         queue.tellNow(q -> q.setSelf(queue)).join();
-        // As in production: the chat tells its queue when a turn ends, so the next waiting message starts.
-        iiar.tellNow(a -> ((ChatSession) a).setPromptQueueName(queue.getName())).join();
         return new Squad(iiar, queue);
     }
 
