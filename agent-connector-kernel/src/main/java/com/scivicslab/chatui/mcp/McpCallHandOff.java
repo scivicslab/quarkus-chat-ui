@@ -1,5 +1,7 @@
 package com.scivicslab.chatui.mcp;
 
+import java.util.function.Consumer;
+
 /**
  * A scope whose MCP calls are run by someone else (tasks/todo.md, "Shrinking the composed prompt"). The call is
  * handed over and the request waits for the observation. chat-ui uses it for a conversation on a harness CLI: the
@@ -11,11 +13,12 @@ public interface McpCallHandOff {
     boolean offers(String tool);
 
     /**
-     * Hands one call over and waits for its observation.
+     * Hands one call over. The request does not wait here: the observation comes back through {@code answered}, called
+     * once, on whatever thread the conversation answers on, possibly long after this method returned.
      *
      * @param tool          the tool's name
      * @param argumentsJson the call's arguments as a JSON object text
-     * @return the observation, or a text starting with {@code error: }
+     * @param answered      receives the observation, or a text starting with {@code error: }
      */
-    String call(String tool, String argumentsJson);
+    void call(String tool, String argumentsJson, Consumer<String> answered);
 }

@@ -5,6 +5,7 @@ import com.scivicslab.chatui.tool.ToolRunner;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -49,22 +50,40 @@ public final class McpToolEndpoint {
         return runner != null && runner.offers(tool);
     }
 
+    /** @return whether the calls of scope {@code scopeName} are handed over, so {@link #call} returns before the answer */
+    public boolean handsOff(String scopeName) {
+        return scopeName != null && handOffs.apply(scopeName) != null;
+    }
+
     /**
+     * Runs one call. A scope with a hand-off answers when its conversation does, so the continuation may run long after
+     * this returned; any other scope runs the call here, and the continuation has run when this returns (that call
+     * blocks, so the caller keeps it off an event loop).
+     *
      * @param scopeName the scope the request names
      * @param tool      the tool's name
      * @param argsJson  the call's arguments as a JSON object text
-     * @return the observation; a scope that does not exist is an error
+     * @param answered  receives the observation, once; a scope that does not exist is an error
      */
-    public Result call(String scopeName, String tool, String argsJson) {
+    public void call(String scopeName, String tool, String argsJson, Consumer<Result> answered) {
         McpCallHandOff handOff = scopeName == null ? null : handOffs.apply(scopeName);
         if (handOff != null) {
-            String observation = handOff.offers(tool) ? handOff.call(tool, argsJson)
-                    : "error: tool '" + tool + "' is not available in this conversation";
-            return new Result(observation, observation.startsWith("error: "));
+            if (!handOff.offers(tool)) {
+                answered.accept(resultOf("error: tool '" + tool + "' is not available in this conversation"));
+                return;
+            }
+            handOff.call(tool, argsJson, observation -> answered.accept(resultOf(observation)));
+            return;
         }
         ToolRunner runner = scopeName == null ? null : scopes.apply(scopeName);
-        if (runner == null) return new Result("error: no such conversation: " + scopeName, true);
-        String observation = runner.callFromMcp(tool, argsJson);
+        if (runner == null) {
+            answered.accept(new Result("error: no such conversation: " + scopeName, true));
+            return;
+        }
+        answered.accept(resultOf(runner.callFromMcp(tool, argsJson)));
+    }
+
+    private static Result resultOf(String observation) {
         return new Result(observation, observation.startsWith("error: "));
     }
 

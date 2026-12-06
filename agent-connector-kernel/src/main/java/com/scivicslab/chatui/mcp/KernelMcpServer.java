@@ -5,6 +5,8 @@ import io.quarkiverse.mcp.server.ToolManager;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.vertx.http.runtime.CurrentVertxRequest;
+import com.scivicslab.chatui.kernel.BlockingJob;
+import io.smallrye.mutiny.Uni;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -51,20 +53,40 @@ public class KernelMcpServer {
             toolManager.newTool(spec.name())
                     .setDescription(spec.description())
                     .setInputSchema(new JsonObject(spec.inputSchema().toString()))
-                    .setHandler(arguments -> call(spec.name(), arguments.args()), true)
+                    .setAsyncHandler(arguments -> call(spec.name(), arguments.args()))
                     .register();
         }
         LOG.info("MCP server offers " + specs.size() + " tools");
     }
 
-    /** Runs one {@code tools/call}; an observation that starts with {@code error: } is returned as an error result. */
-    private ToolResponse call(String tool, Map<String, Object> arguments) {
+    /**
+     * Runs one {@code tools/call}; an observation that starts with {@code error: } is returned as an error result. A
+     * handed-off call is answered by its conversation through the emitter, so no thread waits for it; any other call is
+     * a blocking {@link BlockingJob} of its own, so it never blocks the event loop.
+     */
+    private Uni<ToolResponse> call(String tool, Map<String, Object> arguments) {
         String scope = scopeOfCurrentRequest();
         if (scope == null) {
-            return ToolResponse.error("error: the request names no scope; send the " + scopeHeader + " header");
+            return Uni.createFrom().item(
+                    ToolResponse.error("error: the request names no scope; send the " + scopeHeader + " header"));
         }
-        McpToolEndpoint.Result result = new McpToolEndpoint(scopes::runnerOf, scopes::handOffOf).call(scope, tool,
-                new JSONObject(arguments == null ? Map.of() : arguments).toString());
+        McpToolEndpoint endpoint = new McpToolEndpoint(scopes::runnerOf, scopes::handOffOf);
+        String argsJson = new JSONObject(arguments == null ? Map.of() : arguments).toString();
+        return Uni.createFrom().emitter(emitter -> {
+            if (endpoint.handsOff(scope)) {
+                endpoint.call(scope, tool, argsJson, result -> emitter.complete(responseOf(result)));
+                return;
+            }
+            BlockingJob.start("mcp-call-" + tool, () -> {
+                endpoint.call(scope, tool, argsJson, result -> emitter.complete(responseOf(result)));
+                return null;
+            }, null).result().whenComplete((ignored, failure) -> {
+                if (failure != null) emitter.complete(ToolResponse.error("error: " + failure.getMessage()));
+            });
+        });
+    }
+
+    private static ToolResponse responseOf(McpToolEndpoint.Result result) {
         return result.isError() ? ToolResponse.error(result.text()) : ToolResponse.success(result.text());
     }
 

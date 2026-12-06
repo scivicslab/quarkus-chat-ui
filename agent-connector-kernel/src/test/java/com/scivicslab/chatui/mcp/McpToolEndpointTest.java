@@ -45,9 +45,9 @@ class McpToolEndpointTest {
         assertTrue(s2.contains("search_docs"), s2.toString());
         assertFalse(s2.contains("calc") || s2.contains("read"), s2.toString());
         assertTrue(endpoint.list("s3").isEmpty());
-        assertEquals(new McpToolEndpoint.Result("1081", false), endpoint.call("s1", "calc", "{\"expression\":\"23*47\"}"));
-        assertTrue(endpoint.call("s2", "calc", "{\"expression\":\"23*47\"}").isError(), "a tool outside the scope's share");
-        assertTrue(endpoint.call("s3", "calc", "{\"expression\":\"23*47\"}").isError(), "an unknown scope");
+        assertEquals(new McpToolEndpoint.Result("1081", false), called(endpoint, "s1", "calc", "{\"expression\":\"23*47\"}"));
+        assertTrue(called(endpoint, "s2", "calc", "{\"expression\":\"23*47\"}").isError(), "a tool outside the scope's share");
+        assertTrue(called(endpoint, "s3", "calc", "{\"expression\":\"23*47\"}").isError(), "an unknown scope");
     }
 
     /** A scope with a hand-off has its calls run by the hand-off, never by its runner, and is offered what it offers. */
@@ -57,9 +57,9 @@ class McpToolEndpointTest {
         List<String> handed = new java.util.ArrayList<>();
         McpCallHandOff handOff = new McpCallHandOff() {
             @Override public boolean offers(String tool) { return "ask_person".equals(tool) || "calc".equals(tool); }
-            @Override public String call(String tool, String argumentsJson) {
+            @Override public void call(String tool, String argumentsJson, java.util.function.Consumer<String> answered) {
                 handed.add(tool + " " + argumentsJson);
-                return "run by the conversation";
+                answered.accept("run by the conversation");
             }
         };
         McpToolEndpoint endpoint = new McpToolEndpoint(name -> "s1".equals(name) ? full : null,
@@ -67,8 +67,8 @@ class McpToolEndpointTest {
         assertTrue(endpoint.offers("s1", "ask_person"), "a tool the runner does not offer, offered by the hand-off");
         assertFalse(endpoint.offers("s1", "read"), "the hand-off decides, not the runner");
         assertEquals(new McpToolEndpoint.Result("run by the conversation", false),
-                endpoint.call("s1", "calc", "{\"expression\":\"23*47\"}"));
-        assertTrue(endpoint.call("s1", "read", "{}").isError(), "a tool the hand-off does not offer is refused");
+                called(endpoint, "s1", "calc", "{\"expression\":\"23*47\"}"));
+        assertTrue(called(endpoint, "s1", "read", "{}").isError(), "a tool the hand-off does not offer is refused");
         assertEquals(List.of("calc {\"expression\":\"23*47\"}"), handed, "only the offered call was handed over");
     }
 
@@ -95,13 +95,21 @@ class McpToolEndpointTest {
         ToolRunner full = runner("s1", root, ToolSet.FULL);
         McpCallHandOff handOff = new McpCallHandOff() {
             @Override public boolean offers(String tool) { return "ask_person".equals(tool) || "calc".equals(tool); }
-            @Override public String call(String tool, String argumentsJson) { return ""; }
+            @Override public void call(String tool, String argumentsJson, java.util.function.Consumer<String> answered) { answered.accept(""); }
         };
         McpToolEndpoint endpoint = new McpToolEndpoint(name -> "s1".equals(name) ? full : null,
                 name -> "s1".equals(name) ? handOff : null);
         List<ToolCatalog.Spec> registered = new java.util.ArrayList<>(ToolCatalog.coreTools().values());
         assertEquals(List.of("calc"), endpoint.offeredFrom(registered, "s1").stream().map(ToolCatalog.Spec::name).toList(),
                 "only registered tools are listed, and only those the hand-off offers");
+    }
+
+    /** The answer of a call; every call here answers before {@code call} returns. */
+    private static McpToolEndpoint.Result called(McpToolEndpoint endpoint, String scope, String tool, String args) {
+        List<McpToolEndpoint.Result> answers = new java.util.ArrayList<>();
+        endpoint.call(scope, tool, args, answers::add);
+        assertEquals(1, answers.size(), "answered exactly once");
+        return answers.get(0);
     }
 
     private static ToolRunner runner(String name, Path root, ToolSet set) {
