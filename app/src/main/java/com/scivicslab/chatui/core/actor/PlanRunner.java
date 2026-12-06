@@ -6,7 +6,7 @@ import com.scivicslab.turingworkflow.workflow.Interpreter;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 /**
@@ -37,10 +37,7 @@ public class PlanRunner extends Interpreter {
     /** What the last transition that failed answered: why the plan stopped, when it reports a failure. */
     private String lastFailure;
     /** Completed by {@link #finish()} (or by the caller if the plan never reaches it). */
-    /** Told the plan's result once it finishes; set by the code that starts the plan. */
-    private Consumer<String> finished;
-    /** Whether {@link #finished} has been told; only the runner's own mailbox thread touches it. */
-    private boolean completed;
+    private CompletableFuture<String> done;
 
     /**
      * @param myName this runner's own actor name
@@ -54,14 +51,8 @@ public class PlanRunner extends Interpreter {
         this.system = system;
     }
 
-    /**
-     * @param finished told the plan's result once it finishes, as a message to whoever waits (it is a {@code tell} of an
-     *                 actor, never a completed future); run on the runner's own mailbox thread, so it must not block
-     */
-    public void setFinished(Consumer<String> finished) {
-        this.finished = finished;
-        this.completed = false;
-    }
+    /** @param done completed with the plan's result once it finishes */
+    public void setDone(CompletableFuture<String> done) { this.done = done; }
 
     /** Told one line about every transition this plan leaves; {@code null} means nobody listens. */
     private java.util.function.Consumer<String> stepListener;
@@ -295,18 +286,17 @@ public class PlanRunner extends Interpreter {
     }
 
     /**
-     * Tells the waiting party the result, unless the plan already did. Called by {@link #finish()}/
+     * Completes the waiting caller, unless the plan already did. Called by {@link #finish()}/
      * {@link #reportFailure()}, and by the code that started the plan if it ended without reaching
      * either — so nobody is left waiting on a plan that has stopped running.
      *
      * @param result what to hand back
      */
     public void complete(String result) {
-        if (finished == null) {
+        if (done != null && !done.isDone()) {
+            done.complete(result);
+        } else if (done == null) {
             LOG.warning("PlanRunner " + myName + " completed with no waiter: " + result);
-        } else if (!completed) {
-            completed = true;
-            finished.accept(result);
         }
     }
 }

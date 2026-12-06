@@ -7,10 +7,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import com.scivicslab.pojoactor.core.ActorRef;
-
-import java.util.ArrayList;
-import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -27,8 +24,7 @@ class PlanFinishTest {
     private IIActorSystem system;
     private PlanRunner runner;
     private PlanRunnerIIAR iiar;
-    /** The party told the result: an actor holding what it was told. */
-    private ActorRef<List<String>> told;
+    private CompletableFuture<String> done;
 
     @BeforeEach
     void setUp() {
@@ -37,14 +33,13 @@ class PlanFinishTest {
         iiar = new PlanRunnerIIAR("plan", runner, system);
         system.addIIActor(iiar);
         runner.setSelfActorRef(iiar);
-        told = new ActorRef<>("told", new ArrayList<>());
-        runner.setFinished(result -> told.tell(l -> l.add(result)));
+        done = new CompletableFuture<>();
+        runner.setDone(done);
     }
 
     @AfterEach
     void tearDown() {
         system.terminate();
-        told.close();
     }
 
     @Test
@@ -54,7 +49,7 @@ class PlanFinishTest {
 
         runner.finish("removed");
 
-        assertEquals("[\"project1/chat-junk-1\",\"project1/chat-junk-2\"]", oneResult());
+        assertEquals("[\"project1/chat-junk-1\",\"project1/chat-junk-2\"]", done.get());
     }
 
     @Test
@@ -63,40 +58,13 @@ class PlanFinishTest {
 
         runner.finish("report");
 
-        assertEquals("two actors removed", oneResult());
+        assertEquals("two actors removed", done.get());
     }
 
     @Test
     void nothingUnderThatNameIsSaidPlainly() throws Exception {
         runner.finish("neverWritten");
 
-        assertEquals("(plan finished with no result)", oneResult());
-    }
-
-    /** Looks at the party told until it holds a result. */
-    private String oneResult() throws Exception {
-        String result = Waits.answer(5, 5_000, () -> {
-            List<String> now = told.ask(l -> List.copyOf(l)).get();
-            return now.isEmpty() ? null : now.get(0);
-        });
-        if (result == null) throw new AssertionError("the plan told no result");
-        return result;
-    }
-
-    @Test
-    void theResultIsToldOnceWhateverEndsThePlanAfterwards() throws Exception {
-        runner.finish("neverWritten");
-        runner.complete("(plan failed: late)");
-        runner.reportFailure();
-
-        assertEquals("(plan finished with no result)", oneResult());
-        Waits.pause(50);
-        assertEquals(1, told.ask(l -> l.size()).get());
-    }
-
-    @Test
-    void aPlanThatIsToldToNobodyDoesNotThrow() {
-        runner.setFinished(null);
-        runner.complete("nobody waits");
+        assertEquals("(plan finished with no result)", done.get());
     }
 }

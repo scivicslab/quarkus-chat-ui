@@ -24,7 +24,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -568,12 +568,14 @@ public class Project {
             log(name, "INFO", "started workflow " + entry.workflow() + describe(entry.parameters()));
 
             ActorRef<Project> me = self;
-            // The runner tells the end from inside the last transition (finish), before that transition's
-            // own log line is written. It sends a message to itself, behind the run on its own mailbox, and
-            // that message tells this actor, so the end is recorded only once the transition's log line is
-            // written: the job's log reads in order: start, every step, then the end.
-            run(runnerRef, name, entry.yaml(), result ->
-                    runnerRef.tell(interp -> me.tell(p -> p.jobFinished(jobId, result, null))));
+            CompletableFuture<String> done = run(runnerRef, name, entry.yaml());
+            // `done` is completed from inside the last transition (finish), before that transition's
+            // own log line is written. Queue an empty message behind the run on the runner's mailbox
+            // and record the end only once that has been processed, so the job's log reads in order:
+            // start, every step, then the end.
+            done.whenComplete((result, error) ->
+                    runnerRef.tell(interp -> { })
+                             .whenComplete((v, ignored) -> me.tell(p -> p.jobFinished(jobId, result, error))));
         } catch (RuntimeException e) {
             LOG.log(Level.WARNING, "Could not start " + name, e);
             jobs.put(jobId, queued.ended(FAILED, "(job could not start: " + e + ")"));
@@ -591,12 +593,13 @@ public class Project {
      * Resets the runner, loads {@code yaml} into it and runs it, all as one ordinary {@code tell}
      * ({@code PlanRunnerLifecycleManagement_260829_oo01}).
      *
-     * @param finished told the run's outcome, once, by the runner
+     * @return a future completed with the run's outcome
      */
-    private static void run(PlanRunnerIIAR runnerRef, String name, String yaml, Consumer<String> finished) {
+    private static CompletableFuture<String> run(PlanRunnerIIAR runnerRef, String name, String yaml) {
+        CompletableFuture<String> done = new CompletableFuture<>();
         runnerRef.tell(interp -> {
             PlanRunner runner = (PlanRunner) interp;
-            runner.setFinished(finished);
+            runner.setDone(done);
             try {
                 runner.clearStop();
                 runner.reset();
@@ -625,6 +628,7 @@ public class Project {
                 runner.complete("(plan failed: " + t + ")");
             }
         });
+        return done;
     }
 
     /**
