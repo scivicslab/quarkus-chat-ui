@@ -96,7 +96,7 @@ class ParkedCallsTurnTest {
         chatRef.tellNow(c -> {
             c.start("compute 23*47", null, emitted::add, chatRef, done.end(), "result-" + System.nanoTime(), false,
                     List.of(), "screen", null);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         done.get(30, TimeUnit.SECONDS);
         return emitted.stream().filter(e -> "delta".equals(e.type())).map(ChatEvent::content).reduce("", String::concat);

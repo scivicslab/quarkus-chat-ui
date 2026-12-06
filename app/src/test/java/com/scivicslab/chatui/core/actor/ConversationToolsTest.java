@@ -157,7 +157,7 @@ class ConversationToolsTest {
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
             c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         assertEquals(2, caller.prompts.size(), "the tool ran and its result went back to the model");
         return caller.prompts.get(1);
@@ -277,7 +277,7 @@ class ConversationToolsTest {
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
             c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
 
         assertEquals(List.of("project1"), controls.created,
@@ -620,7 +620,7 @@ class ConversationToolsTest {
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
             c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         // The model saw each ask_chat's result as the next prompt: numbered 1 and 2 within turn 1.
         assertTrue(caller.prompts.get(1).contains("as request project1/chat-01:t1:r1;"), caller.prompts.get(1));
@@ -1207,7 +1207,7 @@ class ConversationToolsTest {
             c.start("[request project1/chat-01:t4:r1 from project1/chat-01]\nquestion", null, events::add, ref,
                     TurnEnd.nobody(), "project1/chat-01:t4:r1", false, List.of(),
                     "agent:ask_chat:project1/chat-01", "project1/chat-01:t4:r1");
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         ChatEvent turn = events.stream().filter(e -> "turn".equals(e.type())).findFirst().orElseThrow();
         assertEquals("project1/chat-02:t1", turn.turnId());

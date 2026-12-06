@@ -80,7 +80,7 @@ class ChatSessionToolSetTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("read something", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         return provider;
     }

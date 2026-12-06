@@ -120,7 +120,7 @@ class AgentLoopEndingsTest {
                 c.start(QUESTION, null, e -> {}, chatRef, TurnEnd.nobody(), "key", false, List.of(),
                         ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + "project1/chat-03", requestId);
             }
-            TurnToEnd.run(c);
+            c.runUntilEnd();
             result[0] = c.getCompletedResult("key");
             result[1] = c.getCompletedEnding("key");
         }).join();

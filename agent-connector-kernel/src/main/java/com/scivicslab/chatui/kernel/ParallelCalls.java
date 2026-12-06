@@ -110,13 +110,7 @@ public final class ParallelCalls {
                 if (launched.ask(Launched::cancelled).join()) break;
                 ActorRef<Call<R>> actor = new ActorRef<>("parallel-tool-call", calls.get(i));
                 CompletableFuture<R> started = actor.ask(ParallelCalls::runCall, pool);
-                // close() waits for the call's pool action to end. A cancelled call may still be running, so its actor is
-                // closed by a message of its own, which the mailbox takes when the action has ended; closing here would
-                // hold the cancel path (the Launched actor's message that cancelled it) for as long as the call runs.
-                started.whenComplete((v, e) -> {
-                    if (e instanceof CancellationException) actor.tell(a -> actor.close());
-                    else actor.close();
-                });
+                started.whenComplete((v, e) -> actor.close());
                 launched.ask(l -> { l.add(started); return null; }).join();
                 futures.add(started);
                 running.add(started);

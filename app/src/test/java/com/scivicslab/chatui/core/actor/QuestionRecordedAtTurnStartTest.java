@@ -67,7 +67,7 @@ class QuestionRecordedAtTurnStartTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("what is in the box?", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
 
         assertTrue(provider.labelsAtTheCall.contains("turn1/question"),

@@ -116,7 +116,7 @@ class AskPersonEndsTheTurnTest {
             // A key, as PromptQueue always gives one: done carries the answer and its ending under it.
             c.start("write the TeXbook of fcitx5", null, emitted::add, chatRef, done.end(),
                     "result-" + System.nanoTime(), false, List.of(), source, requestId);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
         return new Turn(emitted, done.get(5, TimeUnit.SECONDS));
     }

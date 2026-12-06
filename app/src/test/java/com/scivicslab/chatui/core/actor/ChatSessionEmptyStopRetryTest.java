@@ -86,7 +86,7 @@ class ChatSessionEmptyStopRetryTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("question", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
 
         assertEquals(2, provider.callCount(), "one retry, not more");
@@ -118,7 +118,7 @@ class ChatSessionEmptyStopRetryTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("question", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
 
         assertEquals(2, provider.callCount(), "retried exactly once, then stopped rather than looping");

@@ -73,7 +73,7 @@ class WriteKeepsCodeFencesTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("write the chapter", null, e -> { }, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
     }
 

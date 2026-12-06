@@ -66,7 +66,7 @@ class ChatSessionErrorTurnTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("東京の週間天気予報を教えて", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
-            TurnToEnd.run(c);
+            c.runUntilEnd();
         }).join();
 
         List<ChatSession.HistoryEntry> history = iiar.getHistorySnapshotDirect();

@@ -99,7 +99,7 @@ class RequestMessagesPerTurnTest {
                 c.start(question, null, event -> {
                     if ("error".equals(event.type())) errors.add(String.valueOf(event.content()));
                 }, ref, TurnEnd.nobody(), null, false);
-                TurnToEnd.run(c);
+                c.runUntilEnd();
             }).join();
             assertEquals(before + 1, provider.requests.size(), "the turn sent no request; errors: " + errors);
             // the provider restores and collapses by messages told to its own actor; wait for them

@@ -65,7 +65,7 @@ class ChatBoardTest {
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tellNow(c -> {
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                TurnToEnd.run(c);
+                c.runUntilEnd();
             });
             Waits.join(provider.inTurn, 10_000, "the turn did not start");
             // The actor is held by the turn; these reads still answer, and say the turn runs.

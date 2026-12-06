@@ -161,7 +161,7 @@ class WorkflowBaseDirTest {
         try {
             chatRef.tellNow(c -> {
                 c.start("read it", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
-                TurnToEnd.run(c);
+                c.runUntilEnd();
             }).join();
         } catch (java.util.concurrent.CompletionException e) {
             // A refused runWorkflow has already reset the interpreter that called it (Turing-workflow resets before

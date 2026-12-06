@@ -120,7 +120,7 @@ class ScopedFilesTest {
             r.setFinished(result -> told[0] = result);
             r.reset();
             r.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
-            TurnToEnd.run(r);
+            r.runUntilEnd();
             r.complete("(plan ended without finish)");
         }).join();
         assertEquals("first\n", told[0]);

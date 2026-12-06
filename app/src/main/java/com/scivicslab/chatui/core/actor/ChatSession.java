@@ -14,6 +14,7 @@ import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.kernel.ParallelCalls;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.provider.LlmProvider;
+import com.scivicslab.chatui.core.provider.Once;
 import com.scivicslab.chatui.plugin.ConversationTool;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
