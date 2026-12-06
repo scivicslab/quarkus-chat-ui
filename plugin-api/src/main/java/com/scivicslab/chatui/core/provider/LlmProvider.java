@@ -34,9 +34,8 @@ public interface LlmProvider {
      * Sends a prompt and streams events to the emitter.
      *
      * <p>This method is blocking. It is called via
-     * {@code providerRef.ask(p -> p.sendPrompt(...), actorSystem.getManagedThreadPool())}
-     * so that the blocking I/O runs on a managed platform thread, not on an actor's
-     * virtual thread.</p>
+     * {@code providerRef.askNow(p -> p.sendPrompt(...))}, which runs it on a virtual thread of its own: the wait for
+     * the model holds no {@code ManagedThreadPool} real thread, and the provider actor's mailbox stays free.</p>
      *
      * @param prompt  user prompt text
      * @param model   model name to use
