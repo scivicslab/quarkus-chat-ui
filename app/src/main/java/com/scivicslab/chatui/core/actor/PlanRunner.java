@@ -108,6 +108,30 @@ public class PlanRunner extends Interpreter {
     public String lastResult() { return lastResult; }
 
     /**
+     * Runs one transition, with its {@code note} available to anything the transition creates
+     * ({@code ActorPurposeFromWorkflowNote_260831_oo01}). {@code code} and
+     * {@code currentTransitionIndex} are {@code Interpreter}'s own protected fields, so a subclass
+     * can read the transition it is about to execute without changing the library.
+     *
+     * @return whatever the transition's actions returned
+     */
+    @Override
+    public ActionResult action() {
+        String note = null;
+        try {
+            note = code.getTransitions().get(currentTransitionIndex).getNote();
+        } catch (Exception e) {
+            // No transition to read: fall through with no note.
+        }
+        ActorNotes.enterTransition(note);
+        try {
+            return super.action();
+        } finally {
+            ActorNotes.leaveTransition();
+        }
+    }
+
+    /**
      * Plan step: moves the first line of the list at {@code listKey} into {@code key} and shortens
      * the list, succeeding while there was one ({@code UnattendedFileRuns_260913_oo01}).
      *

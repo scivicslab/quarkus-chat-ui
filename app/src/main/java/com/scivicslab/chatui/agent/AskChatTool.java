@@ -18,7 +18,6 @@ import com.scivicslab.pojoactor.action.ActionResult;
 import com.scivicslab.pojoactor.distributed.Receipt;
 import org.json.JSONObject;
 import com.scivicslab.pojoactor.core.ActorRef;
-import com.scivicslab.pojoactor.core.scheduler.Scheduler;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -465,41 +464,36 @@ public final class AskChatTool {
     }
 
     /**
-     * Sends a prompt to another conversation and hands the reply to {@code then} when that conversation's turn ends. Nothing
-     * waits: the end of the turn is told to a small actor of this request ({@link AskLeg}), and the timeout is a message that
-     * the shared scheduler sends to the same actor, so exactly one of the two reaches {@code then}.
-     *
-     * <p>Passing the reply on as a continuation, rather than returning it, is what lets a workflow step that asks a
-     * conversation leave its interpreter's mailbox free while the answer is awaited
-     * ({@code ContinuationActionTest} in Turing-workflow).</p>
+     * Same call, but with both conversations already named in full ({@code project1/chat-03}) —
+     * for callers that hold qualified names rather than what a user typed, such as a plan step
+     * resolving a role through {@link com.scivicslab.chatui.core.actor.RoleTable}
+     * (which stores qualified names). Resolving such a name a second time would mangle it.
      *
      * @param system     the actor system used to resolve the target's actors
      * @param watchdog   the shared {@link CallWatchdog}
      * @param myName     the calling conversation's qualified name
-     * @param targetName the target conversation's qualified name (already qualified: resolving it twice would mangle it)
+     * @param targetName the target conversation's qualified name
      * @param prompt     the instruction to send
      * @param timeoutSeconds how long to wait, or {@code null}/non-positive for the default
-     * @param then       told the target's reply text, or an {@code error: ...} string, exactly once
+     * @return the target's reply text, or an {@code error: ...} string
      */
-    public static void askQualifiedThen(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
-                                         String myName, String targetName, String prompt,
-                                         Integer timeoutSeconds, Consumer<String> then) {
-        askQualifiedThen(system, watchdog, myName, targetName, prompt, timeoutSeconds,
-                outsideTurnRequestId(myName), then);
+    public static String askQualified(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                       String myName, String targetName, String prompt,
+                                       Integer timeoutSeconds) {
+        return askQualified(system, watchdog, myName, targetName, prompt, timeoutSeconds, outsideTurnRequestId(myName));
     }
 
     /**
-     * As {@link #askQualifiedThen(IIActorSystem, ActorRef, String, String, String, Integer, Consumer)}, under a request id
-     * the caller made — a conversation's turn names its requests {@code <turn id>:r<n>}
+     * As {@link #askQualified(IIActorSystem, ActorRef, String, String, String, Integer)}, under a request id the
+     * caller made — a conversation's turn names its requests {@code <turn id>:r<n>}
      * ({@code TurnAndRequestIds_261107_oo01}).
      *
      * @param requestId the request's id
      */
-    public static void askQualifiedThen(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
-                                         String myName, String targetName, String prompt,
-                                         Integer timeoutSeconds, String requestId, Consumer<String> then) {
-        askWithEndingThen(system, watchdog, myName, targetName, prompt, timeoutSeconds, requestId,
-                outcome -> then.accept(outcome.reply()));
+    public static String askQualified(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                       String myName, String targetName, String prompt,
+                                       Integer timeoutSeconds, String requestId) {
+        return askWithEnding(system, watchdog, myName, targetName, prompt, timeoutSeconds, requestId).reply();
     }
 
     /**
@@ -521,31 +515,28 @@ public final class AskChatTool {
         static Outcome of(String reply) { return new Outcome(reply, null); }
     }
 
-    /** {@link #askQualifiedThen}, with the target turn's ending line alongside the reply. */
-    static void askWithEndingThen(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
-                                   String myName, String targetName, String prompt,
-                                   Integer timeoutSeconds, Consumer<Outcome> then) {
-        askWithEndingThen(system, watchdog, myName, targetName, prompt, timeoutSeconds,
-                outsideTurnRequestId(myName), then);
+    /** {@link #askQualified}, with the target turn's ending line alongside the reply. */
+    static Outcome askWithEnding(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                  String myName, String targetName, String prompt,
+                                  Integer timeoutSeconds) {
+        return askWithEnding(system, watchdog, myName, targetName, prompt, timeoutSeconds, outsideTurnRequestId(myName));
     }
 
-    static void askWithEndingThen(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
-                                   String myName, String targetName, String prompt,
-                                   Integer timeoutSeconds, String requestId, Consumer<Outcome> then) {
+    static Outcome askWithEnding(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                  String myName, String targetName, String prompt,
+                                  Integer timeoutSeconds, String requestId) {
         int waitTimeoutSeconds = (timeoutSeconds != null && timeoutSeconds > 0)
                 ? timeoutSeconds : DEFAULT_WAIT_TIMEOUT_SECONDS;
         String target = targetName;
-        if (targetName.equals(myName)) { then.accept(Outcome.of("error: cannot ask_chat yourself")); return; }
+        if (targetName.equals(myName)) return Outcome.of("error: cannot ask_chat yourself");
 
         IIActorRef<?> targetIIActor = system.getIIActor(targetName + ".chat");
         if (!(targetIIActor instanceof ChatSessionIIAR targetChatSessionIIAR)) {
-            then.accept(Outcome.of("error: chat not found: " + target));
-            return;
+            return Outcome.of("error: chat not found: " + target);
         }
         ActorRef<PromptQueue> targetQueueRef = system.getActor(targetName + ".queue");
         if (targetQueueRef == null) {
-            then.accept(Outcome.of("error: chat not found: " + target));
-            return;
+            return Outcome.of("error: chat not found: " + target);
         }
         // What the asked conversation says goes to whoever is watching that conversation, exactly
         // as it would if a person had typed the prompt. Nothing was passed here before, so a turn
@@ -559,100 +550,42 @@ public final class AskChatTool {
 
         boolean allowed;
         try {
-            // The reply of an ask, joined on the spot (the watchdog answers at once).
             allowed = watchdog.ask(w -> w.beginWait(myName, targetName)).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "ask_chat: watchdog check failed", e);
-            then.accept(Outcome.of("error: watchdog check failed: " + e.getMessage()));
-            return;
+            return Outcome.of("error: watchdog check failed: " + e.getMessage());
         }
         if (!allowed) {
-            then.accept(Outcome.of("error: refused — asking " + target + " would create a circular wait"));
-            return;
+            return Outcome.of("error: refused — asking " + target + " would create a circular wait");
         }
 
-        ActorRef<AskLeg> leg = new ActorRef<>("ask-leg:" + requestId, new AskLeg(watchdog, myName, target, waitTimeoutSeconds, then));
-        leg.tell(l -> l.bind(leg));
-        // The request id is unique within this instance, so it also serves as the result key. The
-        // prompt goes as it is: a workflow step built it for the model, and the step gets the reply
-        // from done, so no model needs the id in the text. The id is kept on the queue item, and so
-        // in the record and on the screen (TurnAndRequestIds_261107_oo01).
-        TurnEnd done = TurnEnd.to(leg, AskLeg::turnEnded);
-        String resultKey = requestId;
-        try {
+        try (com.scivicslab.chatui.kernel.SyncWaiter<TurnReply> reader = new com.scivicslab.chatui.kernel.SyncWaiter<>("ask-chat-reader")) {
+            // This is a synchronous boundary (the caller is a plain thread that must return the answer), so the end
+            // of the turn is told to the reader's actor and the thread looks at it (SyncWaiter).
+            TurnEnd done = TurnEnd.to(reader.actor(), com.scivicslab.chatui.kernel.SyncWaiter.Slot::answer);
+            // The request id is unique within this instance, so it also serves as the result key. The
+            // prompt goes as it is: a workflow step built it for the model, and the step gets the reply
+            // from done, so no model needs the id in the text. The id is kept on the queue item, and so
+            // in the record and on the screen (TurnAndRequestIds_261107_oo01).
+            String resultKey = requestId;
             targetQueueRef.tell(q -> q.enqueue(prompt, null, "queue",
                     toWatchers,
                     targetChatSessionIIAR.asChatSessionRef(), ChatSession.ASK_CHAT_SOURCE_PREFIX + myName, resultKey,
                     done, false, true, java.util.List.of(), requestId));
-        } catch (RuntimeException e) {
-            LOG.log(Level.WARNING, "ask_chat: call to " + target + " failed", e);
-            leg.tell(l -> l.finish(Outcome.of("error: ask_chat failed: " + e.getClass().getSimpleName() + ": " + e.getMessage())));
-        }
-    }
-
-    /** The shared clock that sends each request's timeout to its {@link AskLeg}. */
-    private static final class Timeouts {
-        static final Scheduler CLOCK = new Scheduler(1);
-    }
-
-    /**
-     * One request's two ways to end — the target's turn ended, or the time ran out — as messages to one actor, so that
-     * whichever arrives first answers and the other finds the leg finished. The caller waits for neither.
-     */
-    static final class AskLeg {
-        private final ActorRef<CallWatchdog> watchdog;
-        private final String myName;
-        private final String target;
-        private final int waitTimeoutSeconds;
-        private final Consumer<Outcome> then;
-        private ActorRef<AskLeg> self;
-        private String timeoutTask;
-        private boolean finished;
-
-        AskLeg(ActorRef<CallWatchdog> watchdog, String myName, String target, int waitTimeoutSeconds,
-               Consumer<Outcome> then) {
-            this.watchdog = watchdog;
-            this.myName = myName;
-            this.target = target;
-            this.waitTimeoutSeconds = waitTimeoutSeconds;
-            this.then = then;
-        }
-
-        /** Gives the leg its own reference and starts the clock. */
-        void bind(ActorRef<AskLeg> self) {
-            this.self = self;
-            if (finished) return;
-            timeoutTask = "ask-timeout:" + self.getName();
-            Timeouts.CLOCK.scheduleOnce(timeoutTask, self, AskLeg::timedOut, waitTimeoutSeconds, TimeUnit.SECONDS);
-        }
-
-        /** The target's turn ended. */
-        void turnEnded(TurnReply turn) {
+            TurnReply turn = reader.await(waitTimeoutSeconds * 1000L, () -> { });
+            if (turn == null && !done.isEnded()) {
+                return Outcome.of("error: chat " + target + " did not respond within " + waitTimeoutSeconds + "s");
+            }
             if (turn == null || turn.reply() == null) {
-                finish(Outcome.of("error: no result from chat " + target
-                        + (turn != null && turn.ending() != null ? ": " + turn.ending() : "")));
-            } else {
-                finish(new Outcome(turn.reply(), turn.ending()));
+                return Outcome.of("error: no result from chat " + target
+                        + (turn != null && turn.ending() != null ? ": " + turn.ending() : ""));
             }
-        }
-
-        /** The time ran out before the turn ended. */
-        void timedOut() {
-            finish(Outcome.of("error: chat " + target + " did not respond within " + waitTimeoutSeconds + "s"));
-        }
-
-        /** Answers once; whatever comes later finds the leg finished or closed. */
-        void finish(Outcome outcome) {
-            if (finished) return;
-            finished = true;
-            if (timeoutTask != null) Timeouts.CLOCK.cancelTask(timeoutTask);
+            return new Outcome(turn.reply(), turn.ending());
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "ask_chat: call to " + target + " failed", e);
+            return Outcome.of("error: ask_chat failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        } finally {
             watchdog.tell(w -> w.endWait(myName));
-            try {
-                then.accept(outcome);
-            } catch (RuntimeException e) {
-                LOG.log(Level.WARNING, "ask_chat: the continuation of the call to " + target + " failed", e);
-            }
-            if (self != null) self.close();
         }
     }
 
