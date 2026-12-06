@@ -57,23 +57,23 @@ class ProjectWorkflowCatalogTest {
 
         assertFalse(rows.isEmpty());
         assertTrue(rows.stream().allMatch(e -> ProjectWorkflowCatalog.ORIGIN_BUNDLED.equals(e.origin())));
-        assertTrue(rows.stream().anyMatch(e -> e.name().equals("parallel-workers-plan")));
+        assertTrue(rows.stream().anyMatch(e -> e.name().equals("remove-actors")));
     }
 
     @Test
     void aProjectFile_hidesTheBundledOneOfTheSameName(@TempDir Path work) throws Exception {
         Path dir = workflowsDir(work);
-        Files.writeString(dir.resolve("parallel-workers-plan.yaml"), "name: mine\nsteps: []\n");
+        Files.writeString(dir.resolve("remove-actors.yaml"), "name: mine\nsteps: []\n");
 
         ProjectWorkflowCatalog catalog = new ProjectWorkflowCatalog(work);
         List<ProjectWorkflowCatalog.Entry> rows = catalog.list(null);
 
-        long count = rows.stream().filter(e -> e.name().equals("parallel-workers-plan")).count();
+        long count = rows.stream().filter(e -> e.name().equals("remove-actors")).count();
         assertEquals(1, count, "one row for that name, not two");
         assertEquals(ProjectWorkflowCatalog.ORIGIN_PROJECT,
-                rows.stream().filter(e -> e.name().equals("parallel-workers-plan")).findFirst().get().origin());
+                rows.stream().filter(e -> e.name().equals("remove-actors")).findFirst().get().origin());
 
-        ProjectWorkflowCatalog.Document doc = catalog.read("parallel-workers-plan");
+        ProjectWorkflowCatalog.Document doc = catalog.read("remove-actors");
         assertNotNull(doc);
         assertEquals("name: mine\nsteps: []\n", doc.yaml());
         assertTrue(doc.editable());
@@ -97,17 +97,17 @@ class ProjectWorkflowCatalogTest {
 
     @Test
     void read_ofABundledWorkflow_isNotEditable() {
-        ProjectWorkflowCatalog.Document doc = new ProjectWorkflowCatalog(null).read("parallel-workers-plan");
+        ProjectWorkflowCatalog.Document doc = new ProjectWorkflowCatalog(null).read("remove-actors");
 
         assertNotNull(doc);
         assertEquals(ProjectWorkflowCatalog.ORIGIN_BUNDLED, doc.origin());
         assertFalse(doc.editable());
-        assertTrue(doc.yaml().contains("askAll"));
+        assertTrue(doc.yaml().contains("takeNext"));
     }
 
     @Test
     void validate_acceptsABundledWorkflow_andRejectsWhatTheInterpreterCannotRead() {
-        String real = new ProjectWorkflowCatalog(null).read("parallel-workers-plan").yaml();
+        String real = new ProjectWorkflowCatalog(null).read("remove-actors").yaml();
 
         assertNull(ProjectWorkflowCatalog.validate(real), "a workflow that ships with this program must pass");
         assertNotNull(ProjectWorkflowCatalog.validate(""), "empty is refused");
@@ -122,13 +122,13 @@ class ProjectWorkflowCatalogTest {
         ProjectWorkflowCatalog catalog = new ProjectWorkflowCatalog(work);
         String yaml = "name: my-plan\ndescription: Mine.\nsteps:\n  - states: [\"0\", \"1\"]\n    label: only\n    actions: []\n";
 
-        ProjectWorkflowCatalog.Document written = catalog.write("parallel-workers-plan", yaml);
+        ProjectWorkflowCatalog.Document written = catalog.write("remove-actors", yaml);
 
         assertEquals(ProjectWorkflowCatalog.ORIGIN_PROJECT, written.origin());
         assertTrue(written.editable());
-        assertTrue(Files.isRegularFile(work.resolve(ProjectWorkflowCatalog.SUBDIR).resolve("parallel-workers-plan.yaml")),
+        assertTrue(Files.isRegularFile(work.resolve(ProjectWorkflowCatalog.SUBDIR).resolve("remove-actors.yaml")),
                 "written under workflows/ in the working directory, creating the directory");
-        ProjectWorkflowCatalog.Document back = catalog.read("parallel-workers-plan");
+        ProjectWorkflowCatalog.Document back = catalog.read("remove-actors");
         assertEquals(yaml, back.yaml());
         assertEquals(ProjectWorkflowCatalog.ORIGIN_PROJECT, back.origin(), "the project's copy now hides the bundled one");
     }

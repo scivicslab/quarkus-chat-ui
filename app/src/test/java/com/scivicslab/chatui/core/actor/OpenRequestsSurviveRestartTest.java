@@ -82,15 +82,15 @@ class OpenRequestsSurviveRestartTest {
     @Test
     void theLinkToASenderOnAnotherInstanceIsRecordedWithTheRequest() {
         OpenRequests first = new OpenRequests();
-        first.received("a|project1/chat-01:s1:t1:r1", "project1/chat-01", new java.util.concurrent.CompletableFuture<>(),
+        first.received("a|project1/chat-01:s1:t1:r1", "project1/chat-01", TurnEnd.nobody(),
                 true, new OpenRequests.RemoteLink("a", "project1/chat-01:s1:t1:r1"));
-        first.received("project1/chat-03:t1:r1", "project1/chat-03", new java.util.concurrent.CompletableFuture<>(),
+        first.received("project1/chat-03:t1:r1", "project1/chat-03", TurnEnd.nobody(),
                 false, null);
         List<String> made = new ArrayList<>();
         OpenRequests second = new OpenRequests();
         second.load(new org.json.JSONObject(first.toJson().toString()), (id, asker, urgent, link) -> {
             made.add(id + " " + asker + " " + urgent + " " + (link == null ? "local" : link.node() + ":" + link.requestId()));
-            return new java.util.concurrent.CompletableFuture<>();
+            return TurnEnd.nobody();
         });
         made.sort(null);
         assertEquals(List.of("a|project1/chat-01:s1:t1:r1 project1/chat-01 true a:project1/chat-01:s1:t1:r1",

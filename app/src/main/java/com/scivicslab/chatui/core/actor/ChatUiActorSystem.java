@@ -1691,8 +1691,7 @@ public class ChatUiActorSystem implements ConversationControls {
 
         // Prompt builder — a child of the ChatSession, so a prompt-construction sub-workflow (also
         // registered as a child of the ChatSession by Interpreter.call) reaches it as its own
-        // sibling and never touches another conversation's buffer
-        // (DocRetrievalAgentLoop_260830_oo01).
+        // sibling and never touches another conversation's buffer.
         PromptBuilderActor promptBuilder =
                 new PromptBuilderActor(chatSessionIIAR.getName() + ".promptBuilder", actorSystem);
         promptBuilder.setParentName(chatSessionIIAR.getName());
@@ -1713,6 +1712,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // SseConnection — plain createChild, same as PromptQueue (ChatResourceDesign_260823_oo01).
         ActorRef<SseConnection> sseRef =
                 conversationSquadRef.createChild(conversationSquadRef.getName() + ".sse", new SseConnection(objectMapper));
+        sseRef.tell(c -> c.setSelf(sseRef));
 
         // Timekeeper — this conversation's watch over time, deleted with it
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).
@@ -1777,12 +1777,15 @@ public class ChatUiActorSystem implements ConversationControls {
     private void createSuggestPromptKeeper(ActorRef<ConversationSquad> squadRef, String projectId, String chatId,
                                            String qualifiedName, ChatSessionIIAR chatSessionIIAR) {
         String keeperName = qualifiedName + ".suggestprompt";
+        // The LLM call blocks, so it runs as a message of an actor of its own, on the managed pool: the keeper's mailbox stays
+        // free for progress and analyze questions, and the call's result comes back to the keeper as a message.
+        ActorRef<Object> caller = squadRef.createChild(keeperName + ".call", new Object());
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
                 new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalOnly,
                         text -> recordPromptSuggestion(qualifiedName, text)),
-                call -> actorSystem.getManagedThreadPool().execute(call),
+                call -> caller.tell(o -> call.run(), actorSystem.getManagedThreadPool()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
@@ -2222,7 +2225,7 @@ public class ChatUiActorSystem implements ConversationControls {
         java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> watchers =
                 sse == null ? event -> { } : event -> sse.tell(c -> c.emit(event));
         queue.tell(q -> q.enqueue(text, null, "queue", watchers, session.asChatSessionRef(), source, null,
-                new java.util.concurrent.CompletableFuture<>(), false, true, List.of(), null, false));
+                TurnEnd.nobody(), false, true, List.of(), null, false));
         return null;
     }
 
@@ -2288,7 +2291,13 @@ public class ChatUiActorSystem implements ConversationControls {
         try {
             if (entry.startsWith(ChatSession.AGENT_LOOP_FILE)) {
                 String error = session.setAgentLoopWorkflowFile(entry.substring(ChatSession.AGENT_LOOP_FILE.length()), false);
-                if (error != null) LOG.warning("Restoring the agent loop of " + conversationSquadName + ": " + error);
+                // A loop file that no longer ships (or whose prompt construction no longer ships) is refused by
+                // putAgentLoopWorkflowFile, which leaves the conversation on the loop it had: the default loop
+                // with the default prompt construction. Say so, since the recorded entry stays as it was.
+                if (error != null) {
+                    LOG.warning("Restoring the agent loop of " + conversationSquadName + ": " + error
+                            + "; the conversation stays on " + session.getAgentLoopWorkflowFile());
+                }
             } else if (entry.startsWith(ChatSession.AGENT_LOOP_YAML)) {
                 byte[] yaml = entry.substring(ChatSession.AGENT_LOOP_YAML.length()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 session.<Void>ask(i -> {
@@ -3050,6 +3059,11 @@ public class ChatUiActorSystem implements ConversationControls {
 
     public ActorRef<PromptQueue> getPromptQueue(String projectId, String chatId) {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".queue");
+    }
+
+    /** @return the managed pool that blocking work (a model call, a process read) runs on */
+    public com.scivicslab.pojoactor.core.ManagedThreadPool workPool() {
+        return actorSystem.getManagedThreadPool();
     }
 
     /**

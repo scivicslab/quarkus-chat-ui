@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProjectWorkflowParamsTest {
 
     private static final String DECLARED = """
-            name: openalex-search
+            name: search-papers
             params:
               query:
                 label: "検索語"
@@ -113,7 +113,7 @@ class ProjectWorkflowParamsTest {
     @Test
     void whatAWorkflowPutsInItsOwnState_isNotAnInputToAskFor() {
         String yaml = """
-                name: polish
+                name: draft-and-review
                 steps:
                   - states: ["0", "1"]
                     actions: [{actor: this, method: keepWorkerReply, arguments: ["writer", "draft"]}]

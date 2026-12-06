@@ -1,8 +1,8 @@
 package com.scivicslab.chatui.audittrail;
 
-import com.scivicslab.chatui.kernel.BlockingJob;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.actor.ChatSession;
+import com.scivicslab.chatui.core.actor.TurnEnd;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
 import com.scivicslab.chatui.core.actor.Timekeeper;
@@ -31,7 +31,6 @@ import org.jboss.resteasy.reactive.RestSseElementType;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
@@ -419,26 +418,18 @@ public class ChatResource {
         if (text.isBlank()) {
             return Multi.createFrom().item(translationEvent(Map.of("type", "error", "message", "text is required")));
         }
-        // The translation blocks on the model, so it is one BlockingJob (an actor of its own): the emitter callback
-        // returns at once, and the job ends the stream when the work ends.
-        return Multi.createFrom().<String>emitter(emitter -> BlockingJob.start("translate-stream", () -> {
-            try {
-                ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
-                        piece -> emitter.emit(translationEvent(Map.of("type", "delta", "content", piece))));
-                if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
-                    emitter.emit(translationEvent(Map.of("type", "done", "translation", t.text(),
-                            "model", t.model() == null ? "" : t.model())));
-                } else {
-                    emitter.emit(translationEvent(Map.of("type", "error", "message", t.reason())));
-                }
-            } catch (RuntimeException e) {
-                LOG.warning("Streaming translation failed: " + e.getMessage());
-                emitter.emit(translationEvent(Map.of("type", "error", "message", String.valueOf(e.getMessage()))));
-            } finally {
-                emitter.complete();
+        // The translation blocks on the model, so it runs on the managed pool; its elements reach the stream
+        // as messages to a feed actor (PooledStream), which is the only writer of the stream.
+        return PooledStream.of(actorSystem.workPool(), send -> {
+            ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
+                    piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
+            if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
+                send.accept(translationEvent(Map.of("type", "done", "translation", t.text(),
+                        "model", t.model() == null ? "" : t.model())));
+            } else {
+                send.accept(translationEvent(Map.of("type", "error", "message", t.reason())));
             }
-            return null;
-        }, null));
+        }, failure -> translationEvent(Map.of("type", "error", "message", String.valueOf(failure.getMessage()))));
     }
 
     /**
@@ -531,7 +522,7 @@ public class ChatResource {
      * @param projectId owning project's id
      * @param chatId    conversation id within that project
      * @param file      classpath file name under {@code /workflows/}, e.g.
-     *                  {@code plain-text-loop.yaml}
+     *                  {@code plain-text-no-context-loop.yaml}
      * @return {@code {"type":"ok","agentLoop":...}}, or 400/404 with the reason
      */
     @POST
@@ -585,11 +576,12 @@ public class ChatResource {
     @Path("/{projectId}/chats/{chatId}/chat/stream")
     @Produces(MediaType.SERVER_SENT_EVENTS)
     @RestSseElementType(MediaType.TEXT_PLAIN)
-    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId) {
+    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId,
+                                @QueryParam("after") Long after) {
         requireChat(projectId, chatId);
         ActorRef<SseConnection> sseRef = actorSystem.getSseConnection(projectId, chatId);
         try {
-            return sseRef.ask(SseConnection::openStream).get(5, TimeUnit.SECONDS);
+            return sseRef.ask(c -> c.openStream(after)).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             LOG.warning("Failed to open SSE stream for ConversationSquad " + chatId + ": " + e.getMessage());
             return Multi.createFrom().empty();
@@ -681,7 +673,7 @@ public class ChatResource {
         // a report from a subordinate that was waiting first is not held back. The person moves a prompt
         // ahead by hand in the Queue panel. The urgent rank is left to ask_chat_urgent and to the messages
         // that resume a paused turn (ConversationReportingLines_261108_oo01).
-        queue.enqueue(text, model, "queue", emitter, chatSessionRef, source, null, new CompletableFuture<TurnReply>(),
+        queue.enqueue(text, model, "queue", emitter, chatSessionRef, source, null, TurnEnd.nobody(),
                 noThink, auto, images, null, false);
     }
 

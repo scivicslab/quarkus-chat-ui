@@ -5,7 +5,6 @@ import com.scivicslab.pojoactor.core.ActorRef;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -395,7 +394,7 @@ public class Timekeeper {
                     }
                     String text = noticeText(o.requestId(), o.target(), (now - o.sentAt()) / 60_000, state, now);
                     queue.tell(q -> q.enqueue(text, null, "queue", watchers, chat.asChatSessionRef(), SOURCE, null,
-                            new CompletableFuture<>(), false, true, List.of(), null, false));
+                            TurnEnd.nobody(), false, true, List.of(), null, false));
                 }
             }
             List<PromisedReports.Reminder> given = promised.due(now);
@@ -407,7 +406,7 @@ public class Timekeeper {
                         + (r.toScreen() ? ChatSession.REMINDER_TO_SCREEN : r.asker());
                 LOG.info(conversation + ": reminder " + r.number() + " for request " + r.requestId());
                 queue.tell(q -> q.enqueue(text, null, "queue", watchers, chat.asChatSessionRef(), source, null,
-                        new CompletableFuture<>(), false, true, List.of(), r.requestId(), false, r.link()));
+                        TurnEnd.nobody(), false, true, List.of(), r.requestId(), false, r.link()));
             }
         } catch (Exception e) {
             LOG.log(Level.WARNING, conversation + ": timekeeper check failed", e);

@@ -98,7 +98,7 @@ class RequestMessagesPerTurnTest {
             ref.tellNow(c -> {
                 c.start(question, null, event -> {
                     if ("error".equals(event.type())) errors.add(String.valueOf(event.content()));
-                }, ref, new CompletableFuture<>(), null, false);
+                }, ref, TurnEnd.nobody(), null, false);
                 c.runUntilEnd();
             }).join();
             assertEquals(before + 1, provider.requests.size(), "the turn sent no request; errors: " + errors);
@@ -153,19 +153,5 @@ class RequestMessagesPerTurnTest {
                 "the constraint is rebuilt each turn and does not pile up: " + c.provider.requests.get(2));
         assertEquals("user:first | assistant:answer 1 | user:second | assistant:answer 2 | user:third | assistant:answer 3",
                 c.kept());
-    }
-
-    @Test
-    @DisplayName("バンドルされた文脈ありの構築は、過去の質問と答えを載せて、文脈なしと食い違わない")
-    void theBundledWithContextConstructionCarriesThePast() {
-        Conversation c = new Conversation(null);
-        c.iiar.tellNow(a -> ((ChatSession) a).setPromptWorkflowFile("prompt-construction-with-context.yaml")).join();
-
-        c.ask("first");
-        c.ask("second");
-
-        assertEquals("user:first", compact(c.provider.requests.get(0)));
-        assertEquals("user:first | assistant:answer 1 | user:second", compact(c.provider.requests.get(1)));
-        assertTrue(c.kept().endsWith("user:second | assistant:answer 2"), c.kept());
     }
 }

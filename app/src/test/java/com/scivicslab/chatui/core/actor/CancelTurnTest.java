@@ -81,11 +81,11 @@ class CancelTurnTest {
     }
 
     /** Starts the turn on a virtual thread of its own: the actor is held by the turn until it ends. */
-    private static CompletableFuture<TurnReply> startTurn(ChatSessionIIAR iiar) {
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+    private static TurnProbe startTurn(ChatSessionIIAR iiar) {
+        TurnProbe done = new TurnProbe();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("compute", null, e -> { }, chatRef, done, "result-" + System.nanoTime(), false,
+            c.start("compute", null, e -> { }, chatRef, done.end(), "result-" + System.nanoTime(), false,
                     List.of(), "screen", null);
             c.runUntilEnd();
         });
@@ -97,7 +97,7 @@ class CancelTurnTest {
         SlowToolProvider provider = new SlowToolProvider();
         ChatSessionIIAR iiar = session(provider);
         try {
-            CompletableFuture<TurnReply> done = startTurn(iiar);
+            TurnProbe done = startTurn(iiar);
             provider.toolRunning.get(10, TimeUnit.SECONDS);
 
             long cancelledAt = System.nanoTime();
@@ -120,9 +120,9 @@ class CancelTurnTest {
         try {
             // Cancelled first, then the turn's steps run: the cancel state is the turn's, not reset by a later step.
             ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
-            CompletableFuture<TurnReply> done = new CompletableFuture<>();
+            TurnProbe done = new TurnProbe();
             chatRef.tellNow(c -> {
-                c.start("compute", null, e -> { }, chatRef, done, "result-" + System.nanoTime(), false,
+                c.start("compute", null, e -> { }, chatRef, done.end(), "result-" + System.nanoTime(), false,
                         List.of(), "screen", null);
                 c.cancel();
                 c.runUntilEnd();
@@ -139,7 +139,7 @@ class CancelTurnTest {
         SlowToolProvider provider = new SlowToolProvider();
         ChatSessionIIAR iiar = session(provider);
         try {
-            CompletableFuture<TurnReply> done = startTurn(iiar);
+            TurnProbe done = startTurn(iiar);
             provider.toolRunning.get(10, TimeUnit.SECONDS);
             iiar.tellNow(a -> ((ChatSession) a).cancel());
             done.get(5, TimeUnit.SECONDS);

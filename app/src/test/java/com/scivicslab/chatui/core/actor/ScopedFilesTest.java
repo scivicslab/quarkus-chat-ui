@@ -13,8 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
@@ -115,16 +113,17 @@ class ScopedFilesTest {
                 """;
         plan.callByActionName("putJson", new JSONObject().put("path", "in").put("value", dir.resolve("in").toString()).toString());
         plan.callByActionName("putJson", new JSONObject().put("path", "out").put("value", dir.resolve("out/one.md").toString()).toString());
-        CompletableFuture<String> done = new CompletableFuture<>();
+        // The runner finishes inside this one message, which the join below waits for.
+        String[] told = new String[1];
         plan.tellNow(interp -> {
             PlanRunner r = (PlanRunner) interp;
-            r.setDone(done);
+            r.setFinished(result -> told[0] = result);
             r.reset();
             r.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
             r.runUntilEnd();
             r.complete("(plan ended without finish)");
         }).join();
-        assertEquals("first\n", done.get(30, TimeUnit.SECONDS));
+        assertEquals("first\n", told[0]);
         assertEquals(dir.resolve("in/d1/one.md").toRealPath().toString(), plan.getJsonString("found"));
         assertEquals("first\nsecond\n", Files.readString(dir.resolve("out/one.md")));
     }

@@ -66,15 +66,15 @@ class TurnIdsInTheLogTest {
             }).join();
 
             String requestId = "project1/chat-01:s47:t614:r1";
-            CompletableFuture<TurnReply> done = new CompletableFuture<>();
+            TurnProbe done = new TurnProbe();
             List<ChatEvent> emitted = new ArrayList<>();
             ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
             chatRef.tellNow(c -> {
                 c.start("[request " + requestId + " from project1/chat-01]\nRun the job.", null, emitted::add,
-                        chatRef, done, requestId, false, List.of(),
+                        chatRef, done.end(), requestId, false, List.of(),
                         ChatSession.ASK_CHAT_SOURCE_PREFIX + "project1/chat-01", requestId);
                 c.runUntilEnd();
-                c.onPromptComplete(emitted::add, done, chatRef);
+                c.onPromptComplete(emitted::add, done.end(), chatRef);
             }).join();
 
             CapturingIoLog.Rec ids = ioLog.records.stream()

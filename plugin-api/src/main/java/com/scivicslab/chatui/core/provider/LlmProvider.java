@@ -261,15 +261,16 @@ public interface LlmProvider {
     /**
      * Parks one call the CLI made over MCP. Called on the thread that took the MCP request, not on the provider's
      * own actor thread, which is busy in {@link #sendPrompt}: the provider must take it safely from any thread.
-     * The running {@link #sendPrompt} reports the call as a {@link ChatEvent#toolCall} event and returns; the
-     * future is completed by {@link #addToolResults}, or by {@link #endTurn} when the turn ends first.
+     * The running {@link #sendPrompt} reports the call as a {@link ChatEvent#toolCall} event and returns; {@code answered}
+     * is run once, by {@link #addToolResults}, or by {@link #endTurn} when the turn ends first.
      *
      * @param name          the tool's name
      * @param argumentsJson the arguments as a JSON object text
-     * @return the observation the CLI receives as the call's result
+     * @param answered      what the party that waits does with the observation the CLI receives as the call's result:
+     *                      it tells that party's actor, and does not block
      */
-    default java.util.concurrent.CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
-        return java.util.concurrent.CompletableFuture.completedFuture("error: this conversation takes no MCP calls");
+    default void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
+        answered.accept("error: this conversation takes no MCP calls");
     }
 
     /**

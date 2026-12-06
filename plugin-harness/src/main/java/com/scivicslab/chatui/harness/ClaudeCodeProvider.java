@@ -330,8 +330,8 @@ public class ClaudeCodeProvider implements LlmProvider {
     @Override public boolean parksToolCalls() { return mcp != null; }
 
     @Override
-    public java.util.concurrent.CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
-        return cliProcess.park(name, argumentsJson);
+    public void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
+        cliProcess.park(name, argumentsJson, answered);
     }
 
     @Override

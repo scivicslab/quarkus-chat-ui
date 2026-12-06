@@ -100,7 +100,7 @@ public class ChatSession extends Interpreter {
      *  another ConversationSquad — distinct from {@link #watchdogName} (an unrelated, unported StallMonitor field). */
     private ActorRef<CallWatchdog> watchdogRef;
     /** This conversation's project's {@link RoleTable}, consulted (and updated) by the {@code set_collaborator}
-     *  tool and by babysitter-loop methods resolving a role (e.g. {@code "worker"}) to a chat id. */
+     *  tool and by the plan runner resolving a role (e.g. {@code "worker"}) to a chat id. */
     private ActorRef<RoleTable> roleTableRef;
     private ConversationControls conversationControls;
     /** The shared {@link SkillRegistry}, backing the {@code load_skill} tool and the skill catalog
@@ -154,6 +154,13 @@ public class ChatSession extends Interpreter {
      * or {@link FinalRequest#NONE} while the turn goes on as usual.
      */
     private FinalRequest finalRequest = FinalRequest.NONE;
+    /** Whether the request for an answer in text was already made again once this turn, started with {@link #FINAL_REPLY_START}. */
+    private boolean finalRetried;
+    /** The start of the reply that the one second request for an answer in text is sent with. */
+    static final String FINAL_REPLY_START = "Report: ";
+    /** What every request for an answer in text ends with, in the words that made a model that wrote tool calls write a report. */
+    static final String ANSWER_IN_TEXT = " Do not call any tool and do not write a tool call. Write your report now as plain text,"
+            + " starting with \"Report:\", saying what you found and what is left.";
     private enum FinalRequest { NONE, REPEATED_CALL, STEP_LIMIT, TIME_LIMIT }
     /** Whether this turn ended at its time limit. */
     private boolean timeLimitHit;
@@ -392,7 +399,7 @@ public class ChatSession extends Interpreter {
     private String turnModel;
     private Consumer<ChatEvent> turnEmitter;
     private ActorRef<ChatSession> turnSelf;
-    private CompletableFuture<TurnReply> turnDone;
+    private TurnEnd turnDone;
     private boolean turnNoThink;
     /** The source the screen's own messages carry (what the page sends as {@code "source"}). */
     static final String SCREEN_SOURCE = "screen";
@@ -537,28 +544,6 @@ public class ChatSession extends Interpreter {
      */
     private final com.scivicslab.pojoactor.core.ActorRef<ChatBoard> board =
             new com.scivicslab.pojoactor.core.ActorRef<>("chat-board", new ChatBoard());
-
-    // ---- Babysitter loop (BabysitterLoopWorkflowShape_260828_oo01, made phase-agnostic by
-    // GenericBabysitterPhases_260829_oo01) — per-turn, reset in start() ----
-    /** Redos allowed when the workflow names no number ({@code TurnResourceLimits_260830_oo01}). */
-    private static final int DEFAULT_REDO_LIMIT = 3;
-    /**
-     * How long a babysitter phase waits for its worker. Far above {@code AskChatTool}'s 60s default,
-     * because the worker runs its own multi-step agent loop (web searches, then writing) inside this
-     * one call — at 60s the wait would expire before the judging logic ever ran
-     * ({@code BabysitterRealisticE2eScenario_260828_oo01} "前提条件：内部タイムアウトの引き上げが必要").
-     */
-    private static final int WORKER_WAIT_TIMEOUT_SECONDS = 600;
-    /** The worker's latest reply — search results in one phase, a draft in another; one field serves both. */
-    private String lastWorkerReply;
-    /** Raw text of judgeResult's one LLM call, consumed (not re-queried) by judgeNeedsRedo. */
-    private String lastJudgment;
-    /** What to fix, taken from lastJudgment by judgeNeedsRedo, sent by requestRedo. */
-    private String redoNote;
-    /** Redos used in the current phase — reset by requestFromWorker, which every phase starts with. */
-    private int redoCount;
-    /** Set by requestFromWorker/requestRedo on failure; consumed by reportCollaborationFailure. */
-    private String lastCollaborationError;
 
     // ---- Prompt construction (ChatSessionPorting_260823_oo01 2-b-i) ----
     // stepExpectingAction() delegates building the text it sends to provider.sendPrompt() to a
@@ -971,7 +956,7 @@ public class ChatSession extends Interpreter {
      * @param done   completed with the turn's {@link TurnReply} once the prompt has finished processing (success or error)
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done) {
+                            ActorRef<ChatSession> self, TurnEnd done) {
         startPrompt(prompt, model, emitter, self, done, null, false);
     }
 
@@ -989,7 +974,7 @@ public class ChatSession extends Interpreter {
      *                  {@link #getCompletedResult(String)}, or {@code null} for human-typed prompts
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
+                            ActorRef<ChatSession> self, TurnEnd done,
                             String resultKey) {
         startPrompt(prompt, model, emitter, self, done, resultKey, false);
     }
@@ -1011,17 +996,17 @@ public class ChatSession extends Interpreter {
      * @param noThink   whether to ask the provider to skip its reasoning/thinking phase
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
+                            ActorRef<ChatSession> self, TurnEnd done,
                             String resultKey, boolean noThink) {
         if (busy) {
             emitter.accept(ChatEvent.error("Already processing a prompt. Please wait or cancel."));
-            done.complete(TurnReply.NONE);
+            done.ended(TurnReply.NONE);
             return;
         }
         if (!isAuthenticated()) {
             emitter.accept(ChatEvent.error(
                     "No authentication configured. Please provide an API key."));
-            done.complete(TurnReply.NONE);
+            done.ended(TurnReply.NONE);
             return;
         }
 
@@ -1116,7 +1101,7 @@ public class ChatSession extends Interpreter {
      * @param done    completed with the turn's answer and ending line, or {@link TurnReply#NONE} when it left none
      * @param self    this actor's own reference, forwarded to {@code PromptQueue} to dispatch the next prompt
      */
-    public void onPromptComplete(Consumer<ChatEvent> emitter, CompletableFuture<TurnReply> done, ActorRef<ChatSession> self) {
+    public void onPromptComplete(Consumer<ChatEvent> emitter, TurnEnd done, ActorRef<ChatSession> self) {
         // The answer goes out in done itself. Whoever waits on done must not have to ask this actor
         // for it afterwards: by then this actor may already be running the next queued prompt's turn,
         // and the question would wait behind it (AskChatWithoutWaiting_261022_oo01).
@@ -1132,7 +1117,7 @@ public class ChatSession extends Interpreter {
         // requests sent for it is still out; until then the asker's done stays open, and the answers
         // of every turn that worked for the request go in it, each under its turn's id
         // (ReportReachesTheAskerAfterDelegation_261107_oo01).
-        CompletableFuture<TurnReply> originalDone = null;
+        TurnEnd originalDone = null;
         boolean paused = cancelScope.isPauseRequested();
         if (turnOriginal != null) {
             originalDone = openRequests.doneOf(turnOriginal);
@@ -1165,7 +1150,7 @@ public class ChatSession extends Interpreter {
         }
 
         emitter.accept(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), false));
-        if (done != originalDone) done.complete(reply);
+        if (done != originalDone) done.ended(reply);
     }
 
     /** Why a turn that left no answer has none: what its asker is told ({@code TurnWithoutAnAnswerTellsTheAsker_261119_oo01}). */
@@ -1219,7 +1204,7 @@ public class ChatSession extends Interpreter {
      *                  every LLM call in this turn (see {@link #stepExpectingAction()})
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
+                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
                        boolean noThink) {
         start(prompt, model, emitter, self, done, resultKey, noThink, List.of());
     }
@@ -1231,7 +1216,7 @@ public class ChatSession extends Interpreter {
      *               provider only on this turn's first LLM call — see {@link #pendingImages}
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
+                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
                        boolean noThink, List<String> images) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, null);
     }
@@ -1244,7 +1229,7 @@ public class ChatSession extends Interpreter {
      *               prompt from a workflow's ({@code PromptOriginOnScreen_260915_oo01})
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
+                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
                        boolean noThink, List<String> images, String source) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, source, null);
     }
@@ -1257,7 +1242,7 @@ public class ChatSession extends Interpreter {
      *                  Kept on the user's line and on this turn's answer in the record.
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
+                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
                        boolean noThink, List<String> images, String source, String requestId) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, source, requestId, null);
     }
@@ -1267,17 +1252,17 @@ public class ChatSession extends Interpreter {
      *             recorded with the received request, so its reply survives a restart
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
+                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
                        boolean noThink, List<String> images, String source, String requestId,
                        OpenRequests.RemoteLink link) {
         if (busy) {
             emitter.accept(ChatEvent.error("Already processing a prompt. Please wait or cancel."));
-            done.complete(TurnReply.NONE);
+            done.ended(TurnReply.NONE);
             return;
         }
         if (!isAuthenticated()) {
             emitter.accept(ChatEvent.error("No authentication configured. Please provide an API key."));
-            done.complete(TurnReply.NONE);
+            done.ended(TurnReply.NONE);
             return;
         }
 
@@ -1373,6 +1358,7 @@ public class ChatSession extends Interpreter {
         this.stepLimitHit = false;
         this.repeatedCalls.reset();
         this.finalRequest = FinalRequest.NONE;
+        this.finalRetried = false;
         this.timeLimitHit = false;
         this.stepWarningGiven = false;
         this.lastAssistantText = "";
@@ -1393,11 +1379,6 @@ public class ChatSession extends Interpreter {
         this.markupRetries = 0;
         this.markupText = null;
         this.requestMessagesToRestore = null;
-        this.lastWorkerReply = null;
-        this.lastJudgment = null;
-        this.redoNote = null;
-        this.redoCount = 0;
-        this.lastCollaborationError = null;
 
         emitter.accept(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), true));
         // transitionTo (not setCurrentState) also repositions the transition-scan cursor, so a
@@ -1524,17 +1505,8 @@ public class ChatSession extends Interpreter {
         appendConstructedPrompt(currentPromptText().getResult());
     }
 
-    /**
-     * The same text {@link #buildDefaultPrompt()} would queue, returned instead of queued
-     * ({@code DocRetrievalAgentLoop_260830_oo01}).
-     *
-     * <p>A prompt-construction sub-workflow that wraps this turn's text in something else — the
-     * constraints {@code PromptBuilderActor} puts under {@code [Constraints]}, for instance — needs
-     * the text as a value it can pass on, not as an entry already in the queue.</p>
-     *
-     * @return {@link ActionResult} carrying the turn's text, always successful
-     */
-    public ActionResult currentPromptText() {
+    /** The turn's text as {@link #buildDefaultPrompt()} queues it: the opening text on the first step, then the pending prompt. */
+    private ActionResult currentPromptText() {
         String opening = stepCount == 1 ? firstStepPrompt() : "";
         String text = opening.isEmpty() ? pendingPrompt : opening + "\n\n" + pendingPrompt;
         return new ActionResult(true, text == null ? "" : text);
@@ -1833,12 +1805,45 @@ public class ChatSession extends Interpreter {
         String writtenText = TextToolCallParser.stripToolCallBlocks(outcome.text()).strip();
         // A reply of a model's tool-call markup is no answer even here: the call is not run, and it is not shown as text.
         if (finalRequest != FinalRequest.NONE && byDefinition() && ToolCallMarkup.in(writtenText)) writtenText = "";
+        // Whether what the request for an answer in text brought back was a tool call, not nothing: it is said in the answer's text.
+        boolean wasAToolCall = finalRequest != FinalRequest.NONE && writtenText.isEmpty()
+                && (!outcome.calls().isEmpty() || !outcome.text().isBlank());
+        if (finalRequest != FinalRequest.NONE && writtenText.isEmpty() && !finalRetried && turnError == null
+                && !outcome.cutOff() && !cancelScope.isCancelled()) {
+            // Once, the same request is made again with the start of the report already written, which a model that
+            // answers the first with a tool call goes on from as text (FinalRequestAnsweredInText_261129_oo01).
+            finalRetried = true;
+            turnEmitter.accept(ChatEvent.thinking("\n→ retrying once: the reply to the request for an answer in text was "
+                    + (wasAToolCall ? "a tool call" : "empty") + "\n"));
+            stepCount++;
+            publishStatus();
+            try {
+                outcome = callLlmStep("", List.of(), FINAL_REPLY_START);
+            } catch (Exception e) {
+                logger.log(Level.WARNING, "Agent-loop LLM retry of the final request failed", e);
+                turnError = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                turnEmitter.accept(ChatEvent.error("Error: " + e.getMessage()));
+                finalAnswer = null;
+                return new ActionResult(false, "error: " + e.getMessage());
+            }
+            if (cancelScope.isCancelled()) {
+                finalAnswer = null;
+                return new ActionResult(false, "cancelled");
+            }
+            if (outcome.failed()) {
+                finalAnswer = null;
+                return new ActionResult(false, "error: " + turnError);
+            }
+            String more = writtenAnswer(outcome);
+            writtenText = more.isEmpty() ? "" : FINAL_REPLY_START + more;
+            wasAToolCall = writtenText.isEmpty() && (!outcome.calls().isEmpty() || !outcome.text().isBlank());
+        }
         if (finalRequest != FinalRequest.NONE) {
             finalAnswer = !writtenText.isEmpty() ? writtenText
-                    : !lastAssistantText.isEmpty() ? lastAssistantText : noAnswerText();
+                    : !lastAssistantText.isEmpty() ? lastAssistantText : noAnswerText(wasAToolCall);
             logToConversationSquad(writtenText.isEmpty() ? "WARNING" : "INFO", "turn" + ioTurnNo + "/step" + stepCount
                     + ": the request after the " + finalRequest.name().toLowerCase().replace('_', ' ') + " "
-                    + (writtenText.isEmpty() ? "returned no text" : "was answered in text")
+                    + (writtenText.isEmpty() ? (wasAToolCall ? "returned a tool call" : "returned no text") : "was answered in text")
                     + (outcome.calls().isEmpty() ? "" : "; a call in it was not run"));
             return new ActionResult(false, "answer after the " + finalRequest.name().toLowerCase().replace('_', ' '));
         }
@@ -2013,11 +2018,16 @@ public class ChatSession extends Interpreter {
      *                    a failed call ends the turn
      */
     private LlmStepOutcome callLlmStep(String promptToSend, List<String> stepImages) throws Exception {
+        return callLlmStep(promptToSend, stepImages, null);
+    }
+
+    /** As above; a {@code prefill} that is not empty is the start of the reply, which the model goes on from. */
+    private LlmStepOutcome callLlmStep(String promptToSend, List<String> stepImages, String prefill) throws Exception {
         // The body the provider sends is kept so the I/O log can record it as it was sent
         // (RequestMessagesControl_261018_oo01); a provider with no request body leaves it null.
         String[] sentBody = {null};   // written by the provider's thread during the step, read after the step's call returned
         ProviderContext ctx = new ProviderContext(apiKey, stepImages, turnNoThink, () -> {}, body -> sentBody[0] = body, true,
-                finalRequest != FinalRequest.NONE).withCancel(cancelScope);
+                finalRequest != FinalRequest.NONE).withCancel(cancelScope).withPrefill(prefill);
         boolean[] cutOff = {false};
         StringBuilder assistantBuf = new StringBuilder();
         // The reasoning is kept for the record, not for the answer: it goes to the I/O log's
@@ -2393,7 +2403,7 @@ public class ChatSession extends Interpreter {
                 return new ActionResult(false, stepCount + "/" + own + " steps used");
             }
             askForAnAnswerInText(FinalRequest.STEP_LIMIT,
-                    "You reached the step limit of " + own + "; say what you found and what is left.");
+                    "You reached the step limit of " + own + "." + ANSWER_IN_TEXT);
             return new ActionResult(false, "step limit " + own + " reached: asking for an answer in text");
         }
         int max = parsePositiveOr(limit, DEFAULT_STEP_LIMIT);
@@ -2456,12 +2466,20 @@ public class ChatSession extends Interpreter {
     }
 
     /** What the turn answers when the request for an answer in text returned none. */
-    private String noAnswerText() {
+    private String noAnswerText(boolean wasAToolCall) {
+        String why = wasAToolCall ? "returned a tool call instead of an answer" : "gave no answer";
         return switch (finalRequest) {
-            case STEP_LIMIT -> "The step limit of " + getStepLimit() + " was reached and the model gave no answer";
-            case TIME_LIMIT -> "The time limit of " + getTimeLimitMinutes() + " minutes was reached and the model gave no answer";
-            default -> "The model repeated the same call " + repeatedCalls.count() + " times and gave no answer";
+            case STEP_LIMIT -> "The step limit of " + getStepLimit() + " was reached and the model " + why;
+            case TIME_LIMIT -> "The time limit of " + getTimeLimitMinutes() + " minutes was reached and the model " + why;
+            default -> "The model repeated the same call " + repeatedCalls.count() + " times and " + why;
         };
+    }
+
+    /** What a step wrote as its answer: its text without the tool-call blocks; empty for a reply that is only a tool call. */
+    private String writtenAnswer(LlmStepOutcome outcome) {
+        String written = TextToolCallParser.stripToolCallBlocks(outcome.text()).strip();
+        // A reply of a model's tool-call markup is no answer even here: the call is not run, and it is not shown as text.
+        return byDefinition() && ToolCallMarkup.in(written) ? "" : written;
     }
 
     /**
@@ -2477,7 +2495,7 @@ public class ChatSession extends Interpreter {
         long limitMs = timeLimit * 60_000L;
         if (clock.getAsLong() - turnStartedAt < limitMs) return new ActionResult(false, "within the time limit");
         askForAnAnswerInText(FinalRequest.TIME_LIMIT,
-                "You reached the time limit of " + timeLimit + " minutes; say what you found and what is left. Answer in plain text now.");
+                "The time is up: you reached the time limit of " + timeLimit + " minutes." + ANSWER_IN_TEXT);
         return new ActionResult(true, "time limit reached: asking for an answer in text");
     }
 
@@ -2611,7 +2629,7 @@ public class ChatSession extends Interpreter {
         repeatedCallHit = true;
         String what = repeatedCalls.tool() + " " + repeatedCalls.arguments();
         String note = "The same call (" + what + ") was made " + repeatedCalls.count() + " times in a row with the same"
-                + " result, so no further call is run. Do not call a tool again; give your answer in text now.";
+                + " result, so no further call is run." + ANSWER_IN_TEXT;
         pendingPrompt = note;
         turnTranscript.append(note).append("\n\n");
         turnEmitter.accept(ChatEvent.thinking("\n→ " + note + "\n"));
@@ -3028,172 +3046,6 @@ public class ChatSession extends Interpreter {
         return new ActionResult(true, "finished");
     }
 
-    // ---- Babysitter loop (BabysitterLoopWorkflowShape_260828_oo01, made phase-agnostic by
-    // GenericBabysitterPhases_260829_oo01). Each phase is the same shape — ask the worker, judge
-    // the reply, redo it if the judgment says so — so what differs between phases (the instruction
-    // to send, the criteria to judge against) arrives as the action's YAML `arguments`, not baked
-    // into a method name. Every action runs execution: direct, for the same reason as the base
-    // agent loop (see chat-session-agent-loop.yaml's own note).
-
-    /**
-     * Entry point of a phase: resolves this conversation's {@code "worker"} collaborator via
-     * its project's {@link RoleTable} and sends it {@code instruction}. Resets the redo budget, so each
-     * phase gets its own (a phase that used up its redos does not starve the next one).
-     *
-     * @param instruction what to ask the worker to do in this phase
-     * @return {@link ActionResult} with {@code success=true} iff a worker was resolved and replied
-     */
-    public ActionResult requestFromWorker(String instruction) {
-        redoCount = 0;
-        redoNote = null;
-        RoleTable.Collaborator worker = resolveWorker();
-        if (worker == null) {
-            lastCollaborationError = "no collaborator with role 'worker' set for " + myChatName()
-                    + " (use set_collaborator first)";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        String workerChatId = worker.name();
-        String prompt = (instruction == null || instruction.isBlank()) ? pendingPrompt : instruction;
-        String reply = askWorker(worker, prompt);
-        recordWorkerRequestIo(workerChatId, prompt, reply);
-        if (reply == null || reply.startsWith("error:")) {
-            lastCollaborationError = reply != null ? reply : "no reply from worker";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        lastWorkerReply = reply;
-        return new ActionResult(true, "reply received");
-    }
-
-    /**
-     * One LLM call judging {@link #lastWorkerReply} against {@code criteria}. Does not finish the
-     * turn even when it accepts — reaching {@code "end"} is the state machine's job, so a phase
-     * that is accepted can simply move on to the next one.
-     *
-     * @param criteria what makes the reply good enough in this phase
-     * @return {@link ActionResult} with {@code success=true} iff the reply was judged acceptable
-     */
-    public ActionResult judgeResult(String criteria) {
-        lastJudgment = callJudgeLlm(criteria, lastWorkerReply);
-        boolean acceptable = lastJudgment.trim().toUpperCase(java.util.Locale.ROOT).startsWith("ACCEPT");
-        if (acceptable) finalAnswer = lastWorkerReply;
-        return new ActionResult(acceptable, acceptable ? "accepted" : "needs work");
-    }
-
-    /**
-     * Reached only once {@link #judgeResult} has just failed. Cheap check, no LLM call. On reaching
-     * the limit, keeps the best reply so far as the turn's answer for {@code finish()} to emit.
-     *
-     * @return {@link ActionResult} with {@code success=true} iff this phase's redo budget is exhausted
-     */
-    public ActionResult retryLimitReached(String limit) {
-        boolean reached = redoCount >= parsePositiveOr(limit, DEFAULT_REDO_LIMIT);
-        if (reached) finalAnswer = lastWorkerReply;
-        return new ActionResult(reached, reached ? "redo limit reached" : "budget remains");
-    }
-
-    /**
-     * Reached only once {@link #judgeResult} and {@link #retryLimitReached} have both just failed —
-     * always succeeds (the judge state's catch-all). Takes what to fix from the judgment already
-     * captured by {@link #judgeResult}; makes no LLM call of its own.
-     *
-     * @return {@link ActionResult} with {@code success=true} always
-     */
-    public ActionResult judgeNeedsRedo() {
-        redoNote = lastJudgment;
-        return new ActionResult(true, "redo requested");
-    }
-
-    /**
-     * Sends the judgment's specifics back to the worker. Re-resolves the {@code "worker"} role
-     * rather than reusing what {@link #requestFromWorker} found, so a mid-flow {@code
-     * set_collaborator} reassignment takes effect ({@code CollaborationGraph_260828_oo01}).
-     *
-     * @return {@link ActionResult} with {@code success=true} iff the worker replied
-     */
-    public ActionResult requestRedo() {
-        RoleTable.Collaborator worker = resolveWorker();
-        if (worker == null) {
-            lastCollaborationError = "no collaborator with role 'worker' set for " + myChatName()
-                    + " (use set_collaborator first)";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        String workerChatId = worker.name();
-        String prompt = "Please revise your previous answer to address this feedback:\n" + redoNote;
-        String reply = askWorker(worker, prompt);
-        recordWorkerRequestIo(workerChatId, prompt, reply);
-        if (reply == null || reply.startsWith("error:")) {
-            lastCollaborationError = reply != null ? reply : "no reply from worker";
-            return new ActionResult(false, lastCollaborationError);
-        }
-        lastWorkerReply = reply;
-        redoCount++;
-        return new ActionResult(true, "revised reply received");
-    }
-
-    /**
-     * Fallback for every phase entry and redo state: reached only when {@link #requestFromWorker}
-     * or {@link #requestRedo} has just failed (no worker resolved, or it didn't reply). Without it
-     * those states would have no remaining transition to try and the turn would stay {@code busy}
-     * forever ({@code BabysitterLoopWorkflowShape_260828_oo01} 追記).
-     *
-     * @return {@link ActionResult} with {@code success=true} always
-     */
-    public ActionResult reportCollaborationFailure() {
-        finalAnswer = "(babysitter loop stopped: " + lastCollaborationError + ")";
-        finish();
-        return new ActionResult(true, "reported failure");
-    }
-
-    /** @return the last reply a worker gave this conversation's agent loop, or {@code null} */
-    public String lastWorkerReply() {
-        return lastWorkerReply;
-    }
-
-    /**
-     * Asks the worker and waits for its reply: on this instance as {@code ask_chat}'s plan path does, on another one over
-     * the remote path when the role names a node ({@code set_collaborator} with {@code node}).
-     */
-    private String askWorker(RoleTable.Collaborator worker, String prompt) {
-        return worker.node() == null
-                ? AskChatTool.askQualified(system, watchdogRef, myChatName(), worker.name(), prompt,
-                        WORKER_WAIT_TIMEOUT_SECONDS, nextRequestId())
-                : AskChatTool.askRemoteQualified(system, myChatName(), worker.node(), worker.name(), prompt,
-                        WORKER_WAIT_TIMEOUT_SECONDS, nextRequestId());
-    }
-
-    /** Resolves this ConversationSquad's {@code "worker"} collaborator via its project's {@link RoleTable}, or {@code null}. */
-    private RoleTable.Collaborator resolveWorker() {
-        if (roleTableRef == null) return null;
-        try {
-            return roleTableRef.ask(t -> t.collaboratorAt(myChatName(), "worker")).get(5, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "resolveWorker: role table lookup failed", e);
-            return null;
-        }
-    }
-
-    /**
-     * One-shot blocking LLM call judging {@code reply} against {@code criteria}: answers {@code
-     * ACCEPT} if it is good enough, or {@code REVISE: ...} otherwise. Streams to {@code turnEmitter} as
-     * "thinking" (same treatment as {@link #stepExpectingAction()}'s own LLM call).
-     */
-    private String callJudgeLlm(String criteria, String reply) {
-        String prompt = "Judge the text below against these criteria:\n" + criteria
-                + "\n\nIf it meets them as-is, reply with exactly:\nACCEPT\nOtherwise, reply "
-                + "with:\nREVISE: <a concise, specific description of what to fix>\n\nText:\n" + reply;
-        String verdict;
-        try {
-            verdict = callModelOnce(prompt, turnNoThink);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "Babysitter judge LLM call failed", e);
-            String failed = "REVISE: judge call failed: " + e.getMessage();
-            recordJudgeIo(prompt, failed);
-            return failed;
-        }
-        recordJudgeIo(prompt, verdict);
-        return verdict;
-    }
-
     /**
      * One blocking call to this conversation's model, whose streamed text is shown as "thinking" like the agent
      * loop's own calls.
@@ -3386,43 +3238,6 @@ public class ChatSession extends Interpreter {
         } catch (Exception e) {
             logger.log(Level.WARNING, "I/O log reminder decision record failed", e);
         }
-    }
-
-    /**
-     * Records one request to the worker as this turn's next tool step
-     * ({@code SupervisorTurnInTheRecord_260913_oo01}). Without it, a supervising turn wrote only
-     * its {@code turnN/conversation} row, so the turn appeared in no list and its trace could not
-     * be opened — the judgement that accepted the worker's text was in nobody's record.
-     *
-     * @param workerChatName the worker's full name, as the {@link RoleTable} holds it
-     * @param prompt         what was sent to it
-     * @param reply          what came back, or an {@code error:} line when nothing did
-     */
-    private void recordWorkerRequestIo(String workerChatName, String prompt, String reply) {
-        if (ioLog == null || ioSession < 0) return;
-        try {
-            stepCount++;
-            publishStatus();
-            String m = "TOOL: ask_worker\nINPUT:\n" + workerChatName + "\n" + prompt
-                    + "\nOBSERVATION:\n" + (reply == null ? "no reply from worker" : reply);
-            ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/tool", m);
-            logToConversationSquad("INFO", "turn" + ioTurnNo + "/step" + stepCount + "/tool: ask_worker "
-                    + workerChatName);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "I/O log worker request record failed", e);
-        }
-    }
-
-    /**
-     * Records the judging call as this turn's next LLM step, in the same form the agent loop's own
-     * calls use ({@code SupervisorTurnInTheRecord_260913_oo01}), so what was judged, against which
-     * criteria, and what the verdict was are read the same way as any other step.
-     */
-    private void recordJudgeIo(String prompt, String verdict) {
-        if (ioLog == null || ioSession < 0) return;
-        stepCount++;
-        publishStatus();
-        recordStepIo(prompt, verdict, null, List.of());
     }
 
     /**
@@ -4174,7 +3989,7 @@ public class ChatSession extends Interpreter {
                 + "it was doing for the message below, and answer that message only; what it had done so far is in "
                 + "your previous answer.\n\n" + turnTask;
         queue.tell(q -> q.enqueue(text, null, "queue", emitter, self, RESUME_SOURCE + ":" + pausedId, null,
-                new CompletableFuture<>(), false, true, List.of(), original, true));
+                TurnEnd.nobody(), false, true, List.of(), original, true));
     }
 
     /** Publishes the child requests still out for the timekeeper to read. */
@@ -4480,16 +4295,14 @@ public class ChatSession extends Interpreter {
         if (json == null || json.isBlank()) return;
         try {
             openRequests.load(new org.json.JSONObject(json), (id, asker, urgent, link) -> {
-                CompletableFuture<TurnReply> done = new CompletableFuture<>();
-                com.scivicslab.chatui.agent.AskChatTool.deliverWhenDone(done, (reply, failure) -> {
+                return TurnEnd.onJob("reply-delivery", reply -> {
                     if (reply == TurnReply.WITHDRAWN || asker == null) return;
                     if (link != null) {
-                        com.scivicslab.chatui.agent.AskChatTool.deliverRemoteReply(system, link, asker, myChatName(), urgent, reply, failure);
+                        com.scivicslab.chatui.agent.AskChatTool.deliverRemoteReply(system, link, asker, myChatName(), urgent, reply, null);
                     } else {
-                        com.scivicslab.chatui.agent.AskChatTool.deliverReplyTo(system, asker, myChatName(), id, urgent, reply, failure);
+                        com.scivicslab.chatui.agent.AskChatTool.deliverReplyTo(system, asker, myChatName(), id, urgent, reply, null);
                     }
                 });
-                return done;
             });
         } catch (RuntimeException ex) {
             logger.log(Level.WARNING, "Could not restore the open requests of " + myChatName(), ex);

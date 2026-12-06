@@ -109,11 +109,11 @@ class AskPersonEndsTheTurnTest {
 
     private static Turn runTurn(ChatSessionIIAR iiar, String source, String requestId) throws Exception {
         List<ChatEvent> emitted = new CopyOnWriteArrayList<>();
-        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        TurnProbe done = new TurnProbe();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             // A key, as PromptQueue always gives one: done carries the answer and its ending under it.
-            c.start("write the TeXbook of fcitx5", null, emitted::add, chatRef, done,
+            c.start("write the TeXbook of fcitx5", null, emitted::add, chatRef, done.end(),
                     "result-" + System.nanoTime(), false, List.of(), source, requestId);
             c.runUntilEnd();
         }).join();
@@ -258,8 +258,7 @@ class AskPersonEndsTheTurnTest {
 
     @Test
     void everyBundledAgentLoopEndsTheTurnAtAQuestion() {
-        for (String loop : List.of("chat-session-agent-loop.yaml", "plain-text-loop.yaml",
-                "plain-text-no-context-loop.yaml", "doc-retrieval-prompt-loop.yaml")) {
+        for (String loop : List.of("chat-session-agent-loop.yaml", "plain-text-no-context-loop.yaml")) {
             String yaml = resource("/workflows/" + loop);
             int action = yaml.indexOf("label: think-action");
             int asks = yaml.indexOf("label: think-asks-person");

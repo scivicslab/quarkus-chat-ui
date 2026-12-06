@@ -60,7 +60,7 @@ class ChatSessionPromptWorkflowTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start(userPrompt, null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
+            c.start(userPrompt, null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return provider;
@@ -86,14 +86,6 @@ class ChatSessionPromptWorkflowTest {
     }
 
     @Test
-    void plainWorkflow_sendsTheTurnsOwnTextAndNothingElse() {
-        RecordingProvider provider = runTurn("prompt-construction-plain.yaml", "hello");
-
-        assertEquals(List.of("hello"), provider.receivedPrompts,
-                "no tool instructions, tool descriptions, skill catalog or project instructions in front");
-    }
-
-    @Test
     void defaultWorkflow_sendsTheThreePartsOfTheOpeningTextThenTheTurnsText() {
         RecordingProvider provider = new RecordingProvider();
         IIActorSystem system = new IIActorSystem("chat-session-prompt-parts-test");
@@ -104,7 +96,7 @@ class ChatSessionPromptWorkflowTest {
         iiar.tellNow(a -> ((ChatSession) a).setProviderName(providerRef.getName())).join();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("hello", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
+            c.start("hello", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
 

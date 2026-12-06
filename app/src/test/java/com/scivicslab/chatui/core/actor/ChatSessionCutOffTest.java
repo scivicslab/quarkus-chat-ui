@@ -102,7 +102,7 @@ class ChatSessionCutOffTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("write a long document", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
+            c.start("write a long document", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return emitted;
@@ -196,8 +196,7 @@ class ChatSessionCutOffTest {
     @Test
     void everyLoopThatCallsTheModelHasTheCutOffTransition() throws Exception {
         // A loop without it would end a cut-off turn silently: the provider no longer reports an error.
-        for (String loop : List.of("chat-session-agent-loop", "plain-text-loop", "plain-text-no-context-loop",
-                "doc-retrieval-prompt-loop")) {
+        for (String loop : List.of("chat-session-agent-loop", "plain-text-no-context-loop")) {
             try (var in = getClass().getResourceAsStream("/workflows/" + loop + ".yaml")) {
                 String yaml = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 assertTrue(yaml.contains("method: continueAfterCutOff"), loop);

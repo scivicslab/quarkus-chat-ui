@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.scivicslab.pojoactor.core.ManagedThreadPool;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -56,8 +57,9 @@ class ParallelCallsTest {
         return result;
     }
 
-    private static StateOwner<ToolPermits> permits(int n) {
-        return new StateOwner<>("test-permits", new ToolPermits(n));
+    /** The pool of calls that may run at once in the whole process, as the managed pool the production code shares. */
+    private static ManagedThreadPool permits(int n) {
+        return new ManagedThreadPool(n);
     }
 
     @Test
@@ -147,7 +149,7 @@ class ParallelCallsTest {
 
     @Test
     void theCountAcrossResponsesHoldsToo() throws Exception {
-        StateOwner<ToolPermits> shared = permits(8);
+        ManagedThreadPool shared = permits(8);
         AtomicInteger now = new AtomicInteger();
         AtomicInteger most = new AtomicInteger();
         List<Call<Integer>> calls = new ArrayList<>();
@@ -166,7 +168,7 @@ class ParallelCallsTest {
 
         assertEquals(8, most.get(), "three responses of eight calls: still eight at once in all");
         Thread.sleep(200);
-        assertEquals(8, shared.ask(ToolPermits::free), "every permit is given back");
+        assertEquals(0, shared.getActiveCount(), "every pool thread is free again");
     }
 
     @Test
@@ -176,7 +178,7 @@ class ParallelCallsTest {
         CountDownLatch hold = new CountDownLatch(1);
         List<Call<Integer>> calls = new ArrayList<>();
         for (int i = 0; i < 20; i++) calls.add(() -> { started.incrementAndGet(); hold.await(10, TimeUnit.SECONDS); return 1; });
-        StateOwner<ToolPermits> shared = permits(8);
+        ManagedThreadPool shared = permits(8);
         CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(calls, 8, shared, scope));
         Thread.sleep(400);
         long cancelledAt = System.nanoTime();
@@ -190,7 +192,63 @@ class ParallelCallsTest {
         assertEquals(8, started.get(), "no call began after the cancel");
         hold.countDown();
         Thread.sleep(400);
-        assertEquals(8, shared.ask(ToolPermits::free), "the permits of the abandoned calls come back when they end");
+        assertEquals(0, shared.getActiveCount(), "the threads of the abandoned calls come back when they end");
+    }
+
+    /** Takes every one of the process's slots with calls that wait for {@code hold}; returns when all of them run. */
+    private static CompletableFuture<List<Outcome<Integer>>> takeEveryGlobalSlot(CountDownLatch hold) throws Exception {
+        CountDownLatch running = new CountDownLatch(ParallelCalls.GLOBAL);
+        List<Call<Integer>> calls = new ArrayList<>();
+        for (int i = 0; i < ParallelCalls.GLOBAL; i++) {
+            calls.add(() -> { running.countDown(); hold.await(20, TimeUnit.SECONDS); return 1; });
+        }
+        CompletableFuture<List<Outcome<Integer>>> holders = apart(() -> ParallelCalls.run(calls, CancelScope.NEVER));
+        assertTrue(running.await(10, TimeUnit.SECONDS), "every slot is taken");
+        return holders;
+    }
+
+    @Test
+    void aTurnCancelledWhileEverySlotOfTheProcessIsTakenReturnsAtOnceAndNoCallOfItEverRuns() throws Exception {
+        CountDownLatch hold = new CountDownLatch(1);
+        CompletableFuture<List<Outcome<Integer>>> holders = takeEveryGlobalSlot(hold);
+        TestScope scope = new TestScope();
+        AtomicInteger started = new AtomicInteger();
+        List<Call<Integer>> waiting = List.of(() -> started.incrementAndGet(), () -> started.incrementAndGet());
+        CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(waiting, scope));
+        Thread.sleep(300);
+        long cancelledAt = System.nanoTime();
+        scope.cancel();
+
+        List<Outcome<Integer>> outcomes = run.get(3, TimeUnit.SECONDS);
+
+        assertTrue((System.nanoTime() - cancelledAt) / 1e9 < 2, "it stopped waiting for a slot at the cancel");
+        assertTrue(outcomes.stream().allMatch(Outcome::cancelled));
+        hold.countDown();
+        holders.get(10, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        assertEquals(0, started.get(), "a call that waited for a slot did not run when the slot came free after the cancel");
+    }
+
+    @Test
+    void theSlotsAreAllFreeAgainAfterATurnThatWaitedForThemWasCancelled() throws Exception {
+        CountDownLatch hold = new CountDownLatch(1);
+        CompletableFuture<List<Outcome<Integer>>> holders = takeEveryGlobalSlot(hold);
+        TestScope scope = new TestScope();
+        List<Call<Integer>> waiting = new ArrayList<>();
+        for (int i = 0; i < 4; i++) waiting.add(() -> 1);
+        CompletableFuture<List<Outcome<Integer>>> run = apart(() -> ParallelCalls.run(waiting, scope));
+        Thread.sleep(300);
+        scope.cancel();
+        run.get(3, TimeUnit.SECONDS);
+        hold.countDown();
+        holders.get(10, TimeUnit.SECONDS);
+
+        List<Call<Integer>> again = new ArrayList<>();
+        for (int i = 0; i < ParallelCalls.GLOBAL; i++) again.add(() -> { Thread.sleep(100); return 1; });
+        List<Outcome<Integer>> outcomes = apart(() -> ParallelCalls.run(again, CancelScope.NEVER)).get(3, TimeUnit.SECONDS);
+
+        assertTrue(outcomes.stream().noneMatch(Outcome::cancelled));
+        assertEquals(ParallelCalls.GLOBAL, outcomes.size());
     }
 
     @Test
@@ -204,5 +262,28 @@ class ParallelCallsTest {
 
         assertEquals(0, started.get());
         assertTrue(outcomes.stream().allMatch(Outcome::cancelled));
+    }
+
+    @Test
+    void aCancelKeepsTheOutcomesOfTheCallsThatHadEndedAndCancelsTheRest() throws Exception {
+        TestScope scope = new TestScope();
+        CountDownLatch hold = new CountDownLatch(1);
+        List<Call<String>> calls = List.of(() -> "a", () -> "b", () -> { hold.await(10, TimeUnit.SECONDS); return "c"; });
+        CompletableFuture<List<Outcome<String>>> run = apart(() -> ParallelCalls.run(calls, 8, permits(8), scope));
+        Thread.sleep(400);
+        scope.cancel();
+
+        List<Outcome<String>> outcomes = run.get(5, TimeUnit.SECONDS);
+
+        assertEquals("a", outcomes.get(0).value());
+        assertEquals("b", outcomes.get(1).value());
+        assertTrue(outcomes.get(2).cancelled(), "the running call is a cancelled outcome");
+        hold.countDown();
+        Thread.sleep(200);   // its late end is told to a closed coordinator and dropped
+    }
+
+    @Test
+    void noCallsIsAnEmptyAnswerAtOnce() {
+        assertTrue(ParallelCalls.run(List.<Call<String>>of(), 8, permits(8), CancelScope.NEVER).isEmpty());
     }
 }

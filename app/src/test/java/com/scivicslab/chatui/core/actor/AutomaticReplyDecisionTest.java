@@ -161,8 +161,7 @@ class AutomaticReplyDecisionTest {
     /** Every bundled agent loop settles the reply in each transition that ends a turn, just before finish. */
     @Test
     void bundledAgentLoops_settleTheReplyInEveryTransitionThatEndsATurn() throws Exception {
-        for (String loop : List.of("chat-session-agent-loop", "plain-text-loop", "plain-text-no-context-loop",
-                "doc-retrieval-prompt-loop")) {
+        for (String loop : List.of("chat-session-agent-loop", "plain-text-no-context-loop")) {
             String yaml;
             try (java.io.InputStream in = AutomaticReplyDecisionTest.class.getResourceAsStream("/workflows/" + loop + ".yaml")) {
                 yaml = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);

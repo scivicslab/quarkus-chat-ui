@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -21,18 +20,18 @@ class OpenRequestsCutByRestartTest {
     @Test
     void cutByRestart_closesOnlyRequestsNoTurnWillFinish() {
         OpenRequests open = new OpenRequests();
-        CompletableFuture<TurnReply> cut = new CompletableFuture<>();
-        CompletableFuture<TurnReply> delegating = new CompletableFuture<>();
-        CompletableFuture<TurnReply> resumed = new CompletableFuture<>();
-        open.received("project1/chat-01:s5:t365:r1", "project1/chat-01", cut);
-        open.received("project1/chat-01:s5:t364:r1", "project1/chat-01", delegating);
+        TurnProbe cut = new TurnProbe();
+        TurnProbe delegating = new TurnProbe();
+        TurnProbe resumed = new TurnProbe();
+        open.received("project1/chat-01:s5:t365:r1", "project1/chat-01", cut.end());
+        open.received("project1/chat-01:s5:t364:r1", "project1/chat-01", delegating.end());
         open.childSent("project1/chat-01:s5:t364:r1", "project1/chat-24:s32:t5:r1", "project1/chat-01", 0L);
-        open.received("project1/chat-01:s5:t428:r2", "project1/chat-01", resumed);
+        open.received("project1/chat-01:s5:t428:r2", "project1/chat-01", resumed.end());
 
         List<String> closed = open.cutByRestart(Set.of("project1/chat-01:s5:t428:r2"), "the instance restarted during its turn");
 
         assertEquals(List.of("project1/chat-01:s5:t365:r1"), closed);
-        assertTrue(cut.isDone() && cut.join().reply() == null
+        assertTrue(cut.join() != null && cut.join().reply() == null
                 && "the instance restarted during its turn".equals(cut.join().ending()), String.valueOf(cut));
         assertTrue(!delegating.isDone(), "it waits for chat-24's own request, by design");
         assertTrue(!resumed.isDone(), "the queued resume finishes it");

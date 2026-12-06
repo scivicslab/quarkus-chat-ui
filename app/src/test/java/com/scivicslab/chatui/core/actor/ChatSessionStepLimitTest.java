@@ -74,7 +74,7 @@ class ChatSessionStepLimitTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("find something", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
+            c.start("find something", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return provider;

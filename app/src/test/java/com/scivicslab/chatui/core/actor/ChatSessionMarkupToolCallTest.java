@@ -88,7 +88,7 @@ class ChatSessionMarkupToolCallTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("change the helper in Main.java", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
+            c.start("change the helper in Main.java", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
             c.runUntilEnd();
         }).join();
         return emitted;

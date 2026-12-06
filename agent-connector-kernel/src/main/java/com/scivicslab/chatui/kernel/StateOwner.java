@@ -3,12 +3,8 @@ package com.scivicslab.chatui.kernel;
 import com.scivicslab.pojoactor.core.ActorClosedException;
 import com.scivicslab.pojoactor.core.ActorRef;
 
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -54,30 +50,17 @@ public final class StateOwner<S> implements AutoCloseable {
     }
 
     /**
-     * Waits for the next event of a queue the state holds, at most {@code timeoutMillis}. The wait is on a future outside the
-     * owner, so the owner stays free to take the next message.
+     * Waits for the next event of a queue the state holds, at most {@code timeoutMillis}. The reader is a {@link SyncWaiter}: an
+     * actor of its own that the queue tells the event, so the owner stays free to take the next message. This is a synchronous
+     * boundary: the caller's thread looks at its reader until the reader holds an event or the time is out.
      *
      * @return the event, or {@code null} when none arrived in time
      * @throws InterruptedException when the caller is interrupted, or the wait was cancelled with {@link EventQueue#cancelWaiting()}
      */
     public <E> E poll(Function<S, EventQueue<E>> queue, long timeoutMillis) throws InterruptedException {
-        CompletableFuture<E> reader = ask(s -> queue.apply(s).take());
-        try {
-            return reader.get(timeoutMillis, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            return ask(s -> queue.apply(s).abandon(reader));
-        } catch (CancellationException e) {
-            throw new InterruptedException("the wait was cancelled");
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof CancellationException) throw new InterruptedException("the wait was cancelled");
-            throw new IllegalStateException(e.getCause());
-        } catch (InterruptedException e) {
-            // An event the owner handed to this reader just before the interrupt is not dropped: it is returned, and the
-            // interrupt is kept for the caller's next wait.
-            E arrived = ask(s -> queue.apply(s).abandon(reader));
-            if (arrived == null) throw e;
-            Thread.currentThread().interrupt();
-            return arrived;
+        try (SyncWaiter<E> reader = new SyncWaiter<>("poll-reader")) {
+            long ticket = ask(s -> queue.apply(s).take(reader.actor(), SyncWaiter.Slot::answer, SyncWaiter.Slot::cancel));
+            return reader.await(timeoutMillis, () -> run(s -> queue.apply(s).abandon(ticket)));
         }
     }
 

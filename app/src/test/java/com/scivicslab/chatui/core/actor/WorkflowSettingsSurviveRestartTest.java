@@ -32,7 +32,7 @@ class WorkflowSettingsSurviveRestartTest {
                 actions:
                   - actor: chats
                     method: setAgentLoop
-                    arguments: {chat: project1/chat-02, loop: plain-text-loop.yaml}
+                    arguments: {chat: project1/chat-02, loop: plain-text-no-context-loop.yaml}
               - states: ["2", "end"]
                 label: done
                 actions:
@@ -57,13 +57,13 @@ class WorkflowSettingsSurviveRestartTest {
             Project.JobView job = run(first.getProject("project1"));
             assertEquals(Project.FINISHED, job.state(), "the workflow ran: " + job);
             assertEquals("model-from-workflow", first.getChatSession("project1", "02").getModelDirect());
-            assertEquals("plain-text-loop.yaml", first.getChatSession("project1", "02").getAgentLoopWorkflowFile());
+            assertEquals("plain-text-no-context-loop.yaml", first.getChatSession("project1", "02").getAgentLoopWorkflowFile());
 
             ChatUiActorSystem second = systems.start();
             ChatSessionIIAR back = second.getChatSession("project1", "02");
             assertEquals("model-from-workflow", back.getModelDirect(), "the model the workflow set came back");
-            assertEquals("plain-text-loop.yaml", back.getAgentLoopWorkflowFile(), "the agent loop it set came back");
-            assertEquals("plain-text-loop", back.<String>ask(i -> ((ChatSession) i).getCode().getName())
+            assertEquals("plain-text-no-context-loop.yaml", back.getAgentLoopWorkflowFile(), "the agent loop it set came back");
+            assertEquals("plain-text-no-context-loop", back.<String>ask(i -> ((ChatSession) i).getCode().getName())
                     .get(5, TimeUnit.SECONDS));
         }
     }

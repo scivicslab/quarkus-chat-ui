@@ -62,7 +62,7 @@ class ChatBoardTest {
 
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tellNow(c -> {
-                c.start("hello", null, e -> { }, ref, new java.util.concurrent.CompletableFuture<>(), null, false);
+                c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
                 c.runUntilEnd();
             });
             assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));

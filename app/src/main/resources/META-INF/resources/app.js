@@ -1065,17 +1065,39 @@
 
     // ── SSE ──────────────────────────────────────────────────────────────────
 
+    // The seq of the last event read from the current conversation's stream. When the stream drops,
+    // the browser reconnects with ?after=<lastSeq> and the server replays the confirmed events (the
+    // answer, the result, errors, prompts) that were sent meanwhile. A different conversation, or a
+    // fresh page, starts without it and draws the history from GET /conversation.
+    var lastSeq = null;
+    var sseChatUrl = null;
+    var sseReconnectTimer = null;
+
     function connectSSE() {
         if (eventSource) eventSource.close();
-        eventSource = new EventSource(apiUrl(chatUrl("/chat/stream")));
-        eventSource.onopen = function () {
+        if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
+        var base = chatUrl("/chat/stream");
+        if (base !== sseChatUrl) { sseChatUrl = base; lastSeq = null; }
+        var url = apiUrl(base) + (lastSeq !== null ? "?after=" + lastSeq : "");
+        var source = new EventSource(url);
+        eventSource = source;
+        source.onopen = function () {
             if (connStatus) { connStatus.textContent = "connected"; connStatus.className = "connected"; }
         };
-        eventSource.onerror = function () {
+        source.onerror = function () {
             if (connStatus) { connStatus.textContent = "disconnected"; connStatus.className = "disconnected"; }
+            // Reconnect by hand: the browser's own retry would repeat this URL without the position.
+            source.close();
+            if (eventSource === source && !sseReconnectTimer) {
+                sseReconnectTimer = setTimeout(function () { sseReconnectTimer = null; connectSSE(); }, 2000);
+            }
         };
-        eventSource.onmessage = function (ev) {
-            try { handleEvent(JSON.parse(ev.data)); } catch (e) { /* ignore non-JSON keepalive */ }
+        source.onmessage = function (ev) {
+            try {
+                var event = JSON.parse(ev.data);
+                if (typeof event.seq === "number") lastSeq = event.seq;
+                handleEvent(event);
+            } catch (e) { /* ignore non-JSON keepalive */ }
         };
     }
 

@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -80,7 +79,7 @@ public class CodexProvider implements LlmProvider {
         /** The run's events and the calls it parks, in the order they happen. */
         final EventQueue<StreamEvent> events = new EventQueue<>();
         /** Calls to chat-ui's tools the run waits on, by the id of their {@link StreamEvent#parkedCall} event. */
-        final Map<String, CompletableFuture<String>> parked = new java.util.LinkedHashMap<>();
+        final Map<String, java.util.function.Consumer<String>> parked = new java.util.LinkedHashMap<>();
         long seq;
         /** The ids of the run's calls to the conversation's own tools, whose results are not passed on. */
         final Set<String> ownToolUseIds = new java.util.HashSet<>();
@@ -111,16 +110,15 @@ public class CodexProvider implements LlmProvider {
             if (run == runId) appendStderr(line);
         }
 
-        CompletableFuture<String> park(String name, String argumentsJson) {
-            CompletableFuture<String> result = new CompletableFuture<>();
+        /** Parks the call; {@code answered} gets the observation, at once when no run is going. */
+        void park(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
             if (process == null || !process.isAlive()) {
-                result.complete("error: no turn of this conversation is running, so the call was not run");
-                return result;
+                answered.accept("error: no turn of this conversation is running, so the call was not run");
+                return;
             }
             String id = "chat-ui-call-" + (++seq);
-            parked.put(id, result);
+            parked.put(id, answered);
             events.offer(StreamEvent.parkedCall(id, name, argumentsJson));
-            return result;
         }
 
         void appendStderr(String line) {
@@ -282,8 +280,8 @@ public class CodexProvider implements LlmProvider {
     @Override public boolean parksToolCalls() { return mcp != null; }
 
     @Override
-    public CompletableFuture<String> parkToolCall(String name, String argumentsJson) {
-        return state.ask(s -> s.park(name, argumentsJson));
+    public void parkToolCall(String name, String argumentsJson, java.util.function.Consumer<String> answered) {
+        state.run(s -> s.park(name, argumentsJson, answered));
     }
 
     @Override
@@ -314,8 +312,8 @@ public class CodexProvider implements LlmProvider {
     }
 
     private void answer(String callId, String text) {
-        CompletableFuture<String> call = state.ask(s -> s.parked.remove(callId));
-        if (call != null) call.complete(text);
+        java.util.function.Consumer<String> waiter = state.ask(s -> s.parked.remove(callId));
+        if (waiter != null) waiter.accept(text);
     }
 
     private void answerAllParked() {
