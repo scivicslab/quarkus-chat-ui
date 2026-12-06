@@ -75,6 +75,46 @@ public final class SuggestFrameView {
         }
         root.put("skipTopics", stage.skip());
         root.put("topics", topics);
+        root.put("sessionTopics", sessionTopics(frame, relation));
         return root;
+    }
+
+    /**
+     * Every topic of the session for the topics screen: open ones first, then done ones, each newest first (by
+     * {@code lastTurn}, then by {@code topicId}, both descending). Dropped topics are left out. Each topic carries all of
+     * its steps in {@code seq} order. {@code delegateSquad} is set only when the conversation has subordinates.
+     */
+    private static List<Map<String, Object>> sessionTopics(SuggestFrame frame, SuggestRelation relation) {
+        java.util.Comparator<SuggestFrame.Topic> newestFirst = java.util.Comparator
+                .comparingInt(SuggestFrame.Topic::lastTurn).thenComparingInt(SuggestFrame.Topic::topicId).reversed();
+        List<SuggestFrame.Topic> shown = new ArrayList<>();
+        for (String status : List.of("open", "done")) {
+            frame.topics().stream().filter(t -> t.status().equals(status)).sorted(newestFirst).forEach(shown::add);
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (SuggestFrame.Topic t : shown) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("topicId", t.topicId());
+            m.put("title", t.title());
+            m.put("summary", t.summary());
+            m.put("workType", t.workType());
+            m.put("status", t.status());
+            m.put("delegateSquad", relation.hasSubordinates() ? t.delegateSquad() : null);
+            m.put("lastTurn", t.lastTurn());
+            m.put("stepsDone", (int) t.steps().stream().filter(s -> s.progress().equals("done")).count());
+            m.put("stepsTotal", t.steps().size());
+            List<Map<String, Object>> steps = new ArrayList<>();
+            t.steps().stream().sorted(java.util.Comparator.comparingInt(SuggestFrame.Step::seq)).forEach(st -> {
+                Map<String, Object> sm = new LinkedHashMap<>();
+                sm.put("seq", st.seq());
+                sm.put("title", st.title());
+                sm.put("progress", st.progress());
+                sm.put("note", st.note());
+                steps.add(sm);
+            });
+            m.put("steps", steps);
+            list.add(m);
+        }
+        return list;
     }
 }

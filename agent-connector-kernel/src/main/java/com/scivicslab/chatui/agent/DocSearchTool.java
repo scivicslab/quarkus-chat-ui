@@ -50,12 +50,6 @@ public final class DocSearchTool {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    // The HTTP client is made on first use, not in a static initializer: Quarkus initializes application classes at build
-    // time for a native image, which would put an HttpClient in its image heap (tasks/todo.md, stage 12); a static
-    // initializer that made an actor would fail the same way. So this one lazily made, locked field stays, and it is the
-    // only place ConcurrencyPrimitiveRatchetTest lists. The base URL needs no such field: it is read at each call.
-    private static volatile HttpClient http;
-
     private static String resolveBaseUrl() {
         String p = System.getProperty("chatui.docsearch.url");
         if (p != null && !p.isBlank()) return p.trim();
@@ -182,7 +176,7 @@ public final class DocSearchTool {
                     .header("Content-Type", "text/plain; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> response = httpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = send(request);
             if (response.statusCode() >= 400) throw new RuntimeException("HTTP " + response.statusCode());
             JsonNode arr = MAPPER.readTree(response.body());
             if (arr.isArray()) arr.forEach(hits::add);
@@ -248,16 +242,15 @@ public final class DocSearchTool {
         return resolveBaseUrl();
     }
 
-    /** @return the one HTTP client of the docs tools, with a 10 s connect timeout, made on the first call and reused */
-    static HttpClient httpClient() {
-        HttpClient client = http;
-        if (client == null) {
-            synchronized (DocSearchTool.class) {
-                client = http;
-                if (client == null) http = client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-            }
+    /**
+     * Sends one request of the docs tools on a client made for it (10 s connect timeout) and closed after it. No client is
+     * kept between calls, so nothing here is shared between threads and no class initializer makes one (a native image built
+     * with Quarkus initializes application classes at build time).
+     */
+    static HttpResponse<String> send(HttpRequest request) throws java.io.IOException, InterruptedException {
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()) {
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
         }
-        return client;
     }
 
     /** Fetches a html-saurus JSON-array endpoint; empty list on no-hits or any failure. */
@@ -274,7 +267,7 @@ public final class DocSearchTool {
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-        HttpResponse<String> response = httpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = send(request);
         if (response.statusCode() >= 400) {
             throw new RuntimeException("HTTP " + response.statusCode());
         }

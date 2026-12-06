@@ -72,11 +72,11 @@ class SshCommandLineTest {
         return printed.lines().filter(l -> l.startsWith("proxycommand ")).findFirst().orElse("");
     }
 
-    private static String run(List<String> args) throws IOException, InterruptedException {
+    private static String run(List<String> args) throws Exception {
         Process p = new ProcessBuilder(args).redirectErrorStream(true).start();
         p.getOutputStream().close();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertTrue(p.waitFor(30, TimeUnit.SECONDS));
+        p.onExit().get(30, TimeUnit.SECONDS);
         return out;
     }
 }

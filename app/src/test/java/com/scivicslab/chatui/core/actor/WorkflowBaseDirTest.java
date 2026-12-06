@@ -4,6 +4,7 @@ import com.scivicslab.chatui.agent.FileAccessScope;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -93,12 +94,11 @@ class WorkflowBaseDirTest {
     }
 
     private static Project.JobView await(ActorRef<Project> ref, String jobId) throws Exception {
-        for (int i = 0; i < 400; i++) {
+        Project.JobView ended = Waits.answer(25, 10_000, () -> {
             Project.JobView job = ref.ask(p -> p.job(jobId)).join();
-            if (job != null && (Project.FINISHED.equals(job.state()) || Project.FAILED.equals(job.state()))) return job;
-            Thread.sleep(25);
-        }
-        return ref.ask(p -> p.job(jobId)).join();
+            return job != null && (Project.FINISHED.equals(job.state()) || Project.FAILED.equals(job.state())) ? job : null;
+        });
+        return ended != null ? ended : ref.ask(p -> p.job(jobId)).join();
     }
 
     @Test

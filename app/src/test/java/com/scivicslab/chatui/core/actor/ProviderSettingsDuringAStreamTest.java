@@ -1,11 +1,12 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.pojoactor.core.ActorRef;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,14 +22,15 @@ class ProviderSettingsDuringAStreamTest {
     void theSettersReturnAtOnceWhileTheProviderIsBusyAndTheProviderHoldsTheNewValues() throws Exception {
         ChatUiActorSystem system = StartedSystem.start();
         ActorRef<LlmProvider> providerRef = system.getProviderRef("project1", "01");
-        CountDownLatch busy = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<Void> busy = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
         // A message that holds the provider's mailbox, as a running stream does.
         providerRef.tell(p -> {
-            busy.countDown();
-            try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            busy.complete(null);
+            try { release.get(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException expired) { /* the wait ended; go on */ }
         });
-        assertTrue(busy.await(10, TimeUnit.SECONDS));
+        Waits.join(busy, 10000, "busy");
         try {
             long start = System.nanoTime();
             assertTrue(system.setModel("project1", "01", "gpt-test"));
@@ -40,7 +42,7 @@ class ProviderSettingsDuringAStreamTest {
             assertEquals("gpt-test", system.getChatSession("project1", "01").getModelDirect());
             assertEquals(0.25, system.getChatSession("project1", "01").getTemperatureDirect());
         } finally {
-            release.countDown();
+            release.complete(null);
         }
     }
 }

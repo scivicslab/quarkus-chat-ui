@@ -7,6 +7,7 @@ import com.scivicslab.chatui.core.actor.TurnReply;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -15,12 +16,10 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What the person types to the liaison is queued like any other prompt: in arrival order, not in the
@@ -31,8 +30,8 @@ class TypedPromptQueueOrderTest {
 
     /** Holds its first prompt until released, so that the conversation is busy and later prompts wait. */
     private static final class HoldingProvider implements LlmProvider {
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         @Override public String id() { return "fake"; }
         @Override public String displayName() { return "Fake"; }
@@ -43,9 +42,8 @@ class TypedPromptQueueOrderTest {
 
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-            if (started.getCount() > 0) {
-                started.countDown();
-                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (started.complete(null)) {   // only the first prompt is held
+                try { release.get(5, TimeUnit.SECONDS); } catch (Exception ignored) { }
             }
             emitter.accept(ChatEvent.result(null, 0, 0));
         }
@@ -66,7 +64,7 @@ class TypedPromptQueueOrderTest {
         try {
             // A turn is running, so whatever arrives now waits in the queue.
             queueRef.tellNow(q -> q.enqueue("running", null, "queue", e -> { }, chatRef, "human")).join();
-            assertTrue(provider.started.await(5, TimeUnit.SECONDS), "the first turn did not start");
+            Waits.join(provider.started, 5_000, "the first turn starts");
 
             // A subordinate's reply arrives first ...
             queueRef.tellNow(q -> q.enqueue("[reply to request project1/chat-01:s1:t1:r1, from chat-02]", null,
@@ -82,7 +80,7 @@ class TypedPromptQueueOrderTest {
                     "the reply that was queued first must still be sent first");
             assertEquals(false, waiting.get(1).urgent(), "the person's prompt is not in the urgent rank");
         } finally {
-            provider.release.countDown();
+            provider.release.complete(null);
         }
     }
 }

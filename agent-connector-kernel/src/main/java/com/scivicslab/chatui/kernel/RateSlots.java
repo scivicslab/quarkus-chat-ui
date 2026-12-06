@@ -54,31 +54,31 @@ public final class RateSlots implements AutoCloseable {
     }
 
     /**
-     * Returns when this caller's slot is due. The caller waits for the message that says so; nothing sleeps.
+     * Returns when this caller's slot is due. The caller waits, on its own thread (a virtual thread in this
+     * application), for the message that says so; nothing sleeps and no continuation is attached.
      *
      * @throws InterruptedException when the caller is interrupted while it waits
      */
     public void awaitSlot() throws InterruptedException {
-        CompletableFuture<Void> due = slot();
+        CompletableFuture<Void> due = new CompletableFuture<>();
         try {
+            // The slot is reserved, and the caller's wait registered, in one message, so a close cannot miss it.
+            Slot slot = owner.ask(b -> {
+                Slot s = b.reserve(System.currentTimeMillis());
+                if (s.delayMillis() > 0) b.waiting.add(due);
+                return s;
+            }).get();
+            if (slot.delayMillis() <= 0) return;
+            // The scheduler's message completes the wait when the slot is due, and takes it off the owner's list.
+            timer.scheduleOnce(name + "-slot-" + slot.number(), owner, b -> {
+                b.waiting.remove(due);
+                due.complete(null);
+            }, slot.delayMillis(), TimeUnit.MILLISECONDS);
             due.get();
         } catch (java.util.concurrent.ExecutionException e) {
             if (e.getCause() instanceof ActorClosedException) return;   // closed: the call goes ahead, unspaced
             throw new IllegalStateException(e.getCause());
         }
-    }
-
-    /** @return a future that completes when this caller's slot is due; the slot is reserved now */
-    public CompletableFuture<Void> slot() {
-        return owner.ask(b -> b.reserve(System.currentTimeMillis())).thenCompose(slot -> {
-            if (slot.delayMillis() <= 0) return CompletableFuture.<Void>completedFuture(null);
-            CompletableFuture<Void> due = new CompletableFuture<>();
-            owner.tell(b -> b.waiting.add(due)).exceptionally(e -> null);
-            due.whenComplete((v, e) -> owner.tell(b -> b.waiting.remove(due)).exceptionally(x -> null));
-            timer.scheduleOnce(name + "-slot-" + slot.number(), owner, b -> due.complete(null),
-                    slot.delayMillis(), TimeUnit.MILLISECONDS);
-            return due;
-        });
     }
 
     /** Stops the owner and the timer; a caller still waiting is let go. */

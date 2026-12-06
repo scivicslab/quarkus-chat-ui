@@ -1,43 +1,68 @@
 package com.scivicslab.chatui.core.actor;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scivicslab.chatui.core.rest.ChatEvent;
-import io.smallrye.mutiny.operators.multi.processors.UnicastProcessor;
+import com.scivicslab.pojoactor.core.ActorRef;
+import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.subscription.MultiEmitter;
 
+import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Owns one ConversationSquad's SSE connection to the browser. {@link #emit} pushes a
- * {@link ChatEvent} downstream; a {@link ConversationSquad} sibling of {@link ChatSession}.
+ * Owns one ConversationSquad's SSE connections to the browser. {@link #emit} pushes a
+ * {@link ChatEvent} to every browser stream that is open; a {@link ConversationSquad} sibling of
+ * {@link ChatSession}.
  *
- * <p>Adapted from {@code quarkus-chat-ui3}'s {@code SseActor} rather than ported verbatim from
- * {@code quarkus-chat-ui/core}'s {@code SseActor} ({@code SseConnectionPorting_260823_oo01}) —
- * that reference class writes directly to a raw Vert.x {@code HttpServerResponse}, but
- * {@code chat-ui-with-audit-trail} is JAX-RS only (no Vert.x route layer), so it uses the same
- * {@code Multi<String>}/{@code UnicastProcessor} mechanism chat-ui3's REST layer already expects
- * ({@code @Produces(MediaType.SERVER_SENT_EVENTS)} returning a {@code Multi<String>}).</p>
+ * <p>This is a plain POJO actor: every field is touched only inside its own messages. The one thing
+ * outside it is the {@link Multi} a streamed REST response must be, and that is only a mouth: it holds
+ * no queue, lock or thread of its own. Subscribing to it sends {@link #attach} to this actor, ending
+ * it (the browser left) sends {@link #detach}, and the events are written to it by this actor alone.</p>
  *
- * <p>This is a plain POJO actor — no CDI annotations. Thread safety is guaranteed by the actor's
- * sequential message processing via {@code ActorRef}, once wrapped by {@code createChild}.</p>
+ * <p>Several browser streams can be open at once (one conversation in several tabs); none replaces
+ * another. Every event carries a {@code seq} that rises by one, so a browser that lost its stream
+ * can say how far it had read ({@code ?after=<seq>}) and be sent the events it missed that matter
+ * (the answer, the result, an error, the prompts), not the thinking text, which is replayed as one
+ * snapshot instead.</p>
  */
 public class SseConnection {
 
     private static final Logger logger = Logger.getLogger(SseConnection.class.getName());
 
-    private final ObjectMapper mapper;
     /** How much of the turn's activity text is kept for a browser that opens the stream mid-turn. */
     static final int ACTIVITY_TAIL_CHARS = 8000;
 
-    private UnicastProcessor<String> processor;   // used only inside this actor's messages
+    /** How many of the latest replayable events are kept for a browser that missed some. */
+    static final int REPLAY_EVENTS = 500;
+
+    /** Events that are never replayed one by one: their text is kept as a snapshot, or means nothing late. */
+    private static final Set<String> NOT_REPLAYED = Set.of(
+            "thinking", "answer_delta", "answer_retract", "thinking_snapshot", "answer_snapshot", "heartbeat");
+
+    private final ObjectMapper mapper;
+    private ActorRef<SseConnection> self;
+
+    private long seq;
+    private long nextStreamId;
+
+    /** The browser streams that are open. */
+    private final Map<Long, MultiEmitter<? super String>> streams = new LinkedHashMap<>();
+
+    private record Sent(long seq, String json) { }
+
+    /** The latest replayable events, oldest first. */
+    private final ArrayDeque<Sent> replay = new ArrayDeque<>();
 
     /**
      * The "thinking" text emitted since the current turn began, whether or not a browser was
      * connected. It is what the pane was showing, and what a browser that left the conversation and
-     * came back needs in order to show it again; the stream itself keeps nothing for a browser
-     * that is not connected. Cleared when the turn's answer, result or error is emitted, since the
-     * pane drops its activity text at those events too.
+     * came back needs in order to show it again. Cleared when the turn's answer, result or error is
+     * emitted, since the pane drops its activity text at those events too.
      */
     private final StringBuilder activity = new StringBuilder();
 
@@ -52,35 +77,56 @@ public class SseConnection {
         this.mapper = mapper;
     }
 
-    /**
-     * Opens a fresh stream, replacing any previous one. Called by {@code ChatResource} when the
-     * browser opens the SSE endpoint (including on reconnect). If a turn is in progress, the
-     * stream begins with the activity text so far, so the pane shows what it showed before.
-     *
-     * @return the {@link UnicastProcessor}, itself a {@code Multi<String>} the REST layer returns
-     */
-    public UnicastProcessor<String> openStream() {
-        processor = UnicastProcessor.create();
-        if (!activity.isEmpty()) {
-            send(processor, ChatEvent.thinkingSnapshot(activity.toString()));
-        }
-        if (!answer.isEmpty()) {
-            send(processor, ChatEvent.answerSnapshot(answer.toString()));
-        }
-        return processor;
+    /** Gives the actor its own reference, which the streams it makes use to reach it. */
+    public void setSelf(ActorRef<SseConnection> self) {
+        this.self = self;
     }
 
     /**
-     * Serializes {@code event} to JSON and pushes it to the open stream. A no-op if no browser
-     * is currently connected (dropped silently, matching {@code ChatSession}'s other emitters).
+     * Makes one browser stream. Called by {@code ChatResource} when the browser opens the SSE
+     * endpoint (including on reconnect). Nothing is sent until the browser subscribes; then
+     * {@link #attach} runs in this actor.
      *
-     * @param event the event to push
+     * @param after the {@code seq} of the last event the browser read, or {@code null} for a page
+     *              that has just loaded and drew the history from {@code GET /conversation}
      */
+    public Multi<String> openStream(Long after) {
+        long id = ++nextStreamId;
+        ActorRef<SseConnection> me = self;
+        return Multi.createFrom().<String>emitter(emitter -> {
+            emitter.onTermination(() -> me.tell(a -> a.detach(id)));
+            me.tell(a -> a.attach(id, emitter, after));
+        });
+    }
+
+    /** Registers a stream and gives it what it missed: replayable events after {@code after}, then the snapshots. */
+    public void attach(long id, MultiEmitter<? super String> emitter, Long after) {
+        streams.put(id, emitter);
+        if (after != null) {
+            for (Sent sent : replay) {
+                if (sent.seq() > after) write(emitter, sent.json());
+            }
+        }
+        if (!activity.isEmpty()) write(emitter, toJson(ChatEvent.thinkingSnapshot(activity.toString()), null));
+        if (!answer.isEmpty()) write(emitter, toJson(ChatEvent.answerSnapshot(answer.toString()), null));
+    }
+
+    /** Forgets a stream the browser closed. */
+    public void detach(long id) {
+        streams.remove(id);
+    }
+
+    /** Sends the event to every open stream, and keeps what a browser that was away will need. */
     public void emit(ChatEvent event) {
         remember(event);
-        UnicastProcessor<String> p = processor;
-        if (p == null) return;
-        send(p, event);
+        String json = toJson(event, ++seq);
+        if (!NOT_REPLAYED.contains(event.type())) {
+            replay.addLast(new Sent(seq, json));
+            while (replay.size() > REPLAY_EVENTS) replay.removeFirst();
+        }
+        for (Map.Entry<Long, MultiEmitter<? super String>> stream : streams.entrySet()) {
+            write(stream.getValue(), json);
+        }
     }
 
     private void remember(ChatEvent event) {
@@ -88,9 +134,7 @@ public class SseConnection {
             case "thinking" -> {
                 if (event.content() == null) return;
                 activity.append(event.content());
-                if (activity.length() > ACTIVITY_TAIL_CHARS) {
-                    activity.delete(0, activity.length() - ACTIVITY_TAIL_CHARS);
-                }
+                trimActivity();
             }
             case "answer_delta" -> {
                 if (event.content() != null) answer.append(event.content());
@@ -98,9 +142,7 @@ public class SseConnection {
             case "answer_retract" -> {
                 // The pane moves the provisional text to its thinking trace; keep the same.
                 activity.append(answer);
-                if (activity.length() > ACTIVITY_TAIL_CHARS) {
-                    activity.delete(0, activity.length() - ACTIVITY_TAIL_CHARS);
-                }
+                trimActivity();
                 answer.setLength(0);
             }
             case "delta", "result", "error" -> {
@@ -111,20 +153,37 @@ public class SseConnection {
         }
     }
 
-    private void send(UnicastProcessor<String> p, ChatEvent event) {
+    private void trimActivity() {
+        if (activity.length() > ACTIVITY_TAIL_CHARS) {
+            activity.delete(0, activity.length() - ACTIVITY_TAIL_CHARS);
+        }
+    }
+
+    private String toJson(ChatEvent event, Long sequence) {
         try {
-            p.onNext(mapper.writeValueAsString(event));
-        } catch (JsonProcessingException e) {
-            logger.log(Level.WARNING, "Failed to serialize ChatEvent", e);
+            ObjectNode node = mapper.valueToTree(event);
+            if (sequence != null) node.put("seq", sequence);
+            return mapper.writeValueAsString(node);
         } catch (Exception e) {
-            // The stream may have been cancelled by the client (browser navigated away).
+            logger.log(Level.WARNING, "Failed to serialize ChatEvent", e);
+            return "{\"type\":\"error\",\"content\":\"event could not be serialized\"}";
+        }
+    }
+
+    private void write(MultiEmitter<? super String> emitter, String json) {
+        try {
+            emitter.emit(json);
+        } catch (Exception e) {
+            // The stream may have been cancelled by the client (browser navigated away); its detach is on the way.
             logger.log(Level.FINE, "SSE emit skipped (stream closed): " + e.getMessage());
         }
     }
 
-    /** Ends the current stream, if any. */
+    /** Ends every stream, for a conversation that is going away. */
     public void complete() {
-        UnicastProcessor<String> p = processor;
-        if (p != null) p.onComplete();
+        for (MultiEmitter<? super String> emitter : streams.values()) {
+            try { emitter.complete(); } catch (Exception e) { logger.log(Level.FINE, "SSE complete skipped", e); }
+        }
+        streams.clear();
     }
 }

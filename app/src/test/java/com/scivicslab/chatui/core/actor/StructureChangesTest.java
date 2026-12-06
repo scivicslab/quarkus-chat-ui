@@ -1,15 +1,15 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ActorSystem;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,22 +24,24 @@ class StructureChangesTest {
     @Test
     void manyThreadsCreatingConversationsGetDistinctIds() throws Exception {
         ChatUiActorSystem system = StartedSystem.start();
-        ExecutorService threads = Executors.newFixedThreadPool(6);   // test only: callers from outside the actors
+        // Six callers from outside the structure's owner: each is an actor of a pool of its own, started together by one gate.
+        ActorSystem callers = new ActorSystem("structure-callers", 6);
         try {
-            CountDownLatch go = new CountDownLatch(1);
-            List<Future<String>> done = new ArrayList<>();
+            CompletableFuture<Void> go = new CompletableFuture<>();
+            List<CompletableFuture<String>> done = new ArrayList<>();
             for (int t = 0; t < 6; t++) {
-                done.add(threads.submit(() -> {
-                    go.await();
+                ActorRef<Object> caller = callers.actorOf("caller-" + t, new Object());
+                done.add(caller.ask(o -> {
+                    go.join();
                     return system.createChat("project1");
                 }));
             }
-            go.countDown();
+            go.complete(null);
             Set<String> ids = new HashSet<>();
-            for (Future<String> f : done) ids.add(f.get(60, TimeUnit.SECONDS));
+            for (CompletableFuture<String> f : done) ids.add(f.get(60, TimeUnit.SECONDS));
             assertEquals(6, ids.size(), "no two creations got the same id: " + ids);
         } finally {
-            threads.shutdownNow();
+            callers.terminate();
         }
     }
 

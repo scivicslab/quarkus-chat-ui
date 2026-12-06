@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -67,8 +68,8 @@ class AutonomousTurnWatcherTest {
         return session.asChatSessionRef().ask(c -> c.getHistory(10)).join();
     }
 
-    private static void waitFor(java.util.function.BooleanSupplier done) throws InterruptedException {
-        for (int i = 0; i < 100 && !done.getAsBoolean(); i++) Thread.sleep(50);
+    private static void waitFor(java.util.function.BooleanSupplier done) {
+        Waits.until(50, 5_000, done);
     }
 
     @Test
@@ -89,7 +90,7 @@ class AutonomousTurnWatcherTest {
         Fixture f = fixture();
         f.provider().pending = false;
         new AutonomousTurnWatcher(() -> List.of(f.session())).tick();
-        Thread.sleep(300);
+        Waits.pause(300);
         assertTrue(history(f.session()).isEmpty());
         assertTrue(f.screen().isEmpty());
     }

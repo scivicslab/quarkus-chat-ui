@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 
 import org.junit.jupiter.api.Test;
@@ -41,12 +42,11 @@ class WorkflowSettingsSurviveRestartTest {
 
     private static Project.JobView run(ActorRef<Project> project) throws Exception {
         Project.JobView started = project.ask(p -> p.submitJob("set-model-and-loop", WORKFLOW, Map.of())).join();
-        for (int i = 0; i < 400; i++) {
+        Project.JobView ended = Waits.answer(25, 10_000, () -> {
             Project.JobView job = project.ask(p -> p.job(started.jobId())).join();
-            if (!Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state())) return job;
-            Thread.sleep(25);
-        }
-        return project.ask(p -> p.job(started.jobId())).join();
+            return !Project.QUEUED.equals(job.state()) && !Project.RUNNING.equals(job.state()) ? job : null;
+        });
+        return ended != null ? ended : project.ask(p -> p.job(started.jobId())).join();
     }
 
     @Test

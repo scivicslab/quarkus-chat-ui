@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -103,10 +104,7 @@ class ClosedOwnersTest {
             PromptQueue.QueueItem item = new PromptQueue.QueueItem("do it", null, e -> { }, new CompletableFuture<>(),
                     "agent:project1/chat-01", null, false, true, List.of(), "project1/chat-01:s1:t1:r1", false, 0L, "id-1", null);
             queue.recordStartedAfterTheTurnBegan(item);
-            long until = System.currentTimeMillis() + 5_000;
-            while (warnings.isEmpty() && System.currentTimeMillis() < until) {
-                try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            }
+            Waits.until(20, 5_000, () -> !warnings.isEmpty());
             assertTrue(warnings.stream().anyMatch(r -> String.valueOf(r.getMessage()).contains("project1/chat-01:s1:t1:r1")),
                     "the failure is logged with the request id: " + warnings.stream().map(LogRecord::getMessage).toList());
         } finally {

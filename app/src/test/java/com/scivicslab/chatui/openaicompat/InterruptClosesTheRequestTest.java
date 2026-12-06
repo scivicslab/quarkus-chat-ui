@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.openaicompat;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 
@@ -19,18 +20,18 @@ class InterruptClosesTheRequestTest {
     void anInterruptedToolCallClosesItsConnection() throws Exception {
         try (DisconnectDetectingServer server = new DisconnectDetectingServer(DisconnectDetectingServer.Mode.HOLD)) {
             McpToolClient mcp = new McpToolClient(server.url() + "/mcp", "project1/chat-01");
-            Thread[] caller = new Thread[1];
-            CompletableFuture<McpToolClient.Result> call = CompletableFuture.supplyAsync(() -> {
-                caller[0] = Thread.currentThread();
+            java.util.concurrent.atomic.AtomicReference<Thread> caller = new java.util.concurrent.atomic.AtomicReference<>();
+            CompletableFuture<McpToolClient.Result> call = DisconnectDetectingServer.apart(() -> {
+                caller.set(Thread.currentThread());
                 return mcp.callTool("slow", "{}");
-            }, command -> Thread.ofVirtual().start(command));
-            server.requestSeen().get(10, TimeUnit.SECONDS);
-            Thread.sleep(200);
+            });
+            Waits.join(server.requestSeen(), 10000, "server.requestSeen()");
+            Waits.pause(200);
             long interruptedAt = System.nanoTime();
-            caller[0].interrupt();
-            long closedAt = server.connectionClosed().get(2, TimeUnit.SECONDS);
+            caller.get().interrupt();
+            long closedAt = Waits.join(server.connectionClosed(), 2000, "server.connectionClosed()");
             System.out.printf("interrupt -> tool connection closed: %.3f s%n", (closedAt - interruptedAt) / 1e9);
-            call.get(5, TimeUnit.SECONDS);
+            Waits.join(call, 5000, "call");
         }
     }
 
@@ -39,20 +40,20 @@ class InterruptClosesTheRequestTest {
         try (DisconnectDetectingServer server = new DisconnectDetectingServer(DisconnectDetectingServer.Mode.HOLD)) {
             OpenAiCompatProvider p = new OpenAiCompatProvider(List.of(server.url()), "m");
             p.getAvailableModels();
-            Thread[] caller = new Thread[1];
-            CompletableFuture<List<ChatEvent>> turn = CompletableFuture.supplyAsync(() -> {
-                caller[0] = Thread.currentThread();
+            java.util.concurrent.atomic.AtomicReference<Thread> caller = new java.util.concurrent.atomic.AtomicReference<>();
+            CompletableFuture<List<ChatEvent>> turn = DisconnectDetectingServer.apart(() -> {
+                caller.set(Thread.currentThread());
                 List<ChatEvent> events = new ArrayList<>();
                 p.sendPrompt("hello", null, events::add, new ProviderContext(null, List.of(), true, () -> {}, null, true));
                 return events;
-            }, command -> Thread.ofVirtual().start(command));
-            server.requestSeen().get(10, TimeUnit.SECONDS);
-            Thread.sleep(200);
+            });
+            Waits.join(server.requestSeen(), 10000, "server.requestSeen()");
+            Waits.pause(200);
             long interruptedAt = System.nanoTime();
-            caller[0].interrupt();
-            long closedAt = server.connectionClosed().get(2, TimeUnit.SECONDS);
+            caller.get().interrupt();
+            long closedAt = Waits.join(server.connectionClosed(), 2000, "server.connectionClosed()");
             System.out.printf("interrupt -> model connection closed: %.3f s%n", (closedAt - interruptedAt) / 1e9);
-            assertTrue(turn.get(5, TimeUnit.SECONDS).stream().anyMatch(e -> "error".equals(e.type())));
+            assertTrue(Waits.join(turn, 5000, "turn").stream().anyMatch(e -> "error".equals(e.type())));
         }
     }
 }

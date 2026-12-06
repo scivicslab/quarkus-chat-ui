@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,22 +34,51 @@ class RateSlotsTest {
     }
 
     @Test
-    void manyCallersAskingTogetherGetDistinctSlotsInTheOrderTheyAsked() throws Exception {
+    void manyCallersAskingTogetherGetDistinctSlots() throws Exception {
         try (RateSlots slots = new RateSlots("t-slots-many", 100)) {
-            List<CompletableFuture<Void>> due = new ArrayList<>();
             List<Long> at = Collections.synchronizedList(new ArrayList<>());
+            List<Thread> callers = new ArrayList<>();
             long t0 = System.nanoTime();
-            for (int i = 0; i < 5; i++) {   // asked from one thread, so in this order
-                due.add(slots.slot().thenRun(() -> at.add(System.nanoTime())));
+            for (int i = 0; i < 5; i++) {
+                callers.add(Thread.ofVirtual().start(() -> {
+                    try {
+                        slots.awaitSlot();
+                        at.add(System.nanoTime());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
             }
-            for (CompletableFuture<Void> f : due) f.get(10, TimeUnit.SECONDS);
+            for (Thread t : callers) t.join(10_000);
             assertEquals(5, at.size());
+            List<Long> sorted = new ArrayList<>(at);
+            Collections.sort(sorted);
             for (int i = 1; i < 5; i++) {
-                long gap = TimeUnit.NANOSECONDS.toMillis(at.get(i) - at.get(i - 1));
+                long gap = TimeUnit.NANOSECONDS.toMillis(sorted.get(i) - sorted.get(i - 1));
                 assertTrue(gap >= 80, "slot " + i + " followed the one before after only " + gap + " ms");
             }
-            assertTrue(TimeUnit.NANOSECONDS.toMillis(at.get(4) - t0) >= 380, "five slots need four intervals");
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(sorted.get(4) - t0) >= 380, "five slots need four intervals");
         }
+    }
+
+    /** A caller waits on a message and nothing is attached to it: no continuation, so the wait is the caller's own thread. */
+    @Test
+    void aCloseLetsAWaitingCallerGoAndTheOwnerHoldsNoContinuation() throws Exception {
+        RateSlots slots = new RateSlots("t-slots-close-waiter", 60_000);
+        slots.awaitSlot();   // the first is free
+        Thread waiter = Thread.ofVirtual().start(() -> {
+            try {
+                slots.awaitSlot();   // due in a minute
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        Thread.sleep(200);
+        assertTrue(waiter.isAlive(), "the second caller waits for its slot");
+        assertTrue(waiter.isVirtual());
+        slots.close();
+        waiter.join(2_000);
+        assertTrue(!waiter.isAlive(), "the close let the waiting caller go");
     }
 
     @Test

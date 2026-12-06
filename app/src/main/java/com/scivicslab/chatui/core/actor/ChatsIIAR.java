@@ -46,7 +46,7 @@ public class ChatsIIAR extends IIActorRef<Chats> {
      *
      * @param args {@code {chat, prompt, waiter}}: the conversation's full name, what to ask, and who waits (the job itself, {@code jexl:self})
      */
-    @Action("ask")
+    @Action(value = "ask", orchestrates = true)
     public ActionResult ask(String args) {
         JSONObject a = new JSONObject(args);
         return now("no reply", c -> c.ask(opt(a, "chat"), opt(a, "prompt"), opt(a, "waiter")));
@@ -68,7 +68,7 @@ public class ChatsIIAR extends IIActorRef<Chats> {
      * @param args {@code {chats, prompt, waiter}}: the conversations' full names one per line, what to ask, and who
      *             waits (the job itself, {@code jexl:self})
      */
-    @Action("askAll")
+    @Action(value = "askAll", orchestrates = true)
     public ActionResult askAll(String args) {
         JSONObject a = new JSONObject(args);
         String prompt = opt(a, "prompt");

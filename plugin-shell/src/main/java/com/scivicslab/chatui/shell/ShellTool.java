@@ -102,7 +102,16 @@ public final class ShellTool {
             }
             if (ended) {
                 // The output has ended; the command is ending too.
-                if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                boolean exited;
+                try {
+                    process.onExit().get(timeoutSeconds, TimeUnit.SECONDS);
+                    exited = true;
+                } catch (TimeoutException e) {
+                    exited = false;
+                } catch (ExecutionException e) {
+                    return "error: " + e.getCause().getMessage();
+                }
+                if (!exited) {
                     killWithItsChildren(process);
                     return "error: killed after " + timeoutSeconds + " seconds\n" + read.ask(Output::text);
                 }

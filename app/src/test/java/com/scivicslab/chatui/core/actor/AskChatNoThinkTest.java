@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -68,9 +69,7 @@ class AskChatNoThinkTest {
     }
 
     private static void waitFor(java.util.function.BooleanSupplier condition, String what) throws Exception {
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) Thread.sleep(25);
-        assertTrue(condition.getAsBoolean(), what);
+        Waits.await(15_000, what, condition);
     }
 
     private static String invoke(String name, String... kv) {

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -15,6 +17,7 @@ import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -79,8 +82,7 @@ class AcceptReplyWordingTest {
 
     /** The result of the accept_reply call, as the model reads it in its next prompt. */
     private static String acceptResult(Scripted model, int prompts) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (model.prompts.size() < prompts && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 20_000, () -> model.prompts.size() >= prompts);
         assertTrue(model.prompts.size() >= prompts, "the model read the tool's result: " + model.prompts.size());
         String last = model.prompts.get(prompts - 1);
         Matcher m = Pattern.compile("(ok: [^\\n]*)").matcher(last);
@@ -91,6 +93,8 @@ class AcceptReplyWordingTest {
     @Test
     void acceptReply_onARequestStillOut_saysItWasOpenAndIsNowClosed() throws Exception {
         IIActorSystem system = new IIActorSystem("accept-reply-open");
+        // chat-03 holds its turn until the test ends.
+        CompletableFuture<Void> neverAnswers = new CompletableFuture<>();
         try {
             String[] sent = {null};
             Pattern sentAs = Pattern.compile("as request (\\S+?)[;,]");
@@ -101,16 +105,16 @@ class AcceptReplyWordingTest {
                     p -> "Done."));
             ChatSessionIIAR two = chat(system, "02", model);
             chat(system, "03", new Scripted(List.of(p -> {
-                try { Thread.sleep(30_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                try { neverAnswers.get(30, TimeUnit.SECONDS); } catch (Exception e) { }
                 return "late";
             })));
             say(system, two, "ask chat-03 for the job");
-            long deadline = System.currentTimeMillis() + 10_000;
-            while ((sent[0] == null || two.isBusyDirect()) && System.currentTimeMillis() < deadline) Thread.sleep(20);
+            Waits.until(20, 10_000, () -> sent[0] != null && !two.isBusyDirect());
             say(system, two, "we no longer need chat-03's answer");
 
             assertEquals("ok: request " + sent[0] + " was still open; it is now closed", acceptResult(model, 4));
         } finally {
+            neverAnswers.complete(null);
             system.terminate();
         }
     }

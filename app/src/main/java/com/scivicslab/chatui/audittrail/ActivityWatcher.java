@@ -4,7 +4,6 @@ import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.pojoactor.core.scheduler.Scheduler;
 
 import java.time.Instant;
-import com.scivicslab.pojoactor.core.ManagedThreadPool;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -23,8 +22,8 @@ import java.util.logging.Logger;
  * noticed the answer was stale, on a bare virtual thread, and the answer it produced was kept in a
  * {@code volatile} field — so nothing renewed while nobody was looking.</p>
  *
- * <p>{@link #tick} stays on the mailbox and is cheap. The model calls run on the managed thread
- * pool and come back through the mailbox as {@link #store}, so calls that take a minute never
+ * <p>{@link #tick} stays on the mailbox and is cheap. The model calls run on a virtual thread
+ * of their own and come back through the mailbox as {@link #store}, so calls that take a minute never
  * delay {@link #current}.</p>
  *
  * <p>quarkus-chat-ui holds the same arrangement under its own {@code ActivityWatcher}. The two are
@@ -47,7 +46,6 @@ public class ActivityWatcher {
     private final ActivityWork work;
 
     private ActorRef<ActivityWatcher> self;
-    private ManagedThreadPool pool;
     private Scheduler scheduler;
 
     private ActivityAnswer held = ActivityAnswer.pending();
@@ -63,17 +61,15 @@ public class ActivityWatcher {
     }
 
     /**
-     * Binds this actor's own reference and the pool the model calls run on.
+     * Binds this actor's own reference.
      *
      * <p>Must run before {@link #startWatching}: the schedule is set against {@code self}, and the
-     * model calls are handed to {@code pool}.</p>
+     * model calls run on a virtual thread of their own ({@code tellNow}).</p>
      *
      * @param self this actor's own reference
-     * @param pool the actor system's managed thread pool
      */
-    public void bind(ActorRef<ActivityWatcher> self, ManagedThreadPool pool) {
+    public void bind(ActorRef<ActivityWatcher> self) {
         this.self = self;
-        this.pool = pool;
     }
 
     /** Starts the periodic examination described in the class Javadoc. */
@@ -91,13 +87,13 @@ public class ActivityWatcher {
 
     /**
      * On the mailbox, and cheap: renews the held answer only when it has stood longer than it may,
-     * and hands the work that takes model calls to {@link #pool}.
+     * and hands the work that takes model calls to a virtual thread of its own, which may wait for the model.
      */
     void tick() {
         if (working || !held.isStale(Instant.now())) return;
         working = true;
         ActorRef<ActivityWatcher> me = self;
-        me.tell(w -> {
+        me.tellNow(w -> {
             ActivityAnswer worked;
             try {
                 worked = w.work.compute();
@@ -107,7 +103,7 @@ public class ActivityWatcher {
             }
             ActivityAnswer result = worked;
             me.tell(x -> x.store(result));
-        }, pool);
+        });
     }
 
     /**

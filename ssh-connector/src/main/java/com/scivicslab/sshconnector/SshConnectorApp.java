@@ -59,7 +59,7 @@ public class SshConnectorApp implements QuarkusApplication {
                 System.console() != null);
         LOG.info("starting " + settings.harness() + ": " + String.join(" ", launch.command()));
         Process process = launch.processBuilder().inheritIO().start();
-        int status = process.waitFor();
+        int status = process.onExit().get().exitValue();
         LOG.info(settings.harness() + " ended with " + status);
         proxy.unregister(scope.name());
         return status;

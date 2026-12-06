@@ -3408,6 +3408,11 @@
     var sgPollTimer = null;
     var sgRunSeen = false;        // this view has seen the update run, so its end is announced
     var sgRevisionBefore = 0;
+    // The three screens (design 340, t1127): "topics" -> "steps" -> "candidates". The two entry buttons above are
+    // hidden in the page; their code stays.
+    var sgScreen = "topics";
+    var sgTopic = null;           // the topic the steps and candidates screens show, as the topics screen drew it
+    var sgDrawnRevision = -1;     // the revision the topics screen was drawn from
 
     function sgEl(id) { return document.getElementById(id); }
     function sgActive() {
@@ -3477,6 +3482,9 @@
             if (key !== sgChat) return null;
             sgFrame = res.ok ? res.j : null;
             sgPaintFrame();
+            // On the topics screen the view follows the work frame; on the other two the person's screen is left
+            // alone, and only the stored topic list is replaced (the topics screen draws it again on the way back).
+            if (sgScreen === "topics" && sgFrame && sgFrame.revision !== sgDrawnRevision) sgShowTopics();
             return sgFrame;
         }).catch(function () {
             if (key === sgChat) { sgFrame = null; sgPaintFrame(); }
@@ -3667,6 +3675,107 @@
         });
     }
 
+    // ---- the three screens ----
+    function sgPaintBack() {
+        var back = sgEl("suggest-back-btn");
+        if (!back) return;
+        back.hidden = sgScreen === "topics";
+        back.textContent = sgScreen === "steps" ? "Back to the topics" : "Back to the steps";
+    }
+    function sgBack() {
+        if (sgScreen === "candidates") sgShowSteps(sgTopic);
+        else if (sgScreen === "steps") sgShowTopics();
+    }
+    function sgTopicLine(t) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pp-item pp-topic-row" + (t.status === "done" ? " pp-done" : "");
+        var title = document.createElement("span");
+        title.className = "pp-topic-title";
+        title.textContent = t.title;
+        btn.appendChild(title);
+        var meta = document.createElement("span");
+        meta.className = "pp-topic-meta";
+        var parts = [t.workType, t.status];
+        if (t.stepsTotal > 0) parts.push(t.stepsDone + " of " + t.stepsTotal + " steps done");
+        if (t.delegateSquad) parts.push("\u2192 " + t.delegateSquad);
+        meta.textContent = parts.join(" \u00b7 ");
+        btn.appendChild(meta);
+        if (t.summary) {
+            var sum = document.createElement("span");
+            sum.className = "pp-topic-summary";
+            sum.textContent = t.summary;
+            btn.appendChild(sum);
+        }
+        btn.addEventListener("click", function () { sgShowSteps(t); });
+        return btn;
+    }
+    // Screen 1: the topics of this session. Read from the work frame; no LLM.
+    function sgShowTopics() {
+        ++sgTicket;
+        sgScreen = "topics";
+        sgTopic = null;
+        sgPaintBack();
+        var body = sgEl("suggest-body");
+        body.textContent = "";
+        if (!sgFrame || !sgFrame.revision) {
+            sgDrawnRevision = sgFrame ? sgFrame.revision : -1;
+            sgAdd("pp-status", "No work frame has been recorded yet.");
+            return;
+        }
+        sgDrawnRevision = sgFrame.revision;
+        if (sgFrame.overview) sgAdd("pp-overview", sgFrame.overview);
+        var topics = sgFrame.sessionTopics || [];
+        if (topics.length === 0) { sgAdd("pp-status", "No topics have been recorded for this session yet."); return; }
+        sgAdd("pp-heading", "Topics of this session");
+        topics.forEach(function (t) { body.appendChild(sgTopicLine(t)); });
+    }
+    // Screen 2: the numbered steps of the chosen topic, from the same response as screen 1; no LLM.
+    function sgShowSteps(topic) {
+        ++sgTicket;
+        sgScreen = "steps";
+        sgTopic = topic;
+        sgPaintBack();
+        var body = sgEl("suggest-body");
+        body.textContent = "";
+        sgAdd("pp-heading", "Work steps of \"" + topic.title + "\"");
+        var steps = topic.steps || [];
+        if (steps.length === 0) { sgAdd("pp-status", "No work steps have been recorded for this topic yet."); return; }
+        steps.forEach(function (st, i) {
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "pp-item pp-step-row";
+            var line = document.createElement("span");
+            line.className = "pp-step-line";
+            line.textContent = (i + 1) + ". " + st.title;
+            var pg = document.createElement("span");
+            pg.className = "pp-progress";
+            pg.textContent = "[" + st.progress + "]";
+            line.appendChild(pg);
+            btn.appendChild(line);
+            if (st.note) {
+                var note = document.createElement("span");
+                note.className = "pp-step-note";
+                note.textContent = st.note;
+                btn.appendChild(note);
+            }
+            btn.addEventListener("click", function () { sgShowCandidates(topic, st, i + 1); });
+            body.appendChild(btn);
+        });
+    }
+    // Screen 3: the one LLM call, made when a step is clicked.
+    function sgShowCandidates(topic, step, number) {
+        var mine = ++sgTicket;
+        sgScreen = "candidates";
+        sgPaintBack();
+        sgShow("pp-status", "Writing prompt candidates\u2026");
+        sgRequest("POST", "/suggest-followups", { topicId: topic.topicId, stepSeq: step.seq }).then(function (res) {
+            if (mine !== sgTicket) return;
+            if (!sgUsable(res)) { sgFail((res.j && res.j.message) || "no prompts came back"); return; }
+            sgRenderPrompts(res.j, topic.title + " / " + number + ". " + step.title);
+        }).catch(function (e) { if (mine === sgTicket) sgFail(e.message); });
+    }
+
     // ---- Analyze conversation, and the progress of an update ----
     function sgBusyText(a) {
         if (!a.totalTurns) return "Analyzing…";
@@ -3741,6 +3850,9 @@
             sgChat = key;
             sgMode = null;
             sgFrame = null;
+            sgScreen = "topics";
+            sgTopic = null;
+            sgDrawnRevision = -1;
             ++sgTicket;
             sgEl("suggest-body").textContent = "";
             sgEl("suggest-analyze-status").textContent = "";
@@ -3751,7 +3863,12 @@
         sgEl("suggest-analyze-status").textContent = "";   // an answer of an earlier visit is stale
         sgPaintFrame();
         if (!key) { sgEl("suggest-frame-line").textContent = "No conversation is shown."; return; }
+        sgScreen = "topics";          // opening the view always starts at the topics
+        sgTopic = null;
+        sgDrawnRevision = -1;
+        sgPaintBack();
         sgLoadFrame().then(function (f) {
+            if (!f) sgShowTopics();
             if (f) {
                 sgRevisionBefore = f.revision;
                 sgPaintAnalysis(f);
@@ -3764,6 +3881,7 @@
         var analyze = sgEl("suggest-analyze-btn");
         if (!analyze) return;
         analyze.addEventListener("click", sgAnalyze);
+        sgEl("suggest-back-btn").addEventListener("click", sgBack);
         sgEl("suggest-last-btn").addEventListener("click", sgEnterLast);
         sgEl("suggest-picture-btn").addEventListener("click", function () {
             if (!sgEl("suggest-picture-btn").disabled) sgEnterPicture();

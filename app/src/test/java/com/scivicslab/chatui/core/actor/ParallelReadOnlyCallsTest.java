@@ -4,6 +4,7 @@ import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.plugin.ConversationTool;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -36,12 +36,12 @@ class ParallelReadOnlyCallsTest {
     private static final class SlowTool implements ConversationTool {
         private final String name;
         private final long millis;
-        private final CountDownLatch hold;
+        private final CompletableFuture<Void> hold;
         final AtomicInteger now;
         final AtomicInteger most;
         final List<String> ended;
 
-        SlowTool(String name, long millis, CountDownLatch hold, AtomicInteger now, AtomicInteger most, List<String> ended) {
+        SlowTool(String name, long millis, CompletableFuture<Void> hold, AtomicInteger now, AtomicInteger most, List<String> ended) {
             this.name = name;
             this.millis = millis;
             this.hold = hold;
@@ -58,10 +58,12 @@ class ParallelReadOnlyCallsTest {
             String q = new org.json.JSONObject(argumentsJson).getString("q");
             most.accumulateAndGet(now.incrementAndGet(), Math::max);
             try {
-                if (hold != null) hold.await(30, TimeUnit.SECONDS);
-                else Thread.sleep(millis);
+                if (hold != null) hold.get(30, TimeUnit.SECONDS);
+                else Waits.pause(millis);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                // the hold ended abnormally; the call ends as an expired hold did
             } finally {
                 now.decrementAndGet();
             }
@@ -143,7 +145,7 @@ class ParallelReadOnlyCallsTest {
         final AtomicInteger most = new AtomicInteger();
         final List<String> ended = new CopyOnWriteArrayList<>();
         SlowTool tool(String name, long millis) { return new SlowTool(name, millis, null, now, most, ended); }
-        SlowTool held(String name, CountDownLatch hold) { return new SlowTool(name, 0, hold, now, most, ended); }
+        SlowTool held(String name, CompletableFuture<Void> hold) { return new SlowTool(name, 0, hold, now, most, ended); }
     }
 
     @Test
@@ -231,13 +233,13 @@ class ParallelReadOnlyCallsTest {
     @Test
     void aCancelEndsTheTurnWithinASecondWhileTheCallsAreRunning() throws Exception {
         Probe probe = new Probe();
-        CountDownLatch hold = new CountDownLatch(1);
+        CompletableFuture<Void> hold = new CompletableFuture<>();
         CallingProvider provider = new CallingProvider(List.of(
                 new Call("fetch", "a"), new Call("fetch", "b"), new Call("fetch", "c"), new Call("fetch", "d")));
         ChatSessionIIAR iiar = session(provider, List.of(probe.held("fetch", hold)));
         try {
             CompletableFuture<TurnReply> done = startTurn(iiar, new CopyOnWriteArrayList<>());
-            for (int i = 0; i < 100 && probe.now.get() < 4; i++) Thread.sleep(50);
+            Waits.await(5_000, "four calls are running", () -> probe.now.get() >= 4);
             assertEquals(4, probe.now.get(), "four calls are running");
 
             long cancelledAt = System.nanoTime();
@@ -248,7 +250,7 @@ class ParallelReadOnlyCallsTest {
             assertTrue(seconds < 1.0, "the turn ended " + seconds + " s after the cancel");
             assertEquals(1, provider.modelRequests.get(), "no model request after the cancel");
         } finally {
-            hold.countDown();
+            hold.complete(null);
             iiar.close();
         }
     }

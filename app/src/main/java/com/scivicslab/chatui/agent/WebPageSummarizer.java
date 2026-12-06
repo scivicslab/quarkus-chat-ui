@@ -6,6 +6,8 @@ import com.scivicslab.chatui.kernel.BlockingJob;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -95,10 +97,23 @@ public final class WebPageSummarizer {
             if (inTurn == null) return observation;   // the turn was cancelled already
             for (String block : blocks) {
                 BlockingJob<String> job = BlockingJob.start("web-page-summary", () -> summarizeBlock(block, scope), scope::cancel);
-                job.result().whenComplete((summary, failure) -> {
-                    if (failure != null) scope.cancel();
-                });
                 summarised.add(job);
+            }
+            // Wait for whichever page ends first, and cancel the rest when one has failed: the answers are thrown away then,
+            // so the slower pages are not waited for. This virtual thread waits; nothing is attached to the jobs' futures.
+            List<BlockingJob<String>> pending = new ArrayList<>(summarised);
+            while (!pending.isEmpty()) {
+                try {
+                    CompletableFuture.anyOf(pending.stream().map(BlockingJob::result).toArray(CompletableFuture[]::new)).get();
+                } catch (ExecutionException ignoredHere) {
+                    // the first to end failed; the loop below sees it
+                }
+                for (java.util.Iterator<BlockingJob<String>> it = pending.iterator(); it.hasNext(); ) {
+                    CompletableFuture<String> r = it.next().result();
+                    if (!r.isDone()) continue;
+                    if (r.isCompletedExceptionally()) scope.cancel();
+                    it.remove();
+                }
             }
             StringBuilder out = new StringBuilder();
             for (BlockingJob<String> job : summarised) {

@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
+import com.scivicslab.chatui.testing.Waits;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CommandWhileBusyTest {
 
     private static final class SlashProvider implements LlmProvider {
-        final CountDownLatch turnStarted = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> turnStarted = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         @Override public String id() { return "fake"; }
         @Override public String displayName() { return "Fake"; }
@@ -38,8 +40,8 @@ class CommandWhileBusyTest {
 
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-            turnStarted.countDown();
-            try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            turnStarted.complete(null);
+            try { release.get(5, TimeUnit.SECONDS); } catch (Exception ignored) { }
             emitter.accept(ChatEvent.delta("done"));
             emitter.accept(ChatEvent.result(null, 0, 0));
         }
@@ -57,7 +59,7 @@ class CommandWhileBusyTest {
         queueRef.tellNow(q -> q.setSelf(queueRef)).join();
 
         queueRef.tellNow(q -> q.enqueue("long question", null, "queue", e -> {}, iiar.asChatSessionRef(), "human")).join();
-        assertTrue(provider.turnStarted.await(2, TimeUnit.SECONDS), "the turn must be running");
+        Waits.join(provider.turnStarted, 2_000, "the turn must be running");
         assertTrue(iiar.isBusyDirect());
 
         long t0 = System.nanoTime();
@@ -65,7 +67,7 @@ class CommandWhileBusyTest {
         boolean prompt = iiar.isCommandDirect("compact");
         long ms = (System.nanoTime() - t0) / 1_000_000;
 
-        provider.release.countDown();
+        provider.release.complete(null);
         assertTrue(command, "a slash line is a command even while the turn runs");
         assertFalse(prompt, "an ordinary line is not");
         assertTrue(ms < 500, "answered at once, not after the turn (" + ms + " ms)");

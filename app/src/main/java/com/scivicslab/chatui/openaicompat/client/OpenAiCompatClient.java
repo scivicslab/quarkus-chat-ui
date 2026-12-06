@@ -8,7 +8,6 @@ import com.scivicslab.chatui.openaicompat.ToolDefinition;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.util.concurrent.CompletableFuture;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -18,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
 
 /**
  * Stateless HTTP client for OpenAI-compatible LLM APIs (vLLM, Ollama, NemoClaw, etc.).
@@ -217,10 +215,8 @@ public class OpenAiCompatClient {
                                                  List<ToolDefinition> tools,
                                                  java.util.function.Consumer<String> requestBodyListener,
                                                  CancelScope scope) {
-        CompletableFuture<Void> stop = new CompletableFuture<>();
-        CancelScope.Registration registration = scope.register(() -> stop.complete(null));
-        if (registration == null) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
-        CompletableFuture<HttpResponse<String>> call = null;
+        HttpExchange exchange = HttpExchange.begin(scope);
+        if (exchange == null) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
         try {
             String requestBody = buildRequestBody(model, messages, noThink, maxTokens, false, tools,
                     learned.ask(l -> l.temperature));
@@ -231,24 +227,20 @@ public class OpenAiCompatClient {
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .timeout(Duration.ofMinutes(5))
                     .build();
-            call = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-            CompletableFuture<HttpResponse<String>> sent = call;
-            stop.thenRun(() -> sent.cancel(true));
-            HttpResponse<String> response = call.get();
+            HttpResponse<String> response = exchange.send(httpClient, request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 return new NonStreamingResponse(null, List.of(), "error:" + response.statusCode());
             }
             return parseNonStreamingResponse(response.body());
         } catch (InterruptedException e) {
-            if (call != null) call.cancel(true);   // the request must not stay open behind an interrupted caller
             Thread.currentThread().interrupt();
             return new NonStreamingResponse("Cancelled", List.of(), "error:interrupted");
         } catch (Exception e) {
-            if (stop.isDone()) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
+            if (exchange.stopped()) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
             logger.warning("Non-streaming request failed: " + e.getMessage());
             return new NonStreamingResponse("Error: " + e.getMessage(), List.of(), "error:exception");
         } finally {
-            registration.close();
+            exchange.close();
         }
     }
 
@@ -324,10 +316,9 @@ public class OpenAiCompatClient {
                              java.util.function.Consumer<String> requestBodyListener, boolean noToolCalls,
                              CancelScope scope, String prefill) {
         long startTime = System.currentTimeMillis();
-        // What the turn's cancel completes; the request is ended from it, wherever the request is.
-        CompletableFuture<Void> stop = new CompletableFuture<>();
-        CancelScope.Registration registration = scope.register(() -> stop.complete(null));
-        if (registration == null) {
+        // What the turn's cancel stops; the request is ended from it, wherever the request is.
+        HttpExchange exchange = HttpExchange.begin(scope);
+        if (exchange == null) {
             callback.onError("Request cancelled");
             return null;
         }
@@ -335,20 +326,16 @@ public class OpenAiCompatClient {
             String requestBody = buildRequestBody(model, history, noThink, maxTokens, true,
                     tools, learned.ask(l -> l.temperature), noToolCalls, prefill);
             if (requestBodyListener != null) requestBodyListener.accept(requestBody);
-            HttpResponse<Stream<String>> response = sendWithRetry(requestBody, stop);
+            int status = sendWithRetry(requestBody, exchange);
 
-            if (response.statusCode() == 400) {
-                StringBuilder errorBody = new StringBuilder();
-                response.body().forEach(errorBody::append);
-                String errorStr = errorBody.toString();
+            if (status == 400) {
+                String errorStr = exchange.drainBody();
                 if (isContextLengthError(errorStr)) throw new ContextLengthExceededException(errorStr);
                 callback.onError("HTTP 400: " + errorStr);
                 return null;
             }
-            if (response.statusCode() != 200) {
-                StringBuilder errorBody = new StringBuilder();
-                response.body().forEach(errorBody::append);
-                callback.onError("HTTP " + response.statusCode() + ": " + errorBody);
+            if (status != 200) {
+                callback.onError("HTTP " + status + ": " + exchange.drainBody());
                 return null;
             }
 
@@ -357,10 +344,9 @@ public class OpenAiCompatClient {
             boolean interrupted = false;
             String finishReason = null;
             TokenUsage usage = null;
-            var iterator = response.body().iterator();
-            while (hasNextLine(iterator, stop)) {
-                if (stop.isDone()) { interrupted = true; break; }
-                String line = iterator.next();
+            String line;
+            while ((line = exchange.nextLine()) != null) {
+                if (exchange.stopped()) { interrupted = true; break; }
                 TokenUsage chunkUsage = parseSseUsage(line);
                 if (chunkUsage != null) usage = chunkUsage;
                 SseDelta delta = parseSseDelta(line);
@@ -382,7 +368,7 @@ public class OpenAiCompatClient {
                 if (delta.finishReason() != null) finishReason = delta.finishReason();
             }
             // A stream closed by a cancel can end as a stream that simply has no more lines.
-            if (interrupted || stop.isDone()) { callback.onError("Request cancelled"); return null; }
+            if (interrupted || exchange.stopped()) { callback.onError("Request cancelled"); return null; }
             if (!toolCalls.isEmpty()) callback.onToolCalls(toolCalls.calls());
             if (usage != null) callback.onUsage(usage);
             callback.onComplete(System.currentTimeMillis() - startTime, finishReason);
@@ -393,7 +379,7 @@ public class OpenAiCompatClient {
             callback.onError("Request cancelled");
             return null;
         } catch (java.io.UncheckedIOException e) {
-            if (stop.isDone()) {
+            if (exchange.stopped()) {
                 callback.onError("Request cancelled");
                 return null;
             }
@@ -409,7 +395,7 @@ public class OpenAiCompatClient {
         } catch (ContextLengthExceededException e) {
             throw e;
         } catch (Exception e) {
-            if (stop.isDone()) {
+            if (exchange.stopped()) {
                 callback.onError("Request cancelled");
                 return null;
             }
@@ -419,26 +405,16 @@ public class OpenAiCompatClient {
             callback.onError("Error (" + baseUrl + "): " + detail);
             return null;
         } finally {
-            registration.close();
-        }
-    }
-
-    /** Whether the stream has another line; a stream closed by a cancel has none. */
-    private static boolean hasNextLine(java.util.Iterator<String> iterator, CompletableFuture<Void> stop) {
-        try {
-            return iterator.hasNext();
-        } catch (java.io.UncheckedIOException | IllegalStateException e) {
-            if (stop.isDone()) return false;
-            throw e;
+            exchange.close();
         }
     }
 
     /**
-     * Sends the request and waits for its response headers, ending the request when {@code stop} completes: while it
+     * Sends the request and waits for its response headers, ending the request when the exchange is stopped: while it
      * waits, the request is cancelled (the connection closes); once the response is there, its body stream is closed,
      * which cancels the rest of the transfer and closes the connection.
      */
-    private HttpResponse<Stream<String>> sendWithRetry(String requestBody, CompletableFuture<Void> stop)
+    private int sendWithRetry(String requestBody, HttpExchange exchange)
             throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/v1/chat/completions"))
@@ -446,39 +422,15 @@ public class OpenAiCompatClient {
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
         try {
-            return sendOnce(httpClient, request, stop);
+            return exchange.sendLines(httpClient, request);
         } catch (IOException e) {
             String msg = e.getMessage();
-            if (!stop.isDone() && msg != null && (msg.contains("Connection reset") || msg.contains("received no bytes"))) {
+            if (!exchange.stopped() && msg != null && (msg.contains("Connection reset") || msg.contains("received no bytes"))) {
                 logger.info("Connection reset, retrying");
-                return sendOnce(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                        .executor(HttpCallbacks.POOL).build(), request, stop);
+                return exchange.sendLines(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                        .executor(HttpCallbacks.POOL).build(), request);
             }
             throw e;
-        }
-    }
-
-    private static HttpResponse<Stream<String>> sendOnce(HttpClient client, HttpRequest request,
-                                                         CompletableFuture<Void> stop)
-            throws IOException, InterruptedException {
-        CompletableFuture<HttpResponse<Stream<String>>> call =
-                client.sendAsync(request, HttpResponse.BodyHandlers.ofLines());
-        stop.thenRun(() -> {
-            call.cancel(true);
-            call.thenAccept(response -> response.body().close());
-        });
-        try {
-            return call.get();
-        } catch (InterruptedException e) {
-            // A shutdown or a timeout interrupts the waiting thread: the request must not stay open behind it, and a
-            // response that arrives meanwhile is closed (the JDK's own send() did this).
-            call.cancel(true);
-            call.thenAccept(response -> response.body().close());
-            throw e;
-        } catch (java.util.concurrent.ExecutionException e) {
-            if (e.getCause() instanceof IOException io) throw io;
-            if (e.getCause() instanceof RuntimeException re) throw re;
-            throw new IOException(e.getCause());
         }
     }
 

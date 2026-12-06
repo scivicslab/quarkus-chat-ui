@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import com.scivicslab.chatui.agent.AskChatTool;
@@ -13,6 +15,7 @@ import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -33,7 +36,7 @@ class AutomaticReplyDecisionTest {
     private static final class CapturingIoLog extends IoLogStore {
         record Rec(String label, String content) {}
         final List<Rec> records = new CopyOnWriteArrayList<>();
-        @Override public synchronized long ensureSession(String conversationSquadId) { return 5L; }
+        @Override public long ensureSession(String conversationSquadId) { return 5L; }
         @Override public void record(long sessionId, String node, String label, String content) {
             records.add(new Rec(label, content));
         }
@@ -91,22 +94,24 @@ class AutomaticReplyDecisionTest {
      */
     private static List<String> decisionsAfter(Scripted model, Consumer<IIActorSystem> deliver) throws Exception {
         IIActorSystem system = new IIActorSystem("automatic-reply-decision");
+        // chat-03 holds its turn until the test ends.
+        CompletableFuture<Void> neverAnswers = new CompletableFuture<>();
         try {
             CapturingIoLog log = new CapturingIoLog();
             ChatSessionIIAR two = chat(system, "02", model, log);
             // chat-03 never answers within the test, so chat-02 has exactly one turn to decide in.
             chat(system, "03", new Scripted("unused") {
                 @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
-                    try { Thread.sleep(30_000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                    try { neverAnswers.get(30, TimeUnit.SECONDS); } catch (Exception ignored) { }
                 }
             }, null);
             deliver.accept(system);
-            long deadline = System.currentTimeMillis() + 20_000;
-            while ((model.prompts.isEmpty() || two.isBusyDirect()) && System.currentTimeMillis() < deadline) Thread.sleep(50);
-            Thread.sleep(300);
+            Waits.until(50, 20_000, () -> !model.prompts.isEmpty() && !two.isBusyDirect());
+            Waits.pause(300);
             assertTrue(!model.prompts.isEmpty() && !two.isBusyDirect(), "chat-02's turn ended");
             return log.decisions();
         } finally {
+            neverAnswers.complete(null);
             system.terminate();
         }
     }

@@ -1,12 +1,12 @@
 package com.scivicslab.chatui.logging;
 
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ActorSystem;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,22 +49,22 @@ class RecentRingTest {
     @Test
     void manyWritersAndReadersLoseNothingBelowTheCapacity() throws Exception {
         RecentRing<Integer> ring = new RecentRing<>("t-ring-many", 10_000);
-        ExecutorService threads = Executors.newFixedThreadPool(8);   // test only: callers from outside the actors
+        ActorSystem callers = new ActorSystem("ring-callers", 2);   // test only: callers from outside the ring's actor
         try {
-            List<Future<?>> done = new java.util.ArrayList<>();
+            List<CompletableFuture<Void>> done = new java.util.ArrayList<>();
             for (int t = 0; t < 8; t++) {
-                done.add(threads.submit(() -> {
+                ActorRef<Object> caller = callers.actorOf("caller-" + t, new Object());
+                done.add(caller.tell(o -> {
                     for (int i = 0; i < 500; i++) {
                         ring.add(i);
                         if (i % 50 == 0) ring.recent(10);
                     }
-                    return null;
                 }));
             }
-            for (Future<?> f : done) f.get(30, TimeUnit.SECONDS);
+            for (CompletableFuture<Void> f : done) Waits.join(f, 30_000, "a writer finishing");
             assertEquals(4000, ring.count());
         } finally {
-            threads.shutdownNow();
+            callers.terminate();
             ring.close();
         }
     }

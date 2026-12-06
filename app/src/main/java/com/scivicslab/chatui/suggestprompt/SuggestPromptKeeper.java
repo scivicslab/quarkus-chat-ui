@@ -177,14 +177,22 @@ public class SuggestPromptKeeper {
     /**
      * The person pressed {@code Analyze conversation}: one update without waiting for the interval, under the same
      * rules as the interval's (nothing while a call is out, nothing when no turn has finished since
-     * {@code digested_turn}). It answers at once and does not wait for the LLM.
+     * {@code digested_turn}). A frame with no topic row at all (a dropped topic counts as one) is read again from the
+     * first turn. It answers at once and does not wait for the LLM.
      */
     public Analysis analyzeNow() {
         if (calling) return new Analysis(Analysis.Kind.ALREADY_RUNNING, 0);
         try {
             if (frame == null) restore();
             if (frame == null) return new Analysis(Analysis.Kind.NOTHING_NEW, 0);
-            int unread = turns.finishedTurn() - frame.digestedTurn();
+            int finished = turns.finishedTurn();
+            if (frame.topics().isEmpty() && frame.digestedTurn() > 0 && finished > 0) {
+                // A frame that learned nothing is read again from the first turn. Only the button does this: the interval's
+                // update and a catch-up go on from the mark. The mark is saved with the first reply.
+                frame = new SuggestFrame(frame.squad(), frame.epoch(), frame.overview(), 0, frame.revision(),
+                        frame.updatedAt(), frame.topics());
+            }
+            int unread = finished - frame.digestedTurn();
             if (unread <= 0) return new Analysis(Analysis.Kind.NOTHING_NEW, 0);
             bringUpToDate();
             return new Analysis(Analysis.Kind.STARTED, unread);

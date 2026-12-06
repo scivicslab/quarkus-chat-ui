@@ -56,6 +56,9 @@ class ConcurrencyPrimitiveRatchetTest {
                     + "|PriorityBlockingQueue|SynchronousQueue|LinkedTransferQueue|BlockingQueue|BlockingDeque"
                     + "|ReentrantLock|ReentrantReadWriteLock|StampedLock|ReadWriteLock|Lock|Condition|Semaphore"
                     + "|CountDownLatch|CyclicBarrier|Phaser|Exchanger)\\b"),
+            "continuation", Pattern.compile("\\.\\s*(whenComplete|thenAccept|thenAcceptBoth|thenApply|thenCompose|thenCombine|thenRun)\\s*\\("
+                    // handle((value, failure) -> ...) is a continuation too; a lone handle(a, b) call of another API is not
+                    + "|\\.\\s*handle\\s*\\(\\s*\\(\\s*\\w+\\s*,\\s*\\w+\\s*\\)\\s*->"),
             "sleep", Pattern.compile("\\bThread\\s*\\.\\s*sleep\\b|\\bTimeUnit\\s*\\.\\s*\\w+\\s*\\.\\s*sleep\\b")));
 
     /** The names of the calls that run on the common pool when they get no executor argument. */

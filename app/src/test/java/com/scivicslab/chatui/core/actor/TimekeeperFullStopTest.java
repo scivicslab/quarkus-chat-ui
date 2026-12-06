@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import com.scivicslab.chatui.core.iolog.IoLogStore;
@@ -16,6 +17,7 @@ import com.scivicslab.chatui.core.iolog.SessionEntries;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -103,15 +105,17 @@ class TimekeeperFullStopTest {
     }
 
     private static void settle(Squad squad) throws Exception {
-        long deadline = System.currentTimeMillis() + 20_000;
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(100);
+        AtomicInteger idleChecks = new AtomicInteger();
+        Boolean settled = Waits.answer(100, 20_000, () -> {
             boolean queued = !squad.queue().ask(PromptQueue::snapshot).get(5, TimeUnit.SECONDS).isEmpty();
-            if (!queued && !squad.chat().isBusyDirect()) {
-                Thread.sleep(200);
-                if (!squad.chat().isBusyDirect()) return;
+            if (queued || squad.chat().isBusyDirect()) {
+                idleChecks.set(0);
+                return null;
             }
-        }
+            // idle for three checks in a row (about 200 ms), as a turn that ends may start the next at once
+            return idleChecks.incrementAndGet() >= 3 ? Boolean.TRUE : null;
+        });
+        if (settled != null) return;
         throw new AssertionError("the conversation did not settle");
     }
 
@@ -225,8 +229,7 @@ class TimekeeperFullStopTest {
         ChatUiActorSystem.ChatDeletion outcome = system.deleteChat("project1", "02");
         assertEquals(ChatUiActorSystem.ChatDeletion.Kind.DELETED, outcome.kind(), outcome.reason());
 
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (one.outstandingChildrenDirect().size() > 1 && System.currentTimeMillis() < deadline) Thread.sleep(50);
+        Waits.until(50, 10_000, () -> one.outstandingChildrenDirect().size() <= 1);
         assertEquals(List.of("project1/chat-01:s46:t2482:r2"), one.outstandingChildrenDirect().stream()
                 .map(OpenRequests.Outstanding::requestId).toList(),
                 "the request to the deleted chat-02 is closed; the one to chat-03 stays");

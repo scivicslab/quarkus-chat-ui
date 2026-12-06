@@ -1,11 +1,15 @@
 package com.scivicslab.chatui.audittrail;
 
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ActorSystem;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -89,10 +93,18 @@ class StallDiagnosticsTest {
 
     @Test
     void jvmDumperWritesARealThreadDumpIncludingVirtualThreads() throws Exception {
-        Thread parked = Thread.ofVirtual().name("stall-test-virtual").start(() -> {
-            try { Thread.sleep(60_000); } catch (InterruptedException ignored) { }
+        // A virtual thread parked inside an actor message: the message names its thread and waits for the release.
+        ActorSystem system = new ActorSystem("stall-test-system");
+        CompletableFuture<Void> parked = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        ActorRef<Object> holder = system.actorOf("stall-test-holder", new Object());
+        holder.tell(o -> {
+            Thread.currentThread().setName("stall-test-virtual");
+            parked.complete(null);
+            release.join();
         });
         try {
+            Waits.join(parked, 5_000, "the actor message is parked");
             StallDiagnostics d = new StallDiagnostics(dir.resolve("real"), 300_000L, clock::get,
                     file -> {
                         var bean = java.lang.management.ManagementFactory
@@ -107,7 +119,8 @@ class StallDiagnosticsTest {
             assertTrue(json.contains("threadDump"), "not a JVM thread dump");
             assertTrue(json.contains("stall-test-virtual"), "virtual threads are not listed");
         } finally {
-            parked.interrupt();
+            release.complete(null);
+            system.terminate();
         }
     }
 }

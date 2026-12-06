@@ -1,6 +1,5 @@
 package com.scivicslab.chatui.audittrail;
 
-import com.scivicslab.chatui.kernel.BlockingJob;
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.actor.ChatSession;
 import com.scivicslab.chatui.core.actor.ChatSessionIIAR;
@@ -268,10 +267,12 @@ public class ChatResource {
                                      Map<String, Object> body) {
         // The big-picture entry names the topic (and step) and the fixed question chosen.
         if (body != null && body.get("topicId") instanceof Number topic) {
-            if (!(body.get("questionText") instanceof String fixed) || fixed.isBlank()) {
-                return Response.status(400).entity(Map.of("type", "error", "message", "questionText is required")).build();
-            }
             Integer step = body.get("stepSeq") instanceof Number n ? n.intValue() : null;
+            // With no questionText the person chose the step only (the three screens), and the step is required.
+            String fixed = body.get("questionText") instanceof String f && !f.isBlank() ? f : null;
+            if (fixed == null && step == null) {
+                return Response.status(400).entity(Map.of("type", "error", "message", "questionText or stepSeq is required")).build();
+            }
             ChatUiActorSystem.PromptSuggestions p = actorSystem.suggestFollowupsOnFrame(projectId, chatId, topic.intValue(), step, fixed);
             if (p.kind() != ChatUiActorSystem.PromptSuggestions.Kind.DONE) return suggestionError(p);
             return Response.ok(Map.of("prompts", p.prompts(), "head", "",
@@ -417,26 +418,18 @@ public class ChatResource {
         if (text.isBlank()) {
             return Multi.createFrom().item(translationEvent(Map.of("type", "error", "message", "text is required")));
         }
-        // The translation blocks on the model, so it is one BlockingJob (an actor of its own): the emitter callback
-        // returns at once, and the job ends the stream when the work ends.
-        return Multi.createFrom().<String>emitter(emitter -> BlockingJob.start("translate-stream", () -> {
-            try {
-                ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
-                        piece -> emitter.emit(translationEvent(Map.of("type", "delta", "content", piece))));
-                if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
-                    emitter.emit(translationEvent(Map.of("type", "done", "translation", t.text(),
-                            "model", t.model() == null ? "" : t.model())));
-                } else {
-                    emitter.emit(translationEvent(Map.of("type", "error", "message", t.reason())));
-                }
-            } catch (RuntimeException e) {
-                LOG.warning("Streaming translation failed: " + e.getMessage());
-                emitter.emit(translationEvent(Map.of("type", "error", "message", String.valueOf(e.getMessage()))));
-            } finally {
-                emitter.complete();
+        // The translation blocks on the model, so it runs on a virtual thread; its elements reach the stream
+        // as messages to a feed actor (PooledStream), which is the only writer of the stream.
+        return PooledStream.of(send -> {
+            ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
+                    piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
+            if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {
+                send.accept(translationEvent(Map.of("type", "done", "translation", t.text(),
+                        "model", t.model() == null ? "" : t.model())));
+            } else {
+                send.accept(translationEvent(Map.of("type", "error", "message", t.reason())));
             }
-            return null;
-        }, null));
+        }, failure -> translationEvent(Map.of("type", "error", "message", String.valueOf(failure.getMessage()))));
     }
 
     /**
@@ -583,11 +576,12 @@ public class ChatResource {
     @Path("/{projectId}/chats/{chatId}/chat/stream")
     @Produces(MediaType.SERVER_SENT_EVENTS)
     @RestSseElementType(MediaType.TEXT_PLAIN)
-    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId) {
+    public Multi<String> stream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId,
+                                @QueryParam("after") Long after) {
         requireChat(projectId, chatId);
         ActorRef<SseConnection> sseRef = actorSystem.getSseConnection(projectId, chatId);
         try {
-            return sseRef.ask(SseConnection::openStream).get(5, TimeUnit.SECONDS);
+            return sseRef.ask(c -> c.openStream(after)).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             LOG.warning("Failed to open SSE stream for ConversationSquad " + chatId + ": " + e.getMessage());
             return Multi.createFrom().empty();
@@ -688,7 +682,7 @@ public class ChatResource {
         try {
             // A command of the CLI such as /compact is answered when the CLI has finished it, which
             // takes as long as summarising the conversation does; this program's own commands
-            // answer at once.
+            // answer at once. The wait is on a virtual thread of the request.
             return chatSessionIIAR.ask(a -> ((ChatSession) a).handleCommand(text)).get(10, TimeUnit.MINUTES);
         } catch (Exception e) {
             LOG.log(java.util.logging.Level.WARNING, "Command '" + text + "' failed", e);

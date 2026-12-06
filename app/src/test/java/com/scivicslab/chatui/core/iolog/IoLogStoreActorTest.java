@@ -1,5 +1,8 @@
 package com.scivicslab.chatui.core.iolog;
 
+import com.scivicslab.chatui.testing.Waits;
+import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.ActorSystem;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -12,10 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -109,24 +109,21 @@ class IoLogStoreActorTest {
     @Test
     void manyThreadsOpeningTheSameSessionGetOneSession(@TempDir Path dir) throws Exception {
         IoLogStore log = open(dir, "once");
-        ExecutorService threads = Executors.newFixedThreadPool(8);   // test only: callers from outside the actors
+        ActorSystem callers = new ActorSystem("iolog-callers", 2);   // test only: callers from outside the store's actors
         try {
             Set<Long> ids = ConcurrentHashMap.newKeySet();
-            CountDownLatch go = new CountDownLatch(1);
-            List<java.util.concurrent.Future<?>> done = new ArrayList<>();
+            List<CompletableFuture<Void>> done = new ArrayList<>();
             for (int t = 0; t < 8; t++) {
-                done.add(threads.submit(() -> {
-                    go.await();
+                ActorRef<Object> caller = callers.actorOf("caller-" + t, new Object());
+                done.add(caller.tell(o -> {
                     for (int i = 0; i < 20; i++) ids.add(log.ensureSession("project1/chat-01"));
-                    return null;
                 }));
             }
-            go.countDown();
-            for (var f : done) f.get(30, TimeUnit.SECONDS);
+            for (var f : done) Waits.join(f, 30_000, "a caller opening the session");
             assertEquals(1, ids.size(), "one message at a time: the session is opened once, not once per caller");
             assertEquals(1, log.store().listSessions(10).size());
         } finally {
-            threads.shutdownNow();
+            callers.terminate();
             log.close();
         }
     }

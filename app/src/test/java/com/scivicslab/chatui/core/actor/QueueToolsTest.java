@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.agent.QueueTools;
 import com.scivicslab.chatui.core.provider.LlmProvider;
@@ -14,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -29,6 +30,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class QueueToolsTest {
 
+    /** Permits held by an actor: a taker is handed a future that completes when a permit is there. */
+    private static final class Permits {
+        /** What the actor holds; touched only by its messages. */
+        private static final class Held {
+            private int free;
+            private final java.util.ArrayDeque<CompletableFuture<Void>> takers = new java.util.ArrayDeque<>();
+
+            CompletableFuture<Void> take() {
+                if (free > 0) {
+                    free--;
+                    return CompletableFuture.completedFuture(null);
+                }
+                CompletableFuture<Void> taker = new CompletableFuture<>();
+                takers.add(taker);
+                return taker;
+            }
+
+            void give() {
+                CompletableFuture<Void> taker = takers.poll();
+                if (taker != null) taker.complete(null);
+                else free++;
+            }
+        }
+
+        private final ActorRef<Held> held = new ActorRef<>("permits", new Held());
+
+        void release() { held.tell(Held::give); }
+
+        /** Waits for a permit; goes on without one when the time is up. */
+        void acquire(long timeout, TimeUnit unit) {
+            try {
+                held.ask(Held::take).thenCompose(f -> f).get(timeout, unit);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                // no permit came; go on as a timed-out wait did
+            }
+        }
+    }
+
     /**
      * Says one scripted thing per prompt. When {@code hold} is set, every prompt waits for one permit of {@link #go},
      * so that the conversation stays busy and later prompts wait.
@@ -37,9 +78,9 @@ class QueueToolsTest {
         final List<String> prompts = new CopyOnWriteArrayList<>();
         final List<String> replies;
         final boolean hold;
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
-        final java.util.concurrent.Semaphore go = new java.util.concurrent.Semaphore(0);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
+        final Permits go = new Permits();
 
         Fake(boolean hold, String... replies) {
             this.hold = hold;
@@ -57,16 +98,16 @@ class QueueToolsTest {
         @Override public void cancel() {
             cancelCalls.incrementAndGet();
             cancelled = true;
-            release.countDown();
+            release.complete(null);
         }
 
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
             if (hold) {
-                started.countDown();
+                started.complete(null);
                 // Every prompt of a holding fake waits for one permit, so that a test sees which one started.
-                try { go.tryAcquire(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                go.acquire(10, TimeUnit.SECONDS);
             }
             if (cancelled) return;
             emitter.accept(ChatEvent.delta(replies.get(Math.min(prompts.size() - 1, replies.size() - 1))));
@@ -97,7 +138,7 @@ class QueueToolsTest {
     private static void startRunning(Squad squad, Fake provider, String text) throws Exception {
         squad.queue().tellNow(q -> q.enqueue(text, null, "queue", e -> { }, squad.chat().asChatSessionRef(),
                 "human")).join();
-        assertTrue(provider.started.await(10, TimeUnit.SECONDS), "the running prompt did not start");
+        Waits.join(provider.started, 10000, "the running prompt did not start");
     }
 
     private static List<String> waiting(Squad squad) {
@@ -106,9 +147,7 @@ class QueueToolsTest {
     }
 
     private static void waitFor(java.util.function.BooleanSupplier condition, String what) throws Exception {
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) Thread.sleep(25);
-        assertTrue(condition.getAsBoolean(), what);
+        Waits.await(15_000, what, condition);
     }
 
     private static String invoke(String name, String... kv) {
@@ -209,7 +248,7 @@ class QueueToolsTest {
     void removingAMessageNobodyAskedForTellsNoOne() throws Exception {
         Scene s = scene("queue-tools-remove-human");
         assertTrue(QueueTools.remove(s.system(), "project1", "02", "2").startsWith("removed"));
-        Thread.sleep(300);
+        Waits.pause(300);
         assertEquals(List.of(), s.asker().prompts);
         assertEquals(List.of(4L, 3L), entryIds(s.two()));
     }

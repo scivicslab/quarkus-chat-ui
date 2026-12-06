@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ToolCallingProviderTest {
 
     HttpServer server;
-    final List<JSONObject> bodies = new ArrayList<>();
+    final List<JSONObject> bodies = new CopyOnWriteArrayList<>();
     final Deque<String> replies = new ConcurrentLinkedDeque<>();
 
     static String toolCallReply(String id, String name, String arguments) {
@@ -55,9 +56,7 @@ class ToolCallingProviderTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/models", ex -> send(ex, "{\"data\":[{\"id\":\"m\",\"max_model_len\":32768}]}", "application/json"));
         server.createContext("/v1/chat/completions", ex -> {
-            synchronized (bodies) {
-                bodies.add(new JSONObject(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
-            }
+            bodies.add(new JSONObject(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
             send(ex, replies.pollFirst(), "text/event-stream");
         });
         server.start();

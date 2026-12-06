@@ -85,7 +85,11 @@ final class CodexModelCatalog {
         } finally {
             exchange.cancel();
             process.destroy();
-            if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly();
+            try {
+                process.onExit().get(1, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                process.destroyForcibly();
+            }
         }
     }
 

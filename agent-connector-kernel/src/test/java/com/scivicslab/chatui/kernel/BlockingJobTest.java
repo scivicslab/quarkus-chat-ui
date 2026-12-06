@@ -38,8 +38,7 @@ class BlockingJobTest {
     void theActorClosesWhenTheWorkEnds() throws Exception {
         BlockingJob<String> job = BlockingJob.start("job-close", () -> "done", null);
         assertEquals("done", job.result().get(5, TimeUnit.SECONDS));
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (job.ownerAlive() && System.nanoTime() < until) Thread.sleep(10);
+        Waits.await(5_000, "the job's actor closes", () -> !job.ownerAlive());
         assertFalse(job.ownerAlive(), "the job leaves no actor running");
     }
 
@@ -48,8 +47,7 @@ class BlockingJobTest {
         BlockingJob<String> job = BlockingJob.start("job-fail", () -> { throw new java.io.IOException("boom"); }, null);
         var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> job.result().get(5, TimeUnit.SECONDS));
         assertEquals("boom", e.getCause().getMessage());
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (job.ownerAlive() && System.nanoTime() < until) Thread.sleep(10);
+        Waits.await(5_000, "the job's actor closes", () -> !job.ownerAlive());
         assertFalse(job.ownerAlive());
     }
 
@@ -62,7 +60,7 @@ class BlockingJobTest {
                     return out.readLine() == null ? -1 : 1;
                 }
             }, () -> cat.destroy());
-            Thread.sleep(200);   // the work is blocked in its read now
+            Waits.pause(200);   // the work is blocked in its read now
             assertFalse(job.result().isDone());
             job.cancel();        // tellNow: the mailbox is held by the work itself
             assertEquals(-1, job.result().get(5, TimeUnit.SECONDS));
@@ -76,7 +74,7 @@ class BlockingJobTest {
         Process cat = start("cat");
         try {
             BlockingJob<Integer> blocked = BlockingJob.start("job-blocked", () -> cat.getInputStream().read(), cat::destroy);
-            Thread.sleep(100);
+            Waits.pause(100);
             BlockingJob<String> other = BlockingJob.start("job-other", () -> "free", null);
             assertEquals("free", other.result().get(5, TimeUnit.SECONDS));
             blocked.cancel();

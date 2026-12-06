@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
 import org.junit.jupiter.api.AfterEach;

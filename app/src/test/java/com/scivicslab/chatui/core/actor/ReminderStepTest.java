@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
+import com.scivicslab.chatui.testing.Waits;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.provider.ProviderContext;
@@ -12,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -33,8 +34,8 @@ class ReminderStepTest {
         final List<String> replies;
         final boolean hold;
         final int failOn;
-        final CountDownLatch started = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
 
         Scripted(boolean hold, int failOn, String... replies) {
             this.hold = hold;
@@ -52,9 +53,10 @@ class ReminderStepTest {
         @Override
         public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
             prompts.add(prompt);
-            if (hold && started.getCount() > 0) {
-                started.countDown();
-                try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            if (hold && !started.isDone()) {
+                started.complete(null);
+                try { release.get(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) { /* the hold ended; go on */ }
             }
             if (prompts.size() == failOn) throw new IllegalStateException("model unavailable");
             emitter.accept(ChatEvent.delta(replies.get(Math.min(prompts.size() - 1, replies.size() - 1))));
@@ -92,9 +94,7 @@ class ReminderStepTest {
     }
 
     private static String waitForDecision(Squad squad) throws Exception {
-        long deadline = System.currentTimeMillis() + 15_000;
-        String d;
-        while ((d = decisionOf(squad)) == null && System.currentTimeMillis() < deadline) Thread.sleep(25);
+        String d = Waits.answer(25, 15_000, () -> decisionOf(squad));
         assertNotNull(d, "the turn never reached its end-of-turn step");
         return d;
     }
@@ -197,8 +197,7 @@ class ReminderStepTest {
         AskChatTool.send(system, "project1", "01", "02", "do it", "project1/chat-01:s1:t1:r1");
         String decision = waitForDecision(two);
         assertTrue(decision.startsWith("SKIPPED | the model call failed"), decision);
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (asker.prompts.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(25);
+        Waits.until(25, 10_000, () -> !asker.prompts.isEmpty());
         assertTrue(!asker.prompts.isEmpty() && asker.prompts.get(0).contains("[reply to request project1/chat-01:s1:t1:r1"),
                 "the asker still got its reply");
     }
@@ -234,14 +233,14 @@ class ReminderStepTest {
         Squad two = squad(system, "02", worker);
         Squad three = squad(system, "03", busy);
         personTypes(three, "running");
-        assertTrue(busy.started.await(10, TimeUnit.SECONDS));
+        Waits.join(busy.started, 10000, "busy.started");
 
         AskChatTool.send(system, "project1", "01", "02", "do the work", "project1/chat-01:s1:t1:r1");
         String decision = waitForDecision(two);
         assertTrue(decision.startsWith("COVERED | covered by child-reply watch"), decision);
         assertEquals(2, worker.prompts.size(), "the request and the tool result: no third call for the decision");
         assertEquals(List.of(), pending(two));
-        busy.release.countDown();
+        busy.release.complete(null);
     }
 
     /** The tool texts the models read say ten minutes, and no longer tell a model to register a reminder for its own promise. */
@@ -271,7 +270,7 @@ class ReminderStepTest {
         Squad one = squad(system, "01", liaison);
         Squad two = squad(system, "02", worker);
         personTypes(two, "running");
-        assertTrue(worker.started.await(10, TimeUnit.SECONDS));
+        Waits.join(worker.started, 10000, "worker.started");
         long now = System.currentTimeMillis();
         Timekeeper keeper = new Timekeeper("project1/chat-01", one.chat(), one.queue(), e -> { }, Long.MAX_VALUE, 0,
                 target -> new Timekeeper.TargetState(true, true, now - 12 * 60_000L));
@@ -285,23 +284,18 @@ class ReminderStepTest {
 
         keeper.tick(System.currentTimeMillis() + 1);
         keeper.tick(System.currentTimeMillis() + 2);
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (liaison.prompts.size() < 3 && System.currentTimeMillis() < deadline) Thread.sleep(25);
-        Thread.sleep(300);
+        Waits.until(25, 15_000, () -> liaison.prompts.size() >= 3);
+        Waits.pause(300);
         long notices = liaison.prompts.stream().filter(x -> x.contains("[no reply yet to request project1/chat-01:")).count();
         assertEquals(1, notices, "once per request: " + liaison.prompts);
         String notice = liaison.prompts.stream().filter(x -> x.contains("[no reply yet to request")).findFirst().orElseThrow();
         assertTrue(notice.contains("project1/chat-02 is running a turn, started 12 minutes ago."), notice);
 
-        worker.release.countDown();
-        deadline = System.currentTimeMillis() + 15_000;
-        while (liaison.prompts.stream().noneMatch(x -> x.contains("[reply to request project1/chat-01:")) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(25);
-        }
+        worker.release.complete(null);
+        Waits.until(25, 15_000, () -> liaison.prompts.stream().anyMatch(x -> x.contains("[reply to request project1/chat-01:")));
         assertTrue(liaison.prompts.stream().anyMatch(x -> x.contains("[reply to request project1/chat-01:") && x.contains("the job is done")),
                 "the reply still starts a turn: " + liaison.prompts);
-        deadline = System.currentTimeMillis() + 10_000;
-        while (!one.chat().outstandingChildrenDirect().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(25);
+        Waits.until(25, 10_000, () -> one.chat().outstandingChildrenDirect().isEmpty());
         assertEquals(0, one.chat().outstandingChildrenDirect().size(), "the reply took the request off the list");
     }
 

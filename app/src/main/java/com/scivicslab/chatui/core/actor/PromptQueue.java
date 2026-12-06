@@ -691,9 +691,9 @@ public class PromptQueue {
      * callByActionName("runUntilEnd", ...)}, which would dispatch onto {@code IIActorSystem}'s
      * {@code ManagedThreadPool} and mutate ChatSession's fields off its own actor thread (see
      * {@code chat-session-agent-loop.yaml}'s own note, and {@code ChatSessionAgentLoop_260823_oo01}).
-     * {@code runUntilEnd()} itself blocks this call until the turn reaches "end" — cheap, since
-     * this is a virtual thread — so the whole turn, including every LLM call and tool execution
-     * inside it, stays serialized on ChatSession's own thread.</p>
+     * {@code runUntilEnd} runs the turn's steps one after another on this call, and returns when the turn reaches "end", so the whole
+     * turn, including every LLM call and tool execution inside it, stays serialized on ChatSession's
+     * own thread.</p>
      *
      * @param force ignore the front item's {@code auto} flag ({@link #advance}'s manual
      *              dispatch) instead of respecting it (the default idle-triggered path — a

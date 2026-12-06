@@ -1720,3 +1720,103 @@ No deadlock: ChatSession is not blocked while the CLI waits, because `sendPrompt
   - Found by the E2E run and fixed: Claude Code ends an interrupted turn with a `result` that has `is_error: true` (`error_during_execution`). `StreamEventParser` turned such a line into an `error` event alone, so nothing saw the end of the turn: `endTurn` waited its 30 s and stopped the process, and the provider's actor was busy that long (the status endpoint reads the temperature through it). The same held for any failed turn whose process stays alive. A failed `result` is now an `error` event followed by a `result` event; the stale-session retry ignores that `result`. `ParkedCallTest` now feeds the interrupted result line and requires `endTurn` to finish well inside its limit.
   - Also found: the new Claude preface had runs of spaces inside sentences (the text block lost its line continuations when written); fixed and pinned in `ParkedCallTest`.
 - [x] 7. `doc_SCIVICS003` `bf4f3ab`: new design document `HarnessCliCallsParkedInTheConversationLoop_261124_oo01`; 270 and 280 point to it where their reasoning no longer holds.
+
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
+## Own asynchrony out of chat-ui (2026-12-03, the person: "all of it, own async is forbidden")
+
+Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or composed at the call site, may remain. Everything else is an actor message: results by `tell` to an owner actor, waiting by the actor's own queue, blocking I/O on the managed pool through `ask(action, pool)`. Nothing is "left with a reason". Order 1, 7, 3, 4, 2, 5, 6; W206 tests green at each step.
+
+- [x] 1. `SseConnection`: several streams per conversation, `seq` on every event, bounded replay (`REPLAY_EVENTS`), `?after=` on `/chat/stream`, `app.js` reconnects with `lastSeq`. Tests first (red by compile failure), then green: `SseConnectionSubscribersTest` 8, `SseConnectionReplayTest` 10 (ported onto `SseRig`).
+- [x] 7. `ChatResource` translate stream: `PooledStream` (blocking work on the managed pool, every element handed to a feed actor by `tell`; the feed is the only writer of the `Multi`). Tests: `PooledStreamTest` 2, `TranslateStreamJobTest` 2.
+- [~] 3. kernel `ParallelCalls` / `BlockingJob` / `ToolPermits` done (`7609cd7`); `RateSlots` and `EventQueue`/`StateOwner.poll` wait for a library capability (see Review).
+- [x] 4. `OpenAiCompatClient` / `McpToolClient`: `HttpExchange` actor, cancel = `close()` (`7609cd7`).
+- [ ] 2. CompletableFuture hand-offs: `QueueItem.done`, `OpenRequests`, `AskChatTool`, `ChatSession.turnDone`, `Timekeeper`, `ChatUiActorSystem`, `PlanRunner.done`, `Project.run`, kernel `EventQueue`/`ToolPermits`/`RateSlots`/`StateOwner`, `CliProcess.parked`, `CodexProvider.parked`, `LlmProvider.parkToolCall`.
+- [x] 5. `volatile` / `synchronized`: `ChatSession` and `OpenAiCompatProvider` already had no such field (only comments); `DocSearchTool` keeps no client any more (one per request, closed after it).
+- [ ] 6. `ScopeKeyInterceptor.runOnContext`.
+
+### Mapping: which form replaces each self-made wait (written before implementing)
+
+Docs relied on (quoted): `030_tell-ask.md`, `040_tell-now-ask-now.md`, antipattern `070_PathAroundTheMessageLoop_261122_oo01`.
+
+- Waiting for a result (3, 2, 4): `ask(action, pool)` then `thenAccept`/`thenCompose` -> `tell(self, next step)`.
+  - 030: "`join()` でブロックする代わりに、`thenAccept()` やその他の `CompletableFuture` メソッドを使用して結果を非同期で処理できます。これによりコードがノンブロッキングに保たれます。"
+  - 030: "ブロッキングI/O（ファイル読み込みなど）... マネージドスレッドプールを使用" (the blocking HTTP/tool call is `ask(call, pool)`, not `sendAsync`).
+  - 070: "実行先が実スレッドでも、渡すのはメッセージループであり、待つのはアクターの仮想スレッドである。" (so the wait is the actor's, never a hand-made future).
+  - 070: "2つのアクターがそれぞれのメッセージの中から互いに `ask` して待つと、どちらも先へ進まない。" -> between two actors never `ask().get()` inside a message; use `thenAccept -> tell`.
+- Cancel / stop from outside (3, 4, 2): `tellNow` setting a volatile/atomic flag or running the canceller.
+  - 040: "アクターに即座に処理を停止するよう通知する必要がある場合、保留中の作業の長いキューの後ろで待つのは目的に反します。" and the emergency-stop example: `private volatile boolean shouldStop` + `worker.tellNow(Worker::emergencyStop)`.
+  - 070: "順番の外で呼ぶことを契約とする経路。`tellNow`・`askNow` だけである。" -> POJO thread-safety is mine: only a volatile/atomic flag is touched.
+- Status reads (5): `askNow` over atomic/volatile fields owned by the actor's POJO.
+  - 040: "`askNow()` で読み取る値にはアトミック変数や `volatile` フィールドを使用し、状態の変更はキュー型メソッドに限定します。" So a static `volatile`/`synchronized` in `DocSearchTool` goes away by giving the `HttpClient` to an actor (state changes only through `tell`); `ChatSession` status fields become atomic fields of the POJO read by `askNow`, changed only by queued messages.
+
+Per finding:
+- 3 `ParallelCalls`/`BlockingJob`/`ToolPermits`/`RateSlots`/`EventQueue`/`StateOwner.poll`: a coordinator actor holds the state (queued/running/outcomes). Each call runs as `ask(call, pool)` on a bounded `ManagedThreadPool`; its end is `thenAccept(r -> self.tell(c -> c.ended(i, r)))`; when all ended (or the cancel flag is set) the coordinator delivers the outcomes by `tell` to the owner. Cancel = `tellNow` flag. No `anyOf`, no `get`. Caller `ChatSession.runReadOnlyCallsTogether` becomes a continuation (`tell(self, resume)`).
+- 2 hand-offs (`QueueItem.done`, `OpenRequests.done`, `AskChatTool.deliverWhenDone`, `ChatSession.turnDone`, `Timekeeper`, `PlanRunner.done`, `Project.run`, `CliProcess.parked`, `CodexProvider.parked`, `parkToolCall`): the party that waited on a self-made future registers the next step as an actor message (`tell`) that the finishing actor sends; no `complete()` from another thread, no `done`/`parked` fields. Where a turn's end is waited for, the end is a message to the waiter's actor.
+- 4 `OpenAiCompatClient`/`McpToolClient`: the blocking send runs as `ask(send, pool)` inside an owner actor; stop = `tellNow` that closes the in-flight call (the canceller). No `sendAsync`, no `stop` future.
+- 5 as above (`DocSearchTool` http client owned by an actor; `ChatSession`/`OpenAiCompatProvider` flags read by `askNow`, written by queued messages or as the contracted stop flag).
+- 6 `ScopeKeyInterceptor`: decision by `ask(decision, pool)` on an actor; the Quarkus `CompletionStage` return is fed by that actor's message (`tell`) via `runOnContext`, the single framework boundary, like `Multi.emitter`. No `thenApplyAsync`/`BlockingJob`.
+
+### Review
+
+- 1, 7: see their commits (`62c280f`, `b549e38`).
+- 3, 4 (`7609cd7`): `ParallelCalls` = a coordinator actor, each call `ask(call, pool)` on an actor of its own; the cancel is `coordinator.close()` (closing interrupts the running message), no flag shared. `HttpExchange` = every blocking step of a request is one `ask` on the request's actor; the cancel closes it. Behaviour tests were added (`CancelPathTest` error body, `ParallelCallsTest` slot waits) and run against the code before `517d95b` on W206: they pass there too, so they pin behaviour the migration kept; they are not red against the old code. The red-first of the migration itself was compile-level only.
+- 5: `DocSearchTool` makes an `HttpClient` per request and closes it; the two ratchet lines are gone.
+- Single boundary kept: `Multi.emitter` (HTTP streaming to the browser), as stated in the mapping.
+- Open question (finding 6, waits for the person): `ScopeKeyInterceptor.runOnContext` / the Quarkus `CompletionStage` return; the HTTP-boundary code of `ChatResource` that feeds `Multi`.
+- **Blocked by one library capability (finding 2, and `RateSlots` of 3):** POJO-actor has no *deferred reply*: a way to obtain a future that a LATER message (or a timer) completes. `ActorRef.ask` (`ActorRef.java:410`) completes its future only when the asked message's action returns, and `Scheduler.scheduleOnce` (`Scheduler.java:277`) returns a task id while its internal `ask` future (`Scheduler.java:384`) is private. Every remaining hand-off is exactly this: a waiter that must hold something until an event that does not exist yet: `QueueItem.done` / `OpenRequests.done` / `turnDone` / `PlanRunner.done` / `Project.run` (the result of a turn that has not run), `EventQueue.take` / `StateOwner.poll` (the next event of a CLI), `CliProcess.parked` / `CodexProvider.parked` / `LlmProvider.parkToolCall` (the answer of a tool call), `RateSlots.due` (a set time). With a `Reply<R>` handle (for example `ask((obj, reply) -> ...)` whose message may end without answering, and `reply.complete(v)` called later from another message or from a `Scheduler` task) each of these becomes ask + thenAccept -> tell. Without it the only waiting form is a hand-made `CompletableFuture`.
+
+
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
+## (a) sites rewritten with Scheduler+tell (2026-12-03/04)
+
+Rule: no `new CompletableFuture` completed by another thread, no collection of futures, no future handed to a waiter. The waiter is held as an `ActorRef` and told. The one place a plain thread must block (the "(b)" boundaries) looks at an actor through `SyncWaiter` (`ask(...).join()` with a 1 to 20 ms sleep; its one `Thread.sleep` line is in `concurrency-baseline.txt`). Missing POJO-actor capability: a deferred reply (a future completed by a later message or timer).
+
+| Site | Commit | What replaced the future | Tests |
+|---|---|---|---|
+| `EventQueue` / `StateOwner.poll` | a8b727f | `take(who, arrived, cancelled)` tells the reader actor; `poll` looks at a `SyncWaiter` | kernel `EventQueueTest` 7, `SyncWaiterTest` 6 |
+| `CliProcess.park/answer`, `CodexProvider.park/parkToolCall/answer`, `LlmProvider.parkToolCall`, `McpCallHandOff.call` | 31cf10b | parked map holds a `Consumer<String>`; the MCP hand-off looks at a `SyncWaiter` | harness 103 (`CliProcessStateTest`, `ParkedCallTest` adapted) |
+| `PromptQueue.QueueItem.done`, `OpenRequests.Original.done`, `ChatSession.turnDone/onPromptComplete`, `AskChatTool` (`send`, `remoteRequestArrived`, `sendRemote`, `Sent` status) | 9da4ef3 | `TurnEnd` (tell an actor, or a delivery job; `isEnded()` is the status) | `TurnEndTest` 5, about 45 tests adapted with `TurnProbe` |
+| `AskChatTool.askWithEnding` (b) | 9da4ef3 | `TurnEnd.to(reader.actor(), Slot::answer)`, looked at through `SyncWaiter` | existing |
+| placeholders (`Timekeeper` x2, `ChatUiActorSystem`, `ChatSession`, `ChatSessionIIAR`, `AskChatTool` x2, `ChatResource`, `restoreOpenRequests`) | 9da4ef3 | `TurnEnd.nobody()` | existing |
+| `Project.run`, `PlanRunner.setDone/complete` | 3cebbd1 | `PlanRunner.setFinished(Consumer<String>)`, tells `Project.jobFinished` | `PlanFinishTest` 5 (2 new) |
+| `ChatUiActorSystem` suggest keeper launcher | 3cebbd1 | `caller.tell(o -> call.run(), pool)` on an actor of its own | `SuggestPromptKeeperActorTest` adapted |
+| `ParallelCalls.Fan.runAll` | 3cebbd1 | `start` / `ended` / `cancelled` messages; one `SyncWaiter` for the caller | `ParallelCallsTest` 13 (2 new) |
+
+Final counts on W206: kernel 165, app 1227, harness 103 (before the app commit), all green; `ConcurrencyPrimitiveRatchetTest` green.
+
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
+## t1360/t1361: remove handmade async (branch `remove-handmade-async`)
+
+Plan
+- [x] Turing-workflow: continuation actions (`message-driven-action`, 627307a, 56a6e61, bf38df9); 645 tests green on W206
+- [x] Place 1: MCP hand-off via `setAsyncHandler` (774af5b)
+- [x] Place 4: `ParallelCalls` (4de2e16)
+- [x] Place 3: `ask_chat`/`Chats` in continuation form, `AskLeg` actor, scheduler timeout (15771c9)
+- [x] Place 2 app side: `sendPromptThen`, `ChatSession` CPS (9db8d76)
+- [ ] Place 2 provider side: CLI providers message-driven, delete `SyncWaiter`/`EventQueue`/`StateOwner.poll` (sub-agent)
+- [ ] Update `concurrency-baseline.txt`
+- [ ] Whole-repo build and tests on W206 (no `-DskipTests`), fix failures
+- [ ] Zero-remaining grep over `src/main`
+- [ ] Single report to chat-01
+
+Review
+- (filled in at the end)
+
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
+## Review: removing handmade async (branch `remove-handmade-async`)
+
+- [x] Place 1 (MCP hand-off): `setAsyncHandler`, no wait.
+- [x] Place 2 (model calls): `LlmProvider.sendPromptThen`; `stepExpectingAction`/`decideReminder` continue the Turing interpreter.
+- [x] Place 3 (`ask_chat`, `chats.ask`): `AskLeg` actor plus Scheduler timeout; runners use `runUntilEndThen`.
+- [x] Place 4 (`ParallelCalls`): joins the futures `ask` returns; cancel is a message.
+- [x] CLI providers: `TurnPump` is owned by a `StateOwner`; `SyncWaiter`, `EventQueue`, `StateOwner.poll` deleted.
+- [x] Turing-workflow (`message-driven-action`): continuation actions; 645 tests green on W206.
+- [x] W206 full `mvn install` (no `-DskipTests`): plugin-api 6, kernel 148, app 1254, web-tools 17, shell 14, harness 117, ssh-tools 39, ssh-connector 11, all green.
+- t1398 fix 1: `RateSlots` no longer sleeps. `reserve` tells the Book; a later slot is a `StateOwner.tellAfter` (Scheduler) message to the Book that completes the caller's future; the caller joins it. `close` cancels pending timers and releases the waiters (no tick to a closed actor).
+- t1398 fix 2: `ScopeKeyInterceptor` returns to the Vert.x context with `Future.fromCompletionStage(stage, context)` (Vert.x's own hand-over, as `RelayProxy` does); no executor.
+- t1398 fix 3: tests use `Waits` (pause / join / await / until: scheduler message completes a future the test joins). `Process.waitFor` in main became `Process.onExit().get(...)` (a future the JDK completes, joined on the spot).
+- Scanner test data (`ConcurrencyPrimitiveRatchetTest` text blocks) names the primitives as strings to detect; it is not a use.

@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
+import com.scivicslab.chatui.testing.Waits;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,17 +30,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChatBoardTest {
 
     private static final class Blocking implements LlmProvider {
-        final CountDownLatch inTurn = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        final CompletableFuture<Void> inTurn = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
         @Override public String id() { return "fake"; }
         @Override public String displayName() { return "Fake"; }
         @Override public List<ModelEntry> getAvailableModels() { return List.of(); }
         @Override public String getCurrentModel() { return "m1"; }
         @Override public void setModel(String model) {}
-        @Override public void cancel() { release.countDown(); }
+        @Override public void cancel() { release.complete(null); }
         @Override public void sendPrompt(String p, String m, Consumer<ChatEvent> e, ProviderContext c) {
-            inTurn.countDown();
-            try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            inTurn.complete(null);
+            try { release.get(30, TimeUnit.SECONDS); } catch (Exception ex) { }
             e.accept(ChatEvent.delta("answer"));
             e.accept(ChatEvent.result(null, 0, 0));
         }
@@ -65,14 +67,13 @@ class ChatBoardTest {
                 c.start("hello", null, e -> { }, ref, new java.util.concurrent.CompletableFuture<>(), null, false);
                 c.runUntilEnd();
             });
-            assertTrue(provider.inTurn.await(10, TimeUnit.SECONDS));
+            Waits.join(provider.inTurn, 10_000, "the turn did not start");
             // The actor is held by the turn; these reads still answer, and say the turn runs.
             assertTrue(chat.isBusyDirect());
             assertNotNull(chat.runningSinceDirect());
 
-            provider.release.countDown();
-            long deadline = System.currentTimeMillis() + 10_000;
-            while (chat.isBusyDirect() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+            provider.release.complete(null);
+            Waits.until(20, 10_000, () -> !chat.isBusyDirect());
             assertFalse(chat.isBusyDirect());
             assertNull(chat.runningSinceDirect());
             assertEquals("answer", chat.getHistorySnapshotDirect().get(chat.getHistorySnapshotDirect().size() - 1).content());

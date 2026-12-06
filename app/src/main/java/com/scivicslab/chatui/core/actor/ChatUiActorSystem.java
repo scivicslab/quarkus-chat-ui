@@ -44,7 +44,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -488,7 +487,7 @@ public class ChatUiActorSystem implements ConversationControls {
     private void startActivityWatcher() {
         activityWatcherRef = housekeeperRef.createChild("activity",
                 new com.scivicslab.chatui.audittrail.ActivityWatcher(activityWork));
-        activityWatcherRef.tell(w -> w.bind(activityWatcherRef, actorSystem.getManagedThreadPool()));
+        activityWatcherRef.tell(w -> w.bind(activityWatcherRef));
         activityWatcherRef.tell(com.scivicslab.chatui.audittrail.ActivityWatcher::startWatching);
         LOG.info("ActivityWatcher available as actor '" + activityWatcherRef.getName() + "'");
     }
@@ -1217,7 +1216,7 @@ public class ChatUiActorSystem implements ConversationControls {
      * ({@link PromptSuggestion#followupPromptForFrame}).
      *
      * @param stepSeq       the chosen step, or {@code null}
-     * @param fixedQuestion one of the texts {@link com.scivicslab.chatui.suggestprompt.StagedSuggestions#questionStage}
+     * @param fixedQuestion {@code null} when the person chose the step only (then {@code stepSeq} is required), or one of the texts {@link com.scivicslab.chatui.suggestprompt.StagedSuggestions#questionStage}
      *                      gives for the topic and step; anything else is refused as {@code UNREADABLE}
      */
     public PromptSuggestions suggestFollowupsOnFrame(String projectId, String chatId, int topicId, Integer stepSeq,
@@ -1233,10 +1232,11 @@ public class ChatUiActorSystem implements ConversationControls {
         var topic = read.frame().topics().stream().filter(t -> t.topicId() == topicId).findFirst().orElse(null);
         var step = topic == null || stepSeq == null ? null
                 : topic.steps().stream().filter(s -> s.seq() == stepSeq).findFirst().orElse(null);
+        // The three screens ask for a step with no fixed question; then the step is the only thing to check.
         boolean listed = topic != null && (stepSeq == null || step != null)
-                && com.scivicslab.chatui.suggestprompt.StagedSuggestions
+                && (fixedQuestion == null ? step != null : com.scivicslab.chatui.suggestprompt.StagedSuggestions
                         .questionStage(read.frame(), topicId, stepSeq, read.questions()).stream()
-                        .anyMatch(q -> q.text().equals(fixedQuestion));
+                        .anyMatch(q -> q.text().equals(fixedQuestion)));
         if (!listed) {
             return PromptSuggestions.refused(PromptSuggestions.Kind.UNREADABLE,
                     "the topic, step or question is not in the work frame any more");
@@ -1252,7 +1252,7 @@ public class ChatUiActorSystem implements ConversationControls {
             return PromptSuggestions.refused(PromptSuggestions.Kind.UNREADABLE,
                     "the model's answer did not hold " + PromptSuggestion.MIN_COUNT + " usable prompts");
         }
-        return new PromptSuggestions(PromptSuggestions.Kind.DONE, new PromptSuggestion.Question(fixedQuestion, java.util.List.of()),
+        return new PromptSuggestions(PromptSuggestions.Kind.DONE, new PromptSuggestion.Question(fixedQuestion == null ? "" : fixedQuestion, java.util.List.of()),
                 prompts, answer[1], "");
     }
 
@@ -1275,11 +1275,8 @@ public class ChatUiActorSystem implements ConversationControls {
             LOG.log(Level.WARNING, "Prompt prediction in " + conversation + " failed", e);
             answer = new String[] { null, null };
         }
-        if (ioLogStore != null) {
-            ioLogStore.record(ioLogStore.ensureSession(conversation), conversation, com.scivicslab.chatui.core.iolog.IoLogView.PROMPT_SUGGESTION_LABEL,
-                    "MODEL: " + answer[1] + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n"
-                            + (answer[0] == null ? "(no answer)" : answer[0]));
-        }
+        recordPromptSuggestion(conversation, "MODEL: " + answer[1] + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n"
+                + (answer[0] == null ? "(no answer)" : answer[0]));
         return answer;
     }
 
@@ -1714,6 +1711,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // SseConnection — plain createChild, same as PromptQueue (ChatResourceDesign_260823_oo01).
         ActorRef<SseConnection> sseRef =
                 conversationSquadRef.createChild(conversationSquadRef.getName() + ".sse", new SseConnection(objectMapper));
+        sseRef.tell(c -> c.setSelf(sseRef));
 
         // Timekeeper — this conversation's watch over time, deleted with it
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).
@@ -1778,11 +1776,15 @@ public class ChatUiActorSystem implements ConversationControls {
     private void createSuggestPromptKeeper(ActorRef<ConversationSquad> squadRef, String projectId, String chatId,
                                            String qualifiedName, ChatSessionIIAR chatSessionIIAR) {
         String keeperName = qualifiedName + ".suggestprompt";
+        // The LLM call blocks, so it runs as a message of an actor of its own, on the managed pool: the keeper's mailbox stays
+        // free for progress and analyze questions, and the call's result comes back to the keeper as a message.
+        ActorRef<Object> caller = squadRef.createChild(keeperName + ".call", new Object());
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
-                prompt -> askLocalOnly(prompt),
-                call -> actorSystem.getManagedThreadPool().execute(call),
+                new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalOnly,
+                        text -> recordPromptSuggestion(qualifiedName, text)),
+                call -> caller.tellNow(o -> call.run()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
@@ -1799,8 +1801,18 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     /** One completion from the local LLM Translate uses, outside any conversation; gives up after two minutes. */
-    private String askLocalOnly(String prompt) throws Exception {
-        return translator().ask(p -> ((OpenAiCompatProvider) p).completeOutsideConversation(prompt)).get(2, TimeUnit.MINUTES);
+    private String[] askLocalOnly(String prompt) throws Exception {
+        return translator().ask(p -> {
+            OpenAiCompatProvider local = (OpenAiCompatProvider) p;
+            return new String[] { local.completeOutsideConversation(prompt), local.getCurrentModel() };
+        }).get(2, TimeUnit.MINUTES);
+    }
+
+    /** Writes one request and its raw reply to the conversation's I/O log under the label {@code prompt-suggestion}. */
+    private void recordPromptSuggestion(String conversation, String text) {
+        if (ioLogStore == null) return;
+        ioLogStore.record(ioLogStore.ensureSession(conversation), conversation,
+                com.scivicslab.chatui.core.iolog.IoLogView.PROMPT_SUGGESTION_LABEL, text);
     }
 
     /**
