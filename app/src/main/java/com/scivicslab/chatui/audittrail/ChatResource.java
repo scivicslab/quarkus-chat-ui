@@ -644,7 +644,9 @@ public class ChatResource {
                         + " was not run. Send it again when the answer has finished, or cancel the answer first."));
                 return Response.ok(Map.of("type", "accepted")).build();
             }
-            runProviderCommand(chatSessionIIAR, text, emitter);
+            for (ChatEvent event : runProviderCommand(chatSessionIIAR, text)) {
+                emitter.accept(event);
+            }
             return Response.ok(Map.of("type", "accepted")).build();
         }
 
@@ -675,20 +677,17 @@ public class ChatResource {
                 noThink, auto, images, null, false);
     }
 
-    /** Shows what the provider says for this command, or one error event, when the command has been answered. */
-    private void runProviderCommand(ChatSessionIIAR chatSessionIIAR, String text,
-                                    java.util.function.Consumer<ChatEvent> emitter) {
-        // A command of the CLI such as /compact is answered when the CLI has finished it, which
-        // takes as long as summarising the conversation does; this program's own commands
-        // answer at once. Nobody waits here: the answer reaches the pane as events.
-        ActorRef<ChatSession> self = chatSessionIIAR.asChatSessionRef();
-        self.tell(session -> session.handleCommandThen(text, self, events -> events.forEach(emitter)))
-                .whenComplete((r, e) -> {
-                    if (e != null) {
-                        LOG.log(java.util.logging.Level.WARNING, "Command '" + text + "' failed", e);
-                        emitter.accept(ChatEvent.error("Command failed: " + e.getMessage()));
-                    }
-                });
+    /** What the provider says should be shown for this command, or one error event. */
+    private List<ChatEvent> runProviderCommand(ChatSessionIIAR chatSessionIIAR, String text) {
+        try {
+            // A command of the CLI such as /compact is answered when the CLI has finished it, which
+            // takes as long as summarising the conversation does; this program's own commands
+            // answer at once. The wait is on a virtual thread of the request.
+            return chatSessionIIAR.ask(a -> ((ChatSession) a).handleCommand(text)).get(10, TimeUnit.MINUTES);
+        } catch (Exception e) {
+            LOG.log(java.util.logging.Level.WARNING, "Command '" + text + "' failed", e);
+            return List.of(ChatEvent.error("Command failed: " + e.getMessage()));
+        }
     }
 
     /**

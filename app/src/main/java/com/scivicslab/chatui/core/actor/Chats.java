@@ -1,7 +1,5 @@
 package com.scivicslab.chatui.core.actor;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 import com.scivicslab.chatui.agent.AskChatTool;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.pojoactor.core.ActorRef;
@@ -54,30 +52,20 @@ public final class Chats {
 
 
     /**
-     * Sends a prompt to a conversation and returns a future the conversation's turn end completes with its reply.
-     * The caller waits for the future, on its own virtual thread; the end of the turn is told to a small actor of
-     * this request ({@code AskChatTool.AskLeg}), which completes it, or fails it when the time runs out.
+     * Sends a prompt to a conversation and waits for its reply.
      *
      * @param waiter who waits, the name the {@link CallWatchdog} records the wait under: the job's own actor name,
      *               {@code jexl:self} in a workflow
-     * @return the reply; failed with an {@link IllegalStateException} saying why there is none, when the conversation
-     *         is not there or gave no reply
+     * @return the reply
+     * @throws IllegalStateException when the conversation is not there, or gave no reply
      */
-    public CompletableFuture<String> ask(String chat, String prompt, String waiter) {
-        CompletableFuture<String> reply = new CompletableFuture<>();
-        try {
-            require(chat, "chat");
-            require(prompt, "prompt");
-            require(waiter, "waiter");
-        } catch (IllegalArgumentException e) {
-            reply.completeExceptionally(new IllegalStateException(e.getMessage()));
-            return reply;
-        }
-        AskChatTool.askQualifiedThen(system, watchdog, waiter.strip(), chat.strip(), prompt, ASK_TIMEOUT_SECONDS, text -> {
-            if (text == null) reply.completeExceptionally(new IllegalStateException("no reply from " + chat.strip()));
-            else if (text.startsWith("error:")) reply.completeExceptionally(new IllegalStateException(text));
-            else reply.complete(text);
-        });
+    public String ask(String chat, String prompt, String waiter) {
+        require(chat, "chat");
+        require(prompt, "prompt");
+        require(waiter, "waiter");
+        String reply = AskChatTool.askQualified(system, watchdog, waiter.strip(), chat.strip(), prompt, ASK_TIMEOUT_SECONDS);
+        if (reply == null) throw new IllegalStateException("no reply from " + chat.strip());
+        if (reply.startsWith("error:")) throw new IllegalStateException(reply);
         return reply;
     }
 

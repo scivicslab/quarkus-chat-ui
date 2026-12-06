@@ -7,7 +7,6 @@ import org.json.JSONObject;
 
 import com.scivicslab.pojoactor.action.Action;
 import com.scivicslab.pojoactor.action.ActionResult;
-import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -24,10 +23,9 @@ import com.scivicslab.turingworkflow.workflow.IIActorSystem;
  *   arguments: {path: reply, value: "jexl:result"}
  * }</pre>
  *
- * <p>{@code ask} and {@code askAll} are orchestrating actions: the interpreter runs them on its mailbox's virtual thread,
- * and they wait there for the conversations' replies, which arrive as futures other actors complete. The wait holds no
- * real thread. {@link Chats} holds nothing that changes, so the jobs of every project ask through this one actor at the
- * same time without stepping on each other.</p>
+ * <p>{@code ask} runs at once rather than in this actor's mailbox: it waits for a conversation's whole turn, and the
+ * jobs of every project ask through this one actor at the same time. {@link Chats} holds nothing that changes, so
+ * they do not step on each other.</p>
  */
 public class ChatsIIAR extends IIActorRef<Chats> {
 
@@ -51,14 +49,7 @@ public class ChatsIIAR extends IIActorRef<Chats> {
     @Action(value = "ask", orchestrates = true)
     public ActionResult ask(String args) {
         JSONObject a = new JSONObject(args);
-        try {
-            return new ActionResult(true, wrapped().ask(opt(a, "chat"), opt(a, "prompt"), opt(a, "waiter")).get());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new ActionResult(false, "no reply: interrupted");
-        } catch (ExecutionException e) {
-            return new ActionResult(false, "no reply: " + reason(e));
-        }
+        return now("no reply", c -> c.ask(opt(a, "chat"), opt(a, "prompt"), opt(a, "waiter")));
     }
 
     /**
@@ -82,10 +73,9 @@ public class ChatsIIAR extends IIActorRef<Chats> {
         JSONObject a = new JSONObject(args);
         String prompt = opt(a, "prompt");
         String waiter = opt(a, "waiter");
-        // Every conversation is asked first, so they work at the same time; the replies are then waited for in name order.
         java.util.SortedMap<String, java.util.concurrent.CompletableFuture<String>> asked = new java.util.TreeMap<>();
         for (String chat : String.valueOf(opt(a, "chats")).split("\\R")) {
-            if (!chat.isBlank() && !asked.containsKey(chat.strip())) asked.put(chat.strip(), wrapped().ask(chat.strip(), prompt, waiter));
+            if (!chat.isBlank()) asked.put(chat.strip(), askNow(c -> c.ask(chat, prompt, waiter)));
         }
         if (asked.isEmpty()) return new ActionResult(false, "chats is required");
         StringBuilder joined = new StringBuilder();

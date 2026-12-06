@@ -521,8 +521,8 @@ class ConversationToolsTest {
         assertEquals("project1/chat-01:s7:t3:r1", asker.get(0).requestId(), asker.toString());
 
         ActorRef<CallWatchdog> watchdog = two.createChild("watchdog-for-test", new CallWatchdog());
-        String viaPlan = repliedTo(then -> AskChatTool.askQualifiedThen(system, watchdog, "project1/chat-01", "project1/chat-02",
-                "question", 30, then));
+        String viaPlan = AskChatTool.askQualified(system, watchdog, "project1/chat-01", "project1/chat-02",
+                "question", 30);
         assertEquals("the answer", viaPlan);
     }
 
@@ -589,9 +589,10 @@ class ConversationToolsTest {
         queue2.tellNow(q -> q.setSelf(queue2)).join();
         ActorRef<CallWatchdog> watchdog = two.createChild("watchdog-for-next-turn", new CallWatchdog());
 
-        // The continuation of the request completes this; the test joins it on the spot.
+        // The ask waits on a virtual thread of its own, as the MCP server's request does.
         CompletableFuture<String> asked = new CompletableFuture<>();
-        AskChatTool.askQualifiedThen(system, watchdog, "project1/chat-01", "project1/chat-02", "question", 30, asked::complete);
+        Thread.ofVirtual().start(() -> asked.complete(AskChatTool.askQualified(
+                system, watchdog, "project1/chat-01", "project1/chat-02", "question", 30)));
         Waits.until(20, 5_000, () -> !callee.prompts.isEmpty());
         // While the asked turn is still answering, another prompt joins chat-02's queue.
         queue2.tell(q -> q.enqueue("next", null, "queue", e -> {}, two.asChatSessionRef(), "human"));
@@ -625,13 +626,6 @@ class ConversationToolsTest {
         // The model saw each ask_chat's result as the next prompt: numbered 1 and 2 within turn 1.
         assertTrue(caller.prompts.get(1).contains("as request project1/chat-01:t1:r1;"), caller.prompts.get(1));
         assertTrue(caller.prompts.get(2).contains("as request project1/chat-01:t1:r2;"), caller.prompts.get(2));
-    }
-
-    /** Starts a request whose continuation is {@code then}, and joins the reply on the spot (the test is the one that waits). */
-    private static String repliedTo(java.util.function.Consumer<java.util.function.Consumer<String>> start) throws Exception {
-        CompletableFuture<String> reply = new CompletableFuture<>();
-        start.accept(reply::complete);
-        return reply.get(30, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     /** Gives a conversation its queue, wired both ways as {@code ChatUiActorSystem.createChat} does. */
@@ -1228,7 +1222,7 @@ class ConversationToolsTest {
         ChatSessionIIAR two = chat(system, "02", callee, new FakeControls());
         queueOf(two);
         ActorRef<CallWatchdog> watchdog = two.createChild("watchdog-outside-turn", new CallWatchdog());
-        assertEquals("done", repliedTo(then -> AskChatTool.askQualifiedThen(system, watchdog, "job-7", "project1/chat-02", "go", 30, then)));
+        assertEquals("done", AskChatTool.askQualified(system, watchdog, "job-7", "project1/chat-02", "go", 30));
         assertTrue(callee.prompts.get(0).endsWith("go") && !callee.prompts.get(0).contains("[request "),
                 callee.prompts.get(0));
         List<ChatSession.HistoryEntry> asked = two.asChatSessionRef().ask(ChatSession::historySnapshot)
