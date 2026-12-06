@@ -8,7 +8,6 @@ import com.scivicslab.chatui.openaicompat.ToolDefinition;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.util.concurrent.CompletableFuture;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -18,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
 
 /**
  * Stateless HTTP client for OpenAI-compatible LLM APIs (vLLM, Ollama, NemoClaw, etc.).

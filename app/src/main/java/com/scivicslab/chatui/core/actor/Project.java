@@ -704,8 +704,8 @@ public class Project {
         if (!RUNNING.equals(job.state())) return false;
         IIActorRef<?> ref = system.getIIActor(job.actorName());
         if (!(ref instanceof PlanRunnerIIAR runnerRef)) return false;
-        // tellNow: the runner's thread is inside runUntilEnd,
-        // so a queued message would arrive only after the run it was meant to stop.
+        // tellNow: a step that runs plain code on the runner's mailbox (a tool call, a sub-workflow) holds it
+        // until the step ends, so a queued message would arrive only after the step it was meant to stop.
         runnerRef.tellNow(interp -> interp.requestStop());
         log(job.actorName(), "INFO", "stop requested");
         return true;
