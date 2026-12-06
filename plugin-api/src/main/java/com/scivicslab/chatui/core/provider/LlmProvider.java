@@ -45,6 +45,35 @@ public interface LlmProvider {
      */
     void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx);
 
+    /**
+     * Sends a prompt as {@link #sendPrompt} does, and tells {@code ended} how it ended instead of returning at its end.
+     *
+     * <p>This is the form the conversation's agent loop uses: the loop's step waits for nothing, and the provider's own
+     * end of the request reaches it as a message ({@code AntiPattern ProviderPollsItsRun_261206_oo01}). A provider whose
+     * request ends later than this call returns (a CLI that streams its turn) overrides it and calls {@code ended} when
+     * the turn ends, from whatever thread that happens on. The default suits a provider whose request is one blocking
+     * call: it runs {@link #sendPrompt} and tells {@code ended} when that returns, so it must be called on a managed
+     * thread, as {@link #sendPrompt} is.</p>
+     *
+     * <p>{@code ended} is told once.</p>
+     *
+     * @param prompt  user prompt text
+     * @param model   model name to use
+     * @param emitter callback for streaming ChatEvents
+     * @param ctx     per-request context
+     * @param ended   told {@code null} when the request ended, or why it could not finish
+     */
+    default void sendPromptThen(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx,
+                                Consumer<Throwable> ended) {
+        try {
+            sendPrompt(prompt, model, emitter, ctx);
+        } catch (RuntimeException | Error failure) {
+            ended.accept(failure);
+            return;
+        }
+        ended.accept(null);
+    }
+
     /** Cancels the currently running request. */
     void cancel();
 
