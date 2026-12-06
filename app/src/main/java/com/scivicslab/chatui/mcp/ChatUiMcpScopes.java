@@ -84,7 +84,8 @@ public class ChatUiMcpScopes implements McpScopes {
             @Override
             public String call(String tool, String argumentsJson) {
                 try {
-                    // askNow: the provider's actor is busy in sendPrompt, which waits for this very call
+                    // askNow: this call runs at once on a virtual thread of its own and waits there; it does not queue behind the provider's
+                    // other messages (the turn itself, sendPrompt, also runs by askNow, which waits for this very call)
                     return provider.askNow(p -> p.parkToolCall(tool, argumentsJson)).get().get();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
