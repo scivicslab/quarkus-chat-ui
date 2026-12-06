@@ -112,7 +112,11 @@ public final class ParallelCalls {
             List<CompletableFuture<R>> running = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 while (running.size() >= perResponse) {
-                    CompletableFuture.anyOf(running.toArray(new CompletableFuture[0])).handle((v, e) -> null).join();
+                    try {
+                        CompletableFuture.anyOf(running.toArray(new CompletableFuture[0])).join();
+                    } catch (CompletionException | CancellationException finishedBadly) {
+                        // a call that failed or was cancelled has ended too, and frees its slot; its outcome is read at the end
+                    }
                     running.removeIf(CompletableFuture::isDone);
                 }
                 if (launched.ask(Launched::cancelled).join()) break;
