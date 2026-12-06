@@ -690,8 +690,7 @@ public class PromptQueue {
      * callByActionName("runUntilEnd", ...)}, which would dispatch onto {@code IIActorSystem}'s
      * {@code ManagedThreadPool} and mutate ChatSession's fields off its own actor thread (see
      * {@code chat-session-agent-loop.yaml}'s own note, and {@code ChatSessionAgentLoop_260823_oo01}).
-     * {@code runUntilEndThen} runs the turn's steps one after another on this call — the agent loop
-     * names no action that answers later, so it returns when the turn reaches "end" — so the whole
+     * {@code runUntilEnd} runs the turn's steps one after another on this call, and returns when the turn reaches "end", so the whole
      * turn, including every LLM call and tool execution inside it, stays serialized on ChatSession's
      * own thread.</p>
      *
@@ -718,11 +717,10 @@ public class PromptQueue {
         // A request's "started" is recorded now that the turn has written the request's own record: until then the
         // queue still holds it, so an instance that stops inside the start loses nothing (the request runs again).
         if (recordsStartAfterTheTurnBegins(item)) recordStartedAfterTheTurnBegan(item);
-        chat.runUntilEndThen(result -> {
-            if (!result.isSuccess()) {
-                LOG.warning("Agent loop did not reach 'end': " + result.getResult());
-            }
-        });
+        com.scivicslab.pojoactor.action.ActionResult result = chat.runUntilEnd();
+        if (!result.isSuccess()) {
+            LOG.warning("Agent loop did not reach 'end': " + result.getResult());
+        }
     }
 
     /**

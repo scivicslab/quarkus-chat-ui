@@ -35,8 +35,8 @@
     <surefire-plugin.version>3.5.4</surefire-plugin.version>
     <!-- Actor model + Turing Workflow engine (IIActorSystem / RootIIAR) for the Actors tab -->
     <pojo-actor.version>5.0.0</pojo-actor.version>
-    <turing-workflow.version>5.1.0-SNAPSHOT</turing-workflow.version>
-    <turing-workflow-plugins.version>5.1.0-SNAPSHOT</turing-workflow-plugins.version>
+    <turing-workflow.version>5.0.0</turing-workflow.version>
+    <turing-workflow-plugins.version>5.0.0</turing-workflow-plugins.version>
     <jsoup.version>1.18.3</jsoup.version>
     <!-- fetch extracts PDFs to text (ScholarSearchAndPdfFetch_260913_oo01); same version as quarkus-english-toolkit -->
     <pdfbox.version>3.0.3</pdfbox.version>

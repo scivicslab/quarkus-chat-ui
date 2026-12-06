@@ -487,7 +487,7 @@ public class ChatUiActorSystem implements ConversationControls {
     private void startActivityWatcher() {
         activityWatcherRef = housekeeperRef.createChild("activity",
                 new com.scivicslab.chatui.audittrail.ActivityWatcher(activityWork));
-        activityWatcherRef.tell(w -> w.bind(activityWatcherRef, actorSystem.getManagedThreadPool()));
+        activityWatcherRef.tell(w -> w.bind(activityWatcherRef));
         activityWatcherRef.tell(com.scivicslab.chatui.audittrail.ActivityWatcher::startWatching);
         LOG.info("ActivityWatcher available as actor '" + activityWatcherRef.getName() + "'");
     }
@@ -1784,7 +1784,7 @@ public class ChatUiActorSystem implements ConversationControls {
                         chatSessionIIAR::finishedTurnDirect),
                 new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalOnly,
                         text -> recordPromptSuggestion(qualifiedName, text)),
-                call -> caller.tell(o -> call.run(), actorSystem.getManagedThreadPool()),
+                call -> caller.tellNow(o -> call.run()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
@@ -3058,11 +3058,6 @@ public class ChatUiActorSystem implements ConversationControls {
 
     public ActorRef<PromptQueue> getPromptQueue(String projectId, String chatId) {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".queue");
-    }
-
-    /** @return the managed pool that blocking work (a model call, a process read) runs on */
-    public com.scivicslab.pojoactor.core.ManagedThreadPool workPool() {
-        return actorSystem.getManagedThreadPool();
     }
 
     /**

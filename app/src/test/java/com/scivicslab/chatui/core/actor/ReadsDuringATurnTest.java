@@ -57,9 +57,9 @@ class ReadsDuringATurnTest {
                 ((ChatSession) a).setMcpServers(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"));
             }).get(5, TimeUnit.SECONDS);
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
-            ref.tell(c -> {   // as the queue runs a turn: the model call is a message, so the mailbox is free while it runs
+            ref.tell(c -> {   // as the queue runs a turn: the turn waits for the model on this actor's virtual thread
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                c.runUntilEndThen(result -> { });
+                c.runUntilEnd();
             });
             Waits.join(provider.inTurn, 10000, "provider.inTurn");
 
@@ -71,10 +71,6 @@ class ReadsDuringATurnTest {
             long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             assertTrue(millis < 500, "the reads took " + millis + " ms during the turn");
 
-            // The same read through the mailbox answers at once too: the running turn does not hold the mailbox.
-            CompletableFuture<java.util.Map<String, String>> viaMailbox = chat.<java.util.Map<String, String>>ask(
-                    a -> ((ChatSession) a).getMcpServers());
-            assertEquals(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"), viaMailbox.get(2, TimeUnit.SECONDS));
             provider.release.complete(null);
         } finally {
             system.terminate();
@@ -94,7 +90,7 @@ class ReadsDuringATurnTest {
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tell(c -> {
                 c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
-                c.runUntilEndThen(result -> { });
+                c.runUntilEnd();
             });
             Waits.join(provider.inTurn, 10000, "provider.inTurn");
 
@@ -110,8 +106,6 @@ class ReadsDuringATurnTest {
             assertTrue(chat.isNoThinkDirect());
             assertEquals(java.util.Map.of("docs", "http://127.0.0.1:1/mcp"), chat.getMcpServersDirect());
 
-            // The same change through the mailbox is taken at once too: the running turn does not hold the mailbox.
-            chat.tell(a -> ((ChatSession) a).setStepLimit(9)).get(2, TimeUnit.SECONDS);
             provider.release.complete(null);
         } finally {
             system.terminate();

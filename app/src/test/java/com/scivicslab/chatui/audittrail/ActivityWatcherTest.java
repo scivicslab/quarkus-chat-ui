@@ -65,7 +65,7 @@ class ActivityWatcherTest {
                     Instant.now(), List.of(), true);
             ActorRef<ActivityWatcher> ref =
                     system.actorOf("activity", new ActivityWatcher(work));
-            ref.tell(w -> w.bind(ref, system.getManagedThreadPool())).join();
+            ref.tell(w -> w.bind(ref)).join();
 
             // The answer held before anything is worked out is the pending one, and it is stale
             // (no model produced it), so one tick must replace it.
@@ -87,7 +87,7 @@ class ActivityWatcherTest {
             StubWork work = new StubWork();
             ActorRef<ActivityWatcher> ref =
                     system.actorOf("activity", new ActivityWatcher(work));
-            ref.tell(w -> w.bind(ref, system.getManagedThreadPool())).join();
+            ref.tell(w -> w.bind(ref)).join();
 
             ref.tell(ActivityWatcher::tick).join();
             awaitSummary(ref, "stub");

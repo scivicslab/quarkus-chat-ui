@@ -1,7 +1,6 @@
 package com.scivicslab.chatui.audittrail;
 
 import com.scivicslab.pojoactor.core.ActorRef;
-import com.scivicslab.pojoactor.core.ManagedThreadPool;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.subscription.MultiEmitter;
 
@@ -12,7 +11,7 @@ import java.util.logging.Logger;
 
 /**
  * A streamed REST response whose elements are made by blocking work (one model call). The work runs on
- * the managed pool as a message of a feed actor; every element is handed to the feed actor by
+ * its own virtual thread ({@code tellNow}) of a feed actor, which may wait for the model; every element is handed to the feed actor by
  * {@code tell}, so the {@link Multi} (the mouth a streamed response must be) is written by that actor
  * alone, in order. The feed ends the stream and closes itself when the work ends, however it ends.
  */
@@ -46,14 +45,13 @@ final class PooledStream {
     private PooledStream() { }
 
     /**
-     * @param pool      the managed pool the blocking work runs on
      * @param work      the work
      * @param onFailure the element sent when the work throws, built from the failure
      */
-    static Multi<String> of(ManagedThreadPool pool, Work work, Function<Throwable, String> onFailure) {
+    static Multi<String> of(Work work, Function<Throwable, String> onFailure) {
         return Multi.createFrom().<String>emitter(emitter -> {
             ActorRef<Feed> feed = new ActorRef<>("pooled-stream", new Feed(emitter));
-            feed.tell(f -> {
+            feed.tellNow(f -> {
                 try {
                     work.run(element -> feed.tell(x -> x.send(element)));
                 } catch (Throwable t) {
@@ -62,7 +60,7 @@ final class PooledStream {
                     feed.tell(x -> x.send(element));
                 }
                 feed.tell(Feed::end).whenComplete((v, failure) -> feed.close());
-            }, pool);
+            });
         });
     }
 }

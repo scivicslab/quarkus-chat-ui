@@ -429,8 +429,8 @@ public class ChatSessionIIAR extends InterpreterIIAR {
      * @return success when the reply asked for a tool
      */
     @Action("stepExpectingAction")
-    public void stepExpectingActionAction(String arg, java.util.function.Consumer<ActionResult> done) {
-        chatSession().stepExpectingActionThen(done);
+    public ActionResult stepExpectingActionAction(String arg) {
+        return chatSession().stepExpectingAction();
     }
 
     /**
@@ -595,8 +595,8 @@ public class ChatSessionIIAR extends InterpreterIIAR {
      * @return always successful, so that the turn goes on to {@code finish}
      */
     @Action("decideReminder")
-    public void decideReminderAction(String arg, java.util.function.Consumer<ActionResult> done) {
-        chatSession().decideReminderThen(done);
+    public ActionResult decideReminderAction(String arg) {
+        return chatSession().decideReminder();
     }
 
     @Action("hasMoreConstructedPrompts")

@@ -20,8 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TranslateStreamJobTest {
 
-    private static final com.scivicslab.pojoactor.core.ActorSystem POOL =
-            new com.scivicslab.pojoactor.core.ActorSystem("translate-test-pool");
 
     private static ChatResource resourceWith(ChatUiActorSystem system) {
         ChatResource r = new ChatResource();
@@ -33,11 +31,6 @@ class TranslateStreamJobTest {
     void piecesComeInOrderThenDoneAndTheBlockingCallRunsOffTheSubscribersThread() {
         AtomicReference<Thread> calledOn = new AtomicReference<>();
         ChatUiActorSystem system = new ChatUiActorSystem() {
-            @Override
-            public com.scivicslab.pojoactor.core.ManagedThreadPool workPool() {
-                return POOL.getManagedThreadPool();
-            }
-
             @Override
             public Translation translate(String projectId, String chatId, String text, String languageCode,
                                          Consumer<String> onDelta) {
@@ -60,11 +53,6 @@ class TranslateStreamJobTest {
     @Test
     void aFailureIsOneErrorElementAndTheStreamStillEnds() {
         ChatUiActorSystem system = new ChatUiActorSystem() {
-            @Override
-            public com.scivicslab.pojoactor.core.ManagedThreadPool workPool() {
-                return POOL.getManagedThreadPool();
-            }
-
             @Override
             public Translation translate(String projectId, String chatId, String text, String languageCode,
                                          Consumer<String> onDelta) {

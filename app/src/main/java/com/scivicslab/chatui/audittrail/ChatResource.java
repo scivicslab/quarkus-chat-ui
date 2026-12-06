@@ -418,9 +418,9 @@ public class ChatResource {
         if (text.isBlank()) {
             return Multi.createFrom().item(translationEvent(Map.of("type", "error", "message", "text is required")));
         }
-        // The translation blocks on the model, so it runs on the managed pool; its elements reach the stream
+        // The translation blocks on the model, so it runs on a virtual thread; its elements reach the stream
         // as messages to a feed actor (PooledStream), which is the only writer of the stream.
-        return PooledStream.of(actorSystem.workPool(), send -> {
+        return PooledStream.of(send -> {
             ChatUiActorSystem.Translation t = actorSystem.translate(projectId, chatId, text, language,
                     piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
             if (t.kind() == ChatUiActorSystem.Translation.Kind.DONE) {

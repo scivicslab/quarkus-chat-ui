@@ -1,7 +1,6 @@
 package com.scivicslab.chatui.core.actor;
 
 import java.util.concurrent.ExecutionException;
-import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.json.JSONObject;
@@ -25,10 +24,10 @@ import com.scivicslab.turingworkflow.workflow.IIActorSystem;
  *   arguments: {path: reply, value: "jexl:result"}
  * }</pre>
  *
- * <p>{@code ask} and {@code askAll} take a continuation ({@code void m(String, Consumer<ActionResult>)}): they send the
- * prompt and return, and the answer is told to the workflow's interpreter when the conversation's turn ends, so the
- * interpreter's mailbox is free meanwhile and nothing waits. {@link Chats} holds nothing that changes, so the jobs of
- * every project ask through this one actor at the same time without stepping on each other.</p>
+ * <p>{@code ask} and {@code askAll} are orchestrating actions: the interpreter runs them on its mailbox's virtual thread,
+ * and they wait there for the conversations' replies, which arrive as futures other actors complete. The wait holds no
+ * real thread. {@link Chats} holds nothing that changes, so the jobs of every project ask through this one actor at the
+ * same time without stepping on each other.</p>
  */
 public class ChatsIIAR extends IIActorRef<Chats> {
 
@@ -49,12 +48,17 @@ public class ChatsIIAR extends IIActorRef<Chats> {
      *
      * @param args {@code {chat, prompt, waiter}}: the conversation's full name, what to ask, and who waits (the job itself, {@code jexl:self})
      */
-    @Action("ask")
-    public void ask(String args, Consumer<ActionResult> done) {
+    @Action(value = "ask", orchestrates = true)
+    public ActionResult ask(String args) {
         JSONObject a = new JSONObject(args);
-        wrapped().ask(opt(a, "chat"), opt(a, "prompt"), opt(a, "waiter"),
-                reply -> done.accept(new ActionResult(true, reply)),
-                why -> done.accept(new ActionResult(false, "no reply: " + why)));
+        try {
+            return new ActionResult(true, wrapped().ask(opt(a, "chat"), opt(a, "prompt"), opt(a, "waiter")).get());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new ActionResult(false, "no reply: interrupted");
+        } catch (ExecutionException e) {
+            return new ActionResult(false, "no reply: " + reason(e));
+        }
     }
 
     /**
@@ -73,68 +77,31 @@ public class ChatsIIAR extends IIActorRef<Chats> {
      * @param args {@code {chats, prompt, waiter}}: the conversations' full names one per line, what to ask, and who
      *             waits (the job itself, {@code jexl:self})
      */
-    @Action("askAll")
-    public void askAll(String args, Consumer<ActionResult> done) {
+    @Action(value = "askAll", orchestrates = true)
+    public ActionResult askAll(String args) {
         JSONObject a = new JSONObject(args);
         String prompt = opt(a, "prompt");
         String waiter = opt(a, "waiter");
-        java.util.List<String> chats = new java.util.ArrayList<>();
+        // Every conversation is asked first, so they work at the same time; the replies are then waited for in name order.
+        java.util.SortedMap<String, java.util.concurrent.CompletableFuture<String>> asked = new java.util.TreeMap<>();
         for (String chat : String.valueOf(opt(a, "chats")).split("\\R")) {
-            if (!chat.isBlank() && !chats.contains(chat.strip())) chats.add(chat.strip());
+            if (!chat.isBlank() && !asked.containsKey(chat.strip())) asked.put(chat.strip(), wrapped().ask(chat.strip(), prompt, waiter));
         }
-        if (chats.isEmpty()) {
-            done.accept(new ActionResult(false, "chats is required"));
-            return;
-        }
-        // The replies arrive from different conversations' threads; one small actor gathers them, so nothing is shared.
-        ActorRef<Gather> gather = new ActorRef<>("ask-all:" + waiter, new Gather(chats.size(), done));
-        gather.tell(g -> g.bind(gather));
-        for (String chat : chats) {
-            wrapped().ask(chat, prompt, waiter,
-                    reply -> gather.tell(g -> g.replied(chat, reply)),
-                    why -> gather.tell(g -> g.silent(chat, why)));
-        }
-    }
-
-    /** Collects the answers of an {@code askAll}, and gives the joined result once the last one is in. */
-    private static final class Gather {
-        private final int expected;
-        private final Consumer<ActionResult> done;
-        private final java.util.SortedMap<String, String> replies = new java.util.TreeMap<>();
-        private final java.util.List<String> silent = new java.util.ArrayList<>();
-        private ActorRef<Gather> self;
-
-        Gather(int expected, Consumer<ActionResult> done) {
-            this.expected = expected;
-            this.done = done;
-        }
-
-        void bind(ActorRef<Gather> self) {
-            this.self = self;
-        }
-
-        void replied(String chat, String reply) {
-            replies.put(chat, reply);
-            finishIfLast();
-        }
-
-        void silent(String chat, String why) {
-            silent.add(chat + ": " + why);
-            finishIfLast();
-        }
-
-        private void finishIfLast() {
-            if (replies.size() + silent.size() < expected) return;
-            if (replies.isEmpty()) {
-                done.accept(new ActionResult(false, "no conversation replied: " + String.join("; ", silent)));
-                self.close();
-                return;
+        if (asked.isEmpty()) return new ActionResult(false, "chats is required");
+        StringBuilder joined = new StringBuilder();
+        java.util.List<String> silent = new java.util.ArrayList<>();
+        for (var e : asked.entrySet()) {
+            try {
+                joined.append("## ").append(e.getKey()).append("\n").append(e.getValue().get()).append("\n\n");
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return new ActionResult(false, "interrupted");
+            } catch (ExecutionException ee) {
+                silent.add(e.getKey() + ": " + reason(ee));
             }
-            StringBuilder joined = new StringBuilder();
-            replies.forEach((chat, reply) -> joined.append("## ").append(chat).append("\n").append(reply).append("\n\n"));
-            done.accept(new ActionResult(true, joined.toString().stripTrailing()));
-            self.close();
         }
+        if (joined.length() == 0) return new ActionResult(false, "no conversation replied: " + String.join("; ", silent));
+        return new ActionResult(true, joined.toString().stripTrailing());
     }
 
     /**

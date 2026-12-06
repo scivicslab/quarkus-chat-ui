@@ -1623,8 +1623,7 @@ public class ChatSession extends Interpreter {
         String text = systemMessageText();
         Map<String, String> servers = getMcpServers();
         try {
-            providerRef().ask(p -> { p.setMcpServers(servers); p.setSystemMessage(text); return null; },
-                    system.getManagedThreadPool()).get();
+            providerRef().ask(p -> { p.setMcpServers(servers); p.setSystemMessage(text); return null; }).get();
         } catch (Exception e) {
             logger.log(Level.WARNING, "Could not give the provider the system message", e);
         }
@@ -1733,24 +1732,19 @@ public class ChatSession extends Interpreter {
     }
 
     /**
-     * One LLM call, in continuation form. {@code done} gets an {@link ActionResult} with
-     * {@code success=true} when the response contains a tool-call request; {@code false} ("think" ->
-     * "end" via {@code finish}) when it is a plain final answer, the step limit was reached, the turn
-     * was cancelled, or the call errored.
+     * One LLM call. {@code success=true} when the response contains a tool-call request; {@code false}
+     * ("think" -> "end" via {@code finish}) when it is a plain final answer, the step limit was reached, the
+     * turn was cancelled, or the call errored.
      *
-     * <p>The call to the model is not waited for: the provider is asked with
-     * {@link LlmProvider#sendPromptThen} and this method returns, and the rest of the step runs when
-     * the provider says the call ended (AntiPattern {@code ProviderPollsItsRun_261206_oo01}). The
-     * Turing interpreter does not advance until {@code done} is called
-     * ({@link ChatSessionIIAR#stepExpectingActionAction}).</p>
+     * <p>This runs on the conversation actor's virtual thread and waits there for the provider to say the
+     * call ended ({@link #callLlmStep}); the wait holds no real thread.</p>
      *
-     * @param done receives the step's result, exactly once
+     * @return {@link ActionResult} with {@code success=true} if a tool call was found
      */
-    public void stepExpectingActionThen(Consumer<ActionResult> done) {
+    public ActionResult stepExpectingAction() {
         if (cancelScope.isCancelled()) {
             finalAnswer = null;
-            done.accept(new ActionResult(false, "cancelled"));
-            return;
+            return new ActionResult(false, "cancelled");
         }
         stepCount++;
         publishStatus();
@@ -1760,8 +1754,7 @@ public class ChatSession extends Interpreter {
             if (constructedPrompts.isEmpty()) {
                 finalAnswer = null;
                 turnEmitter.accept(ChatEvent.error("Prompt construction failed: " + built.getResult()));
-                done.accept(new ActionResult(false, "prompt construction error: " + built.getResult()));
-                return;
+                return new ActionResult(false, "prompt construction error: " + built.getResult());
             }
         }
         Constructed next = constructedPrompts.pollFirst();
@@ -1771,8 +1764,7 @@ public class ChatSession extends Interpreter {
             if (refused != null) {
                 finalAnswer = null;
                 turnEmitter.accept(ChatEvent.error("Request messages refused: " + refused));
-                done.accept(new ActionResult(false, "request messages refused: " + refused));
-                return;
+                return new ActionResult(false, "request messages refused: " + refused);
             }
         }
         // Attached images belong to the human's original message, sent once on this turn's first
@@ -1780,9 +1772,41 @@ public class ChatSession extends Interpreter {
         // carries no images of its own.
         List<String> stepImages = (stepCount == 1) ? pendingImages : List.of();
 
-        callLlmStepThen(promptToSend, stepImages, null,
-                outcome -> afterFirstCall(outcome, promptToSend, stepImages, done),
-                e -> done.accept(stepFailed(e, "Agent-loop LLM call failed")));
+        LlmStepOutcome outcome;
+        try {
+            outcome = callLlmStep(promptToSend, stepImages, null);
+        } catch (Exception e) {
+            return stepFailed(e, "Agent-loop LLM call failed");
+        }
+
+        // Cancel destroys the call that was in flight, and a destroyed call comes back with no text
+        // and no tool call. That is not an empty stop to retry: the retry below would send the same
+        // prompt again, so the Cancel the human just pressed would restart the turn instead of
+        // ending it.
+        // A call the provider could not finish is the turn's failure, whatever it streamed first. It is not an
+        // empty stop: a CLI that ended is not sent the same prompt again (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
+        ActionResult early = cancelledOrFailed(outcome);
+        if (early != null) return early;
+
+        // No tool call, no text and no error is not a final answer — a genuine one always has
+        // prose, and a genuine failure sets turnError. This is finish_reason=stop with nothing
+        // written, observed on qwen3.8-flash-next-iq3_xxs after a long tool observation: the
+        // model's chain of thought ran to a stop token before it ever reached <invoke> or an
+        // answer. Retried once, same prompt, as its own step — a second draw from the same model
+        // most often lands on a tool call or an answer (EmptyStopRetry_261009_oo01).
+        if (!outcome.cutOff() && outcome.calls().isEmpty() && outcome.text().isBlank() && turnError == null
+                && finalRequest == FinalRequest.NONE) {
+            turnEmitter.accept(ChatEvent.thinking(
+                    "\n→ retrying: the reply had no text and no tool call\n"));
+            stepCount++;
+            publishStatus();
+            try {
+                outcome = callLlmStep(promptToSend, stepImages, null);
+            } catch (Exception e) {
+                return stepFailed(e, "Agent-loop LLM retry failed");
+            }
+        }
+        return afterRetryChecks(outcome);
     }
 
     /** The turn's failure when a model call could not be made at all: the error is the turn's, and no answer stands. */
@@ -1792,58 +1816,6 @@ public class ChatSession extends Interpreter {
         turnEmitter.accept(ChatEvent.error("Error: " + e.getMessage()));
         finalAnswer = null;
         return new ActionResult(false, "error: " + e.getMessage());
-    }
-
-    /**
-     * Runs {@code rest} and hands its result to {@code done}; a throw from it ends the step as a failed
-     * one, so the interpreter that waits for {@code done} is never left waiting.
-     */
-    private void settleStep(Consumer<ActionResult> done, java.util.function.Supplier<ActionResult> rest) {
-        ActionResult result;
-        try {
-            result = rest.get();
-        } catch (Exception e) {
-            result = stepFailed(e, "Agent-loop step failed");
-        }
-        if (result != null) done.accept(result);
-    }
-
-    /** The step after its first model call: cancel and failure checks, then the one empty-stop retry. */
-    private void afterFirstCall(LlmStepOutcome first, String promptToSend, List<String> stepImages,
-                                Consumer<ActionResult> done) {
-        // Cancel destroys the call that was in flight, and a destroyed call comes back with no text
-        // and no tool call. That is not an empty stop to retry: the retry below would send the same
-        // prompt again, so the Cancel the human just pressed would restart the turn instead of
-        // ending it.
-        // A call the provider could not finish is the turn's failure, whatever it streamed first. It is not an
-        // empty stop: a CLI that ended is not sent the same prompt again (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
-        ActionResult early = cancelledOrFailed(first);
-        if (early != null) {
-            done.accept(early);
-            return;
-        }
-        // No tool call, no text and no error is not a final answer — a genuine one always has
-        // prose, and a genuine failure sets turnError. This is finish_reason=stop with nothing
-        // written, observed on qwen3.8-flash-next-iq3_xxs after a long tool observation: the
-        // model's chain of thought ran to a stop token before it ever reached <invoke> or an
-        // answer. Retried once, same prompt, as its own step — a second draw from the same model
-        // most often lands on a tool call or an answer (EmptyStopRetry_261009_oo01).
-        if (!first.cutOff() && first.calls().isEmpty() && first.text().isBlank() && turnError == null
-                && finalRequest == FinalRequest.NONE) {
-            turnEmitter.accept(ChatEvent.thinking(
-                    "\n→ retrying: the reply had no text and no tool call\n"));
-            stepCount++;
-            publishStatus();
-            callLlmStepThen(promptToSend, stepImages, null,
-                    second -> afterRetry(second, done),
-                    e -> done.accept(stepFailed(e, "Agent-loop LLM retry failed")));
-            return;
-        }
-        settleStep(done, () -> afterRetryChecks(first, done));
-    }
-
-    private void afterRetry(LlmStepOutcome outcome, Consumer<ActionResult> done) {
-        settleStep(done, () -> afterRetryChecks(outcome, done));
     }
 
     /** @return the step's result when a Cancel or a failed call ends it here, or {@code null} to go on */
@@ -1859,11 +1831,8 @@ public class ChatSession extends Interpreter {
         return null;
     }
 
-    /**
-     * The step after the first call and its empty-stop retry. Returns the step's result, or {@code null}
-     * when it asked for the one retry of the final request: that call's continuation answers {@code done}.
-     */
-    private ActionResult afterRetryChecks(LlmStepOutcome outcome, Consumer<ActionResult> done) {
+    /** The step after the first call and its empty-stop retry, with the one retry of the final request. */
+    private ActionResult afterRetryChecks(LlmStepOutcome outcome) {
         // A Cancel that landed during the retry call ends the turn too, and a tool call the model
         // had already asked for is not run.
         ActionResult early = cancelledOrFailed(outcome);
@@ -1901,17 +1870,18 @@ public class ChatSession extends Interpreter {
                     + (wasAToolCall ? "a tool call" : "empty") + "\n"));
             stepCount++;
             publishStatus();
-            callLlmStepThen("", List.of(), FINAL_REPLY_START,
-                    again -> settleStep(done, () -> {
-                        ActionResult stop = cancelledOrFailed(again);
-                        if (stop != null) return stop;
-                        String more = writtenAnswer(again);
-                        String text = more.isEmpty() ? "" : FINAL_REPLY_START + more;
-                        boolean toolCall = text.isEmpty() && (!again.calls().isEmpty() || !again.text().isBlank());
-                        return concludeStep(again, text, toolCall);
-                    }),
-                    e -> done.accept(stepFailed(e, "Agent-loop LLM retry of the final request failed")));
-            return null;
+            LlmStepOutcome again;
+            try {
+                again = callLlmStep("", List.of(), FINAL_REPLY_START);
+            } catch (Exception e) {
+                return stepFailed(e, "Agent-loop LLM retry of the final request failed");
+            }
+            ActionResult stop = cancelledOrFailed(again);
+            if (stop != null) return stop;
+            String more = writtenAnswer(again);
+            String text = more.isEmpty() ? "" : FINAL_REPLY_START + more;
+            boolean toolCall = text.isEmpty() && (!again.calls().isEmpty() || !again.text().isBlank());
+            return concludeStep(again, text, toolCall);
         }
         return concludeStep(outcome, writtenText, wasAToolCall);
     }
@@ -2094,11 +2064,13 @@ public class ChatSession extends Interpreter {
      * per attempt and increments {@link #stepCount} before each call, so a retry is its own step
      * in the record rather than a second draft overwriting the first.
      *
-     * @throws Exception whatever {@code providerRef.ask(...).get()} threw; the caller decides how
-     *                    a failed call ends the turn
+     * <p>The provider is told to start the call and answers the future {@code ended} when the call ends;
+     * this method waits for that future on the conversation actor's virtual thread. The wait holds no
+     * real thread, and the provider's actor stays free for the messages that reach it during the call.</p>
+     *
+     * @throws Exception when the step's own bookkeeping threw; the caller decides how a failed call ends the turn
      */
-    private void callLlmStepThen(String promptToSend, List<String> stepImages, String prefill,
-                                 Consumer<LlmStepOutcome> then, Consumer<Exception> onError) {
+    private LlmStepOutcome callLlmStep(String promptToSend, List<String> stepImages, String prefill) throws Exception {
         // The body the provider sends is kept so the I/O log can record it as it was sent
         // (RequestMessagesControl_261018_oo01); a provider with no request body leaves it null.
         String[] sentBody = {null};   // written by the provider's thread during the step, read after the step's call returned
@@ -2208,45 +2180,40 @@ public class ChatSession extends Interpreter {
                     turnEmitter.accept(event);
                 }
             };
-        // The model is asked and this method returns; the rest of the step runs when the provider says the call
-        // ended, once (AntiPattern ProviderPollsItsRun_261206_oo01). A failure that the provider reports ends the step
-        // as a failed one; what it streamed before stays in the step's record (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
-        Consumer<Throwable> ended = Once.of(thrown -> {
-            try {
-                boolean failed = false;
-                if (thrown != null) {
-                    Throwable cause = (thrown instanceof java.util.concurrent.ExecutionException
-                            || thrown instanceof java.util.concurrent.CompletionException) && thrown.getCause() != null
-                            ? thrown.getCause() : thrown;
-                    turnError = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-                    turnEmitter.accept(ChatEvent.error("Error: " + turnError));
-                    logToConversationSquad("WARNING", stepLabel + " failed: " + turnError);
-                    failed = true;
-                }
-                String text = assistantBuf.toString();
-                // A cut-off reply runs no tool: its last call, if it holds one, never closed, and the text
-                // before it is no answer either. The step's text is kept, and shown as the live trace rather
-                // than as the answer.
-                // A provider that gives the model its tools as definitions has had the server read the calls; the
-                // text is not read for them. What a call lacks is said in its result instead (runTool).
-                TextToolCallParser.Analysis analysis = cutOff[0] || failed
-                        ? new TextToolCallParser.Analysis(List.of(), List.of(), "read")
-                        : byDefinition() ? new TextToolCallParser.Analysis(List.copyOf(definedCalls), List.of(), "read")
-                        : TextToolCallParser.analyze(text, ChatSession::requiredParameters, this::toolOfThisConversation);
-                // A broken call attempt runs none of its calls: one call written wrong among several means the
-                // model's plan is not what it meant to send.
-                List<ToolCall> calls = analysis.broken() ? List.of() : analysis.calls();
-                answerStream.finish(cutOff[0] || failed || !calls.isEmpty() || analysis.broken());
-                recordStepIo(promptToSend, sentBody[0], text, thinkingBuf.toString(), calls, stepUsage[0]);
-                recordModelLimits(stepModelUsage[0], provider.getEffort());
-                turnTranscript.append("You wrote:\n").append(text).append("\n\n");
-                then.accept(new LlmStepOutcome(text, calls, cutOff[0], analysis, failed));
-            } catch (Exception e) {
-                onError.accept(e);
-            }
-        });
-        providerRef.tell(p -> p.sendPromptThen(promptToSend, turnModel, wrapped, ctx, ended), system.getManagedThreadPool())
-                .whenComplete((ignored, thrown) -> { if (thrown != null) ended.accept(thrown); });
+        // The provider reports the end of its call, once. A failure it reports ends the step as a failed
+        // one; what it streamed before stays in the step's record (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
+        CompletableFuture<Throwable> ended = new CompletableFuture<>();
+        providerRef.tell(p -> p.sendPromptThen(promptToSend, turnModel, wrapped, ctx, ended::complete), system.getManagedThreadPool())
+                .whenComplete((ignored, thrown) -> { if (thrown != null) ended.complete(thrown); });
+        Throwable thrown = ended.get();
+        boolean failed = false;
+        if (thrown != null) {
+            Throwable cause = (thrown instanceof java.util.concurrent.ExecutionException
+                    || thrown instanceof java.util.concurrent.CompletionException) && thrown.getCause() != null
+                    ? thrown.getCause() : thrown;
+            turnError = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+            turnEmitter.accept(ChatEvent.error("Error: " + turnError));
+            logToConversationSquad("WARNING", stepLabel + " failed: " + turnError);
+            failed = true;
+        }
+        String text = assistantBuf.toString();
+        // A cut-off reply runs no tool: its last call, if it holds one, never closed, and the text
+        // before it is no answer either. The step's text is kept, and shown as the live trace rather
+        // than as the answer.
+        // A provider that gives the model its tools as definitions has had the server read the calls; the
+        // text is not read for them. What a call lacks is said in its result instead (runTool).
+        TextToolCallParser.Analysis analysis = cutOff[0] || failed
+                ? new TextToolCallParser.Analysis(List.of(), List.of(), "read")
+                : byDefinition() ? new TextToolCallParser.Analysis(List.copyOf(definedCalls), List.of(), "read")
+                : TextToolCallParser.analyze(text, ChatSession::requiredParameters, this::toolOfThisConversation);
+        // A broken call attempt runs none of its calls: one call written wrong among several means the
+        // model's plan is not what it meant to send.
+        List<ToolCall> calls = analysis.broken() ? List.of() : analysis.calls();
+        answerStream.finish(cutOff[0] || failed || !calls.isEmpty() || analysis.broken());
+        recordStepIo(promptToSend, sentBody[0], text, thinkingBuf.toString(), calls, stepUsage[0]);
+        recordModelLimits(stepModelUsage[0], provider.getEffort());
+        turnTranscript.append("You wrote:\n").append(text).append("\n\n");
+        return new LlmStepOutcome(text, calls, cutOff[0], analysis, failed);
     }
 
     /**
@@ -2869,8 +2836,7 @@ public class ChatSession extends Interpreter {
                 } else if (byDefinition() && !provider.parksToolCalls() && !drivesConversation(tc.name())
                         && !(summarizePages && returnsPages(tc.name()))) {
                     turnToolCalls++;
-                    fullObservation = providerRef().ask(p -> p.callTool(tc.name(), tc.argumentsJson(), cancelScope),
-                            system.getManagedThreadPool()).get();
+                    fullObservation = providerRef().ask(p -> p.callTool(tc.name(), tc.argumentsJson(), cancelScope)).get();
                     if (fullObservation == null) fullObservation = "error: the provider runs no tools";
                     // An external MCP server does not write this I/O log (ExternalMcpServersOfAConversation_261120_oo01).
                     recordHere = isExternalTool(tc.name());
@@ -2902,7 +2868,7 @@ public class ChatSession extends Interpreter {
             // The results go back as tool messages under each call's id; the next step adds no user
             // message (OpenAiCompatStandardToolCalling_261120_oo01).
             try {
-                providerRef().ask(p -> { p.addToolResults(results); return null; }, system.getManagedThreadPool()).get();
+                providerRef().ask(p -> { p.addToolResults(results); return null; }).get();
             } catch (Exception e) {
                 logger.log(Level.WARNING, "Could not give the provider the tool results", e);
             }
@@ -3128,14 +3094,14 @@ public class ChatSession extends Interpreter {
 
     /**
      * One call to this conversation's model, whose streamed text is shown as "thinking" like the agent
-     * loop's own calls. It returns at once; {@code replied} or {@code failed} runs when the call ends.
+     * loop's own calls. Waits for the call to end on the conversation actor's virtual thread.
      *
      * @param prompt  what to ask
      * @param noThink whether to ask the model to skip its thinking phase
-     * @param replied receives the model's reply text
-     * @param failed  receives what made the call fail
+     * @return the model's reply text
+     * @throws Exception what made the call fail
      */
-    private void callModelThen(String prompt, boolean noThink, Consumer<String> replied, Consumer<Exception> failed) {
+    private String callModel(String prompt, boolean noThink) throws Exception {
         StringBuilder buf = new StringBuilder();
         ProviderContext ctx = new ProviderContext(apiKey, List.of(), noThink, () -> {}).withCancel(cancelScope);
         Consumer<ChatEvent> wrapped = event -> {
@@ -3144,18 +3110,16 @@ public class ChatSession extends Interpreter {
                 turnEmitter.accept(ChatEvent.thinking(event.content()));
             }
         };
-        Consumer<Throwable> ended = Once.of(thrown -> {
-            if (thrown == null) {
-                replied.accept(buf.toString());
-            } else {
-                failed.accept(thrown instanceof Exception e ? e : new RuntimeException(thrown));
-            }
-        });
-        providerRef().tell(p -> p.sendPromptThen(prompt, turnModel, wrapped, ctx, ended), system.getManagedThreadPool())
-                .whenComplete((ignored, thrown) -> { if (thrown != null) ended.accept(thrown); });
+        CompletableFuture<Throwable> ended = new CompletableFuture<>();
+        providerRef().tell(p -> p.sendPromptThen(prompt, turnModel, wrapped, ctx, ended::complete), system.getManagedThreadPool())
+                .whenComplete((ignored, thrown) -> { if (thrown != null) ended.complete(thrown); });
+        Throwable thrown = ended.get();
+        if (thrown != null) throw thrown instanceof Exception e ? e : new RuntimeException(thrown);
+        return buf.toString();
     }
 
     /**
+     *     /**
      * Whether the end-of-turn step runs. On unless {@code -Dchat-ui.reminder-decision=false}, which turns the
      * model call off for an instance that must not pay it (the test suite does, except where it tests the step).
      */
@@ -3230,29 +3194,27 @@ public class ChatSession extends Interpreter {
      *
      * @return always {@code success=true}: a failure here must not stop the turn from ending
      */
-    public void decideReminderThen(Consumer<ActionResult> done) {
+    public ActionResult decideReminder() {
         ActionResult ended = new ActionResult(true, "reminder decided");
         // A turn that ends with a question promises nothing: the answer comes back as a new message.
         if (personQuestion != null) {
             noteReminderDecision("NONE | the turn ended with a question to the person (ask_person)", null, null);
-            done.accept(new ActionResult(true, "asked the person"));
-            return;
+            return new ActionResult(true, "asked the person");
         }
         try {
-            decideReminderNow(() -> done.accept(ended));
+            decideReminderNow();
         } catch (Exception e) {
             logger.log(Level.WARNING, "The end-of-turn reminder decision failed", e);
             noteReminderDecision("SKIPPED | the decision failed: " + e.getMessage(), null, null);
-            done.accept(ended);
         }
+        return ended;
     }
 
-    /** The decision, up to the one model call; {@code finished} runs once the decision is noted, whichever way it went. */
-    private void decideReminderNow(Runnable finished) throws Exception {
-        if (!reminderDecisionEnabled) { finished.run(); return; }
+    /** The decision, up to the one model call and the note of what it decided. */
+    private void decideReminderNow() throws Exception {
+        if (!reminderDecisionEnabled) return;
         if (cancelScope.isCancelled() || cancelScope.isPauseRequested() || turnError != null || finalAnswer == null || finalAnswer.isBlank()) {
             noteReminderDecision("SKIPPED | the turn has no final answer", null, null);
-            finished.run();
             return;
         }
         List<OpenRequests.Outstanding> out = openRequests.outstandingChildren();
@@ -3260,7 +3222,6 @@ public class ChatSession extends Interpreter {
             noteReminderDecision("COVERED | covered by child-reply watch (" + out.size() + " request(s) still out: "
                     + out.stream().map(OpenRequests.Outstanding::requestId).collect(java.util.stream.Collectors.joining(", "))
                     + ")", null, null);
-            finished.run();
             return;
         }
         // Who the answer was written to: the conversation that asked, or the person.
@@ -3275,25 +3236,17 @@ public class ChatSession extends Interpreter {
         String answerText = answerBeforeDecision != null && !answerBeforeDecision.isBlank()
                 ? answerBeforeDecision + "\n\n" + finalAnswer : finalAnswer;
         String prompt = ReminderDecision.prompt(answerText, addressee, AskChatTool.unansweredFrom(myChatName()), now);
-        String req0 = request;
-        String asker0 = asker;
-        callModelThen(prompt, true,
-                reply -> {
-                    try {
-                        registerDecision(reply, prompt, answerText, req0, asker0, reminded);
-                    } catch (Exception e) {
-                        logger.log(Level.WARNING, "The end-of-turn reminder decision failed", e);
-                        noteReminderDecision("SKIPPED | the decision failed: " + e.getMessage(), null, null);
-                    }
-                    finished.run();
-                },
-                e -> {
-                    noteReminderDecision("SKIPPED | the model call failed: " + e.getMessage(), prompt, null);
-                    finished.run();
-                });
+        String reply;
+        try {
+            reply = callModel(prompt, true);
+        } catch (Exception e) {
+            noteReminderDecision("SKIPPED | the model call failed: " + e.getMessage(), prompt, null);
+            return;
+        }
+        registerDecision(reply, prompt, answerText, request, asker, reminded);
     }
 
-    /** What the model's reply decides: nothing, or a reminder registered with the timekeeper. */
+        /** What the model's reply decides: nothing, or a reminder registered with the timekeeper. */
     private void registerDecision(String reply, String prompt, String answerText, String request, String asker,
                                   FollowUpTo reminded) throws Exception {
         ReminderDecision decision = ReminderDecision.parse(reply, answerText);
