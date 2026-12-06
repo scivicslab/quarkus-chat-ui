@@ -11,7 +11,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>The work runs as one message of its own actor, so on that actor's virtual thread, not on a real
  * thread and not on a thread this code starts itself. A blocked read there costs a virtual thread, which
  * is what a blocking read is for; CPU-heavy work does not belong in a job. The actor is created for the
- * job and closed when the work ends, however it ends, so a job leaves nothing running.</p>
+ * job and closes itself as the work's message ends, however it ends, so a job leaves nothing running.</p>
  *
  * <p>{@link #cancel()} is sent with {@code tellNow}: the actor's one message is the work itself, still
  * running, so a message sent through its mailbox would wait behind the very work it means to stop. The
@@ -67,9 +67,15 @@ public final class BlockingJob<R> {
     private BlockingJob(String name, Body<R> body, Runnable canceller) {
         this.owner = new ActorRef<>(name, new Work<>(body, canceller));
         // The future is the one the owner's own ask returns: it completes with the work's value, or fails with what the
-        // work threw. The owner is closed as the work ends.
-        this.result = owner.ask(Work::run);
-        result.whenComplete((value, failure) -> owner.close());
+        // work threw. The work's message closes its own actor as its last act (close() called from the actor's own turn
+        // does not wait for itself), so no continuation is attached to the future.
+        this.result = owner.ask(w -> {
+            try {
+                return w.run();
+            } finally {
+                owner.close();
+            }
+        });
     }
 
     /**
@@ -86,8 +92,8 @@ public final class BlockingJob<R> {
     }
 
     /**
-     * @return the future of the work's value; it fails with what the work threw, and completes before the
-     *         actor closes, so a caller that waits on it sees the end of the work
+     * @return the future of the work's value; it fails with what the work threw, and completes as the work's
+     *         message ends, so a caller that waits on it sees the end of the work
      */
     public CompletableFuture<R> result() {
         return result;

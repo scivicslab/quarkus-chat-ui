@@ -49,7 +49,8 @@
 ## Removing handmade async (chat-29)
 - A turn that no longer holds the chat's mailbox changes what tests may assume: a `tell(tryDispatch)` that used to queue behind the running turn now runs at once and sees `busy`. Test rigs must wire `setPromptQueueName` as production does, so the end of a turn tells the queue.
 - `ActorRef.close()` waits for a running pool action; never call it on a path others wait on (cancel). Tell the actor to close itself instead.
-- A blocking Turing run cannot take a late answer; use `runUntilEndThen`/`execCodeThen` wherever an action may answer later.
+- Do not give an action a continuation (`runUntilEndThen`, `execCodeThen`, a `Consumer<ActionResult>`). An action that waits for another actor's answer is marked `@Action(orchestrates = true)` and waits with one `get` on the actor's virtual thread (decision of 2026-12-06: waiting on a virtual thread is fine). A caller that must return at once hands the wait to a job's virtual thread, or the end arrives as a message to the actor itself (`ChatSession.pollAutonomousActivity`, `Project.run`). `ConcurrencyPrimitiveRatchetTest` counts `whenComplete`/`thenAccept`/`thenApply`/`thenCompose`/`thenRun` so none comes back.
+- A step of a workflow that runs on a conversation's actor thread must say `execution: direct`; without it the action runs on a real thread of the managed pool and mutates the conversation's fields off its mailbox (`ConversationWorkflowsRunDirectTest`).
 - When a test hangs, put a log line in each action the failing scan visits before theorising.
 - Saying "no replacement possible" for a wait (`RateSlots`: POJO-actor has no delayed-reply future) was antipattern 080 itself. Before declaring a wait irreplaceable, read how the reference project (AI-workspace `Ticks`, `E2eWait`) does it: a scheduler message completes a future the caller joins.
 - Do not hand work back to the Vert.x context with an own executor; use `Future.fromCompletionStage(stage, context)`.

@@ -59,7 +59,13 @@ final class PooledStream {
                     String element = onFailure.apply(t);
                     feed.tell(x -> x.send(element));
                 }
-                feed.tell(Feed::end).whenComplete((v, failure) -> feed.close());
+                // The end goes through the mailbox like every element, so it comes after them; this virtual thread waits
+                // for it, then closes the feed (close() from the feed's own tellNow work does not wait for itself).
+                try {
+                    feed.tell(Feed::end).join();
+                } finally {
+                    feed.close();
+                }
             });
         });
     }

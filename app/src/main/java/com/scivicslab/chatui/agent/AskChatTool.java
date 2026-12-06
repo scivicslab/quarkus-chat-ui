@@ -356,23 +356,34 @@ public final class AskChatTool {
     }
 
     /**
-     * Runs {@code delivery} when {@code done} completes, on a job of its own. {@code done} completes inside the
-     * target's actor, and a delivery blocks (it asks the caller's queue, or calls another instance), so it must not run
-     * there: the completion only starts the job. What the delivery throws is logged, as nothing else would see it.
+     * Runs {@code delivery} once {@code done} has completed, on a job of its own. The caller returns at once, so something
+     * has to wait for the answer: the job's virtual thread does, with one {@code get} (no continuation is attached to
+     * {@code done}, which completes inside the target's actor and so must not run a delivery that blocks, as this one does
+     * when it asks the caller's queue or calls another instance). What the delivery throws is logged, as nothing else would see it.
      *
      * @param done     the target's answer
      * @param delivery what to do with the answer or the failure
      */
     public static void deliverWhenDone(CompletableFuture<TurnReply> done,
                                        java.util.function.BiConsumer<TurnReply, Throwable> delivery) {
-        done.whenComplete((reply, failure) -> com.scivicslab.chatui.kernel.BlockingJob.start("reply-delivery", () -> {
+        com.scivicslab.chatui.kernel.BlockingJob.start("reply-delivery", () -> {
+            TurnReply reply = null;
+            Throwable failure = null;
+            try {
+                reply = done.get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                failure = e.getCause() != null ? e.getCause() : e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failure = e;
+            }
             try {
                 delivery.accept(reply, failure);
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "a reply could not be delivered", e);
             }
             return null;
-        }, null));
+        }, null);
     }
 
     /**

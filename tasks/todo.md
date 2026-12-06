@@ -1721,6 +1721,8 @@ No deadlock: ChatSession is not blocked while the CLI waits, because `sendPrompt
   - Also found: the new Claude preface had runs of spaces inside sentences (the text block lost its line continuations when written); fixed and pinned in `ParkedCallTest`.
 - [x] 7. `doc_SCIVICS003` `bf4f3ab`: new design document `HarnessCliCallsParkedInTheConversationLoop_261124_oo01`; 270 and 280 point to it where their reasoning no longer holds.
 
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
 ## Own asynchrony out of chat-ui (2026-12-03, the person: "all of it, own async is forbidden")
 
 Rule: only the `CompletableFuture` that `ActorRef.tell/ask` returns, joined or composed at the call site, may remain. Everything else is an actor message: results by `tell` to an owner actor, waiting by the actor's own queue, blocking I/O on the managed pool through `ask(action, pool)`. Nothing is "left with a reason". Order 1, 7, 3, 4, 2, 5, 6; W206 tests green at each step.
@@ -1765,6 +1767,8 @@ Per finding:
 - **Blocked by one library capability (finding 2, and `RateSlots` of 3):** POJO-actor has no *deferred reply*: a way to obtain a future that a LATER message (or a timer) completes. `ActorRef.ask` (`ActorRef.java:410`) completes its future only when the asked message's action returns, and `Scheduler.scheduleOnce` (`Scheduler.java:277`) returns a task id while its internal `ask` future (`Scheduler.java:384`) is private. Every remaining hand-off is exactly this: a waiter that must hold something until an event that does not exist yet: `QueueItem.done` / `OpenRequests.done` / `turnDone` / `PlanRunner.done` / `Project.run` (the result of a turn that has not run), `EventQueue.take` / `StateOwner.poll` (the next event of a CLI), `CliProcess.parked` / `CodexProvider.parked` / `LlmProvider.parkToolCall` (the answer of a tool call), `RateSlots.due` (a set time). With a `Reply<R>` handle (for example `ask((obj, reply) -> ...)` whose message may end without answering, and `reply.complete(v)` called later from another message or from a `Scheduler` task) each of these becomes ask + thenAccept -> tell. Without it the only waiting form is a hand-made `CompletableFuture`.
 
 
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
 ## (a) sites rewritten with Scheduler+tell (2026-12-03/04)
 
 Rule: no `new CompletableFuture` completed by another thread, no collection of futures, no future handed to a waiter. The waiter is held as an `ActorRef` and told. The one place a plain thread must block (the "(b)" boundaries) looks at an actor through `SyncWaiter` (`ask(...).join()` with a 1 to 20 ms sleep; its one `Thread.sleep` line is in `concurrency-baseline.txt`). Missing POJO-actor capability: a deferred reply (a future completed by a later message or timer).
@@ -1782,6 +1786,8 @@ Rule: no `new CompletableFuture` completed by another thread, no collection of f
 
 Final counts on W206: kernel 165, app 1227, harness 103 (before the app commit), all green; `ConcurrencyPrimitiveRatchetTest` green.
 
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
+
 ## t1360/t1361: remove handmade async (branch `remove-handmade-async`)
 
 Plan
@@ -1798,6 +1804,8 @@ Plan
 
 Review
 - (filled in at the end)
+
+> **Superseded (2026-12-06):** the continuation designs below (`runUntilEndThen`, `AskLeg`, `sendPromptThen`, `thenAccept -> tell`, `PlanRunner.setFinished`) were given up. The branch returned to `main`'s blocking form: the wait is one `get` on a virtual thread, and a caller that must return at once gets the end as a message to its own actor. What is in the code is described in docs 080 to 084. Read the sections below as history, not as the plan.
 
 ## Review: removing handmade async (branch `remove-handmade-async`)
 

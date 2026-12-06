@@ -567,15 +567,9 @@ public class Project {
             jobs.put(jobId, queued.started());
             log(name, "INFO", "started workflow " + entry.workflow() + describe(entry.parameters()));
 
-            ActorRef<Project> me = self;
-            CompletableFuture<String> done = run(runnerRef, name, entry.yaml());
-            // `done` is completed from inside the last transition (finish), before that transition's
-            // own log line is written. Queue an empty message behind the run on the runner's mailbox
-            // and record the end only once that has been processed, so the job's log reads in order:
-            // start, every step, then the end.
-            done.whenComplete((result, error) ->
-                    runnerRef.tell(interp -> { })
-                             .whenComplete((v, ignored) -> me.tell(p -> p.jobFinished(jobId, result, error))));
+            // The run ends with a message to this actor ({@link #jobFinished}), sent by the run itself as its last
+            // act, after the job's last log line; nothing here waits for it and no continuation is attached.
+            run(self, jobId, runnerRef, name, entry.yaml());
         } catch (RuntimeException e) {
             LOG.log(Level.WARNING, "Could not start " + name, e);
             jobs.put(jobId, queued.ended(FAILED, "(job could not start: " + e + ")"));
@@ -593,9 +587,11 @@ public class Project {
      * Resets the runner, loads {@code yaml} into it and runs it, all as one ordinary {@code tell}
      * ({@code PlanRunnerLifecycleManagement_260829_oo01}).
      *
-     * @return a future completed with the run's outcome
+     * <p>The last act of that {@code tell}, whatever the run did, is a message to {@code project} that the job ended
+     * ({@link #jobFinished}). It is sent from inside the run's own message, so every log line of the run is already
+     * written when the end is recorded: the job's log reads start, every step, then the end.</p>
      */
-    private static CompletableFuture<String> run(PlanRunnerIIAR runnerRef, String name, String yaml) {
+    private static void run(ActorRef<Project> project, String jobId, PlanRunnerIIAR runnerRef, String name, String yaml) {
         CompletableFuture<String> done = new CompletableFuture<>();
         runnerRef.tell(interp -> {
             PlanRunner runner = (PlanRunner) interp;
@@ -626,9 +622,11 @@ public class Project {
                 // this runner's thread silently and the job would stay RUNNING until tick noticed.
                 LOG.log(Level.WARNING, "job " + name + " failed", t);
                 runner.complete("(plan failed: " + t + ")");
+            } finally {
+                // `done` is complete by now: finish/reportFailure, or runner.complete above, completed it.
+                project.tell(p -> p.jobFinished(jobId, done.getNow(null), null));
             }
         });
-        return done;
     }
 
     /**

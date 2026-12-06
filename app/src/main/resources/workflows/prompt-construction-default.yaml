@@ -15,3 +15,6 @@ steps:
     actions:
       - actor: ..
         method: buildDefaultPrompt
+        # buildDefaultPrompt reads and writes ChatSession's own fields; it must run on the thread that called
+        # runUntilEnd(), the conversation's actor thread, not on a pool thread (see chat-session-agent-loop.yaml).
+        execution: direct
