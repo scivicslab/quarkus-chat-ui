@@ -110,11 +110,11 @@ class AskPersonEndsTheTurnTest {
 
     private static Turn runTurn(ChatSessionIIAR iiar, String source, String requestId) throws Exception {
         List<ChatEvent> emitted = new CopyOnWriteArrayList<>();
-        TurnProbe done = new TurnProbe();
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             // A key, as PromptQueue always gives one: done carries the answer and its ending under it.
-            c.start("write the TeXbook of fcitx5", null, emitted::add, chatRef, done.end(),
+            c.start("write the TeXbook of fcitx5", null, emitted::add, chatRef, done,
                     "result-" + System.nanoTime(), false, List.of(), source, requestId);
             c.runUntilEnd();
         }).join();

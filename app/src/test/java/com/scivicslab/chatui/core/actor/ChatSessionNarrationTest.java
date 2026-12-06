@@ -76,7 +76,7 @@ class ChatSessionNarrationTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("read the file", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
+            c.start("read the file", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
         return emitted;

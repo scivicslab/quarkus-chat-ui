@@ -60,7 +60,7 @@ class ChatSessionPromptWorkflowTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start(userPrompt, null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
+            c.start(userPrompt, null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
         return provider;
@@ -96,7 +96,7 @@ class ChatSessionPromptWorkflowTest {
         iiar.tellNow(a -> ((ChatSession) a).setProviderName(providerRef.getName())).join();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("hello", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
+            c.start("hello", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 

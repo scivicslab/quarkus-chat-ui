@@ -36,7 +36,7 @@ class QueueSurvivesRestartTest {
 
     private static void hold(ActorRef<PromptQueue> queue, ChatSessionIIAR chat, String text, List<String> images) throws Exception {
         queue.tell(q -> q.enqueue(text, null, "queue", e -> { }, chat.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, false, images)).get(5, TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, false, images)).get(5, TimeUnit.SECONDS);
     }
 
     @Test
@@ -81,7 +81,7 @@ class QueueSurvivesRestartTest {
 
     private static void holdAsked(ActorRef<PromptQueue> queue, ChatSessionIIAR chat, String text, boolean noThink) throws Exception {
         queue.tell(q -> q.enqueue(text, null, "queue", e -> { }, chat.asChatSessionRef(),
-                ChatSession.ASK_CHAT_SOURCE_PREFIX + "project1/chat-01", null, TurnEnd.nobody(), noThink, false,
+                ChatSession.ASK_CHAT_SOURCE_PREFIX + "project1/chat-01", null, new CompletableFuture<>(), noThink, false,
                 List.of())).get(5, TimeUnit.SECONDS);
     }
 

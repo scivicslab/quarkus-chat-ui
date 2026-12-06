@@ -64,7 +64,7 @@ class ChatBoardTest {
 
             ActorRef<ChatSession> ref = chat.asChatSessionRef();
             ref.tellNow(c -> {
-                c.start("hello", null, e -> { }, ref, TurnEnd.nobody(), null, false);
+                c.start("hello", null, e -> { }, ref, new java.util.concurrent.CompletableFuture<>(), null, false);
                 c.runUntilEnd();
             });
             Waits.join(provider.inTurn, 10_000, "the turn did not start");

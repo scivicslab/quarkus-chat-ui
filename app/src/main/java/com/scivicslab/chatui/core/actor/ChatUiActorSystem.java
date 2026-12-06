@@ -2224,7 +2224,7 @@ public class ChatUiActorSystem implements ConversationControls {
         java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> watchers =
                 sse == null ? event -> { } : event -> sse.tell(c -> c.emit(event));
         queue.tell(q -> q.enqueue(text, null, "queue", watchers, session.asChatSessionRef(), source, null,
-                TurnEnd.nobody(), false, true, List.of(), null, false));
+                new java.util.concurrent.CompletableFuture<>(), false, true, List.of(), null, false));
         return null;
     }
 

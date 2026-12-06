@@ -18,7 +18,7 @@ class OpenRequestsPromiseTest {
         first.sentWithoutAnOriginal("project1/chat-01:s47:t1378:r1", "project1/chat-02", 1_000L);
         first.promised("project1/chat-01:s47:t1378:r1", "project1/chat-02", 3_601_000L);
         OpenRequests second = new OpenRequests();
-        second.load(new org.json.JSONObject(first.toJson().toString()), (id, asker, urgent, link) -> TurnEnd.nobody());
+        second.load(new org.json.JSONObject(first.toJson().toString()), (id, asker, urgent, link) -> new CompletableFuture<>());
         assertEquals(java.util.Set.of("project1/chat-01:s47:t1378:r1"), second.promisedRequests());
     }
 

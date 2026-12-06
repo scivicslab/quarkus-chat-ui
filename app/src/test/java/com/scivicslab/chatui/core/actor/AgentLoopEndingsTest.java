@@ -115,9 +115,9 @@ class AgentLoopEndingsTest {
         String[] result = new String[2];
         chatRef.tellNow(c -> {
             if (requestId == null) {
-                c.start(QUESTION, null, e -> {}, chatRef, TurnEnd.nobody(), "key", false);
+                c.start(QUESTION, null, e -> {}, chatRef, new CompletableFuture<>(), "key", false);
             } else {
-                c.start(QUESTION, null, e -> {}, chatRef, TurnEnd.nobody(), "key", false, List.of(),
+                c.start(QUESTION, null, e -> {}, chatRef, new CompletableFuture<>(), "key", false, List.of(),
                         ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + "project1/chat-03", requestId);
             }
             c.runUntilEnd();

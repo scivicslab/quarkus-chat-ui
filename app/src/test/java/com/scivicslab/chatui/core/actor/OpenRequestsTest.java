@@ -19,17 +19,17 @@ class OpenRequestsTest {
     @Test
     void aRequestWithNoChildRequestsIsAnsweredByTheTurnItStarted() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
-        assertSame(done.end(), open.turnEnded("a:t1:r1", answer("42", "b:t1")));
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
+        assertSame(done, open.turnEnded("a:t1:r1", answer("42", "b:t1")));
         assertEquals("42", done.join().reply());
     }
 
     @Test
     void theAnswerWaitsUntilEveryChildRequestHasReturned() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         open.childSent("a:t1:r1", "b:t1:r2");
         assertNull(open.turnEnded("a:t1:r1", answer("sent both", "b:t1")), "the first turn only handed the work out");
@@ -51,8 +51,8 @@ class OpenRequestsTest {
         // chat-38's case: the full report came in a turn that ended with one request still out, and
         // the turn that saw the last reply return only said the report had been sent.
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         open.childSent("a:t1:r1", "b:t1:r2");
         open.replyArrived("b:t1:r1");
@@ -70,8 +70,8 @@ class OpenRequestsTest {
     @Test
     void aFailedLastTurnStillDeliversTheEarlierAnswers() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         open.turnEnded("a:t1:r1", answer("REPORT", "b:t1"));
         open.replyArrived("b:t1:r1");
@@ -85,8 +85,8 @@ class OpenRequestsTest {
     @Test
     void aCorrectionSentFromAReplyTurnIsAChildRequestToo() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         open.turnEnded("a:t1:r1", answer("sent", "b:t1"));
         String original = open.replyArrived("b:t1:r1");
@@ -100,8 +100,8 @@ class OpenRequestsTest {
     @Test
     void aRequestIsAnsweredOnceAndItsAskerIsKeptForAFollowUp() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "project1/chat-01", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "project1/chat-01", done);
         assertNull(open.askerIfAnswered("a:t1:r1"));
         open.turnEnded("a:t1:r1", answer("will report later", "b:t1"));
         assertNull(open.turnEnded("a:t1:r1", answer("again", "b:t2")), "a second answer is not sent");
@@ -112,9 +112,9 @@ class OpenRequestsTest {
     @Test
     void anAnsweredRequestIsForgottenWhenTheNextOneArrives() {
         OpenRequests open = new OpenRequests();
-        open.received("a:t1:r1", "a", TurnEnd.nobody());
+        open.received("a:t1:r1", "a", new CompletableFuture<>());
         open.turnEnded("a:t1:r1", answer("x", "b:t1"));
-        open.received("a:t2:r1", "a", TurnEnd.nobody());
+        open.received("a:t2:r1", "a", new CompletableFuture<>());
         assertEquals(-1, open.outstanding("a:t1:r1"));
         assertEquals(0, open.outstanding("a:t2:r1"));
     }
@@ -131,8 +131,8 @@ class OpenRequestsTest {
     @Test
     void aReturnedChildRequestCanBeReopenedAndTheAnswerWaitsForItsReport() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         assertNull(open.turnEnded("a:t1:r1", answer("asked b", "m:t1")));
         assertEquals("a:t1:r1", open.replyArrived("b:t1:r1"), "b said it would report later");
@@ -144,7 +144,7 @@ class OpenRequestsTest {
         assertEquals(1_000L, open.outstandingChildren().get(0).sentAt(), "the no-reply timer counts from the reopening");
 
         assertEquals("a:t1:r1", open.replyArrived("b:t1:r1"), "the follow-up passes through like a reply");
-        assertSame(done.end(), open.turnEnded("a:t1:r1", answer("final", "m:t3")));
+        assertSame(done, open.turnEnded("a:t1:r1", answer("final", "m:t3")));
         assertTrue(done.join().reply().contains("[answer of turn m:t2]\nwaiting for b"), done.join().reply());
         assertTrue(done.join().reply().endsWith("[answer of turn m:t3]\nfinal"), done.join().reply());
     }
@@ -152,11 +152,11 @@ class OpenRequestsTest {
     @Test
     void aChildRequestOfARequestAlreadyAnsweredIsNotReopened() {
         OpenRequests open = new OpenRequests();
-        TurnProbe done = new TurnProbe();
-        open.received("a:t1:r1", "a", done.end());
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
+        open.received("a:t1:r1", "a", done);
         open.childSent("a:t1:r1", "b:t1:r1");
         open.replyArrived("b:t1:r1");
-        assertSame(done.end(), open.turnEnded("a:t1:r1", answer("answered at once", "m:t1")));
+        assertSame(done, open.turnEnded("a:t1:r1", answer("answered at once", "m:t1")));
 
         assertEquals(OpenRequests.Reopening.ALREADY_ANSWERED, open.reopen("b:t1:r1", "b", 1_000L));
         assertEquals(OpenRequests.Reopening.NOT_SENT_FOR_A_REQUEST, open.reopen("x:t9:r9", "x", 1_000L));
@@ -165,7 +165,7 @@ class OpenRequestsTest {
     @Test
     void aChildRequestStillOutIsNotReopenedAndAnOpenedOneCanBeClosed() {
         OpenRequests open = new OpenRequests();
-        open.received("a:t1:r1", "a", TurnEnd.nobody());
+        open.received("a:t1:r1", "a", new CompletableFuture<>());
         open.childSent("a:t1:r1", "b:t1:r1");
         assertEquals(OpenRequests.Reopening.STILL_OUT, open.reopen("b:t1:r1", "b", 1_000L));
 

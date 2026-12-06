@@ -69,7 +69,7 @@ class ChatSessionRepeatedCallTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         String[] result = new String[2];
         chatRef.tellNow(c -> {
-            c.start("find something", null, event -> {}, chatRef, TurnEnd.nobody(), "key", false);
+            c.start("find something", null, event -> {}, chatRef, new CompletableFuture<>(), "key", false);
             c.runUntilEnd();
             result[0] = c.getCompletedResult("key");
             result[1] = c.getCompletedEnding("key");

@@ -54,9 +54,9 @@ class ScreenPromptsAskForThinkingThemselvesTest {
 
     private static void send(ChatUiActorSystem system, String source, boolean noThink) throws Exception {
         ChatSessionIIAR session = system.getChatSession("project1", "01");
-        TurnProbe done = new TurnProbe();
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
         system.getPromptQueue("project1", "01").tell(q -> q.enqueue("hello", null, "queue", e -> { },
-                session.asChatSessionRef(), source, null, done.end(), noThink, true, List.of(), null, false)).get(10, TimeUnit.SECONDS);
+                session.asChatSessionRef(), source, null, done, noThink, true, List.of(), null, false)).get(10, TimeUnit.SECONDS);
         done.get(20, TimeUnit.SECONDS);
     }
 

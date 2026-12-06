@@ -126,15 +126,15 @@ class ParallelReadOnlyCallsTest {
         return iiar;
     }
 
-    private static TurnProbe startTurn(ChatSessionIIAR iiar, List<String> announced) {
-        TurnProbe done = new TurnProbe();
+    private static CompletableFuture<TurnReply> startTurn(ChatSessionIIAR iiar, List<String> announced) {
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         Consumer<ChatEvent> emitter = e -> {
             String text = String.valueOf(e.content());
             if (text.startsWith("Observation (")) announced.add(text.substring("Observation (".length(), text.indexOf(')')));
         };
         chatRef.tellNow(c -> {
-            c.start("go", null, emitter, chatRef, done.end(), "result-" + System.nanoTime(), false, List.of(), "screen", null);
+            c.start("go", null, emitter, chatRef, done, "result-" + System.nanoTime(), false, List.of(), "screen", null);
             c.runUntilEnd();
         });
         return done;
@@ -238,7 +238,7 @@ class ParallelReadOnlyCallsTest {
                 new Call("fetch", "a"), new Call("fetch", "b"), new Call("fetch", "c"), new Call("fetch", "d")));
         ChatSessionIIAR iiar = session(provider, List.of(probe.held("fetch", hold)));
         try {
-            TurnProbe done = startTurn(iiar, new CopyOnWriteArrayList<>());
+            CompletableFuture<TurnReply> done = startTurn(iiar, new CopyOnWriteArrayList<>());
             Waits.await(5_000, "four calls are running", () -> probe.now.get() >= 4);
             assertEquals(4, probe.now.get(), "four calls are running");
 

@@ -66,7 +66,7 @@ class QuestionRecordedAtTurnStartTest {
 
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("what is in the box?", null, event -> {}, chatRef, TurnEnd.nobody(), null, false);
+            c.start("what is in the box?", null, event -> {}, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 

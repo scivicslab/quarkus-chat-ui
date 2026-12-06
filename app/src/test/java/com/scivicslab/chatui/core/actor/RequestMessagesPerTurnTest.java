@@ -98,7 +98,7 @@ class RequestMessagesPerTurnTest {
             ref.tellNow(c -> {
                 c.start(question, null, event -> {
                     if ("error".equals(event.type())) errors.add(String.valueOf(event.content()));
-                }, ref, TurnEnd.nobody(), null, false);
+                }, ref, new CompletableFuture<>(), null, false);
                 c.runUntilEnd();
             }).join();
             assertEquals(before + 1, provider.requests.size(), "the turn sent no request; errors: " + errors);

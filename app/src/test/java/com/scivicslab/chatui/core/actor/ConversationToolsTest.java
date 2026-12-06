@@ -156,7 +156,7 @@ class ConversationToolsTest {
         chat(system, "02", callee, controls);
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
-            c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
+            c.start("go", null, e -> {}, ref, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
         assertEquals(2, caller.prompts.size(), "the tool ran and its result went back to the model");
@@ -276,7 +276,7 @@ class ConversationToolsTest {
         ChatSessionIIAR one = chat(system, "01", caller, controls);
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
-            c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
+            c.start("go", null, e -> {}, ref, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 
@@ -619,7 +619,7 @@ class ConversationToolsTest {
         queue2.tellNow(q -> q.setSelf(queue2)).join();
         ActorRef<ChatSession> ref = one.asChatSessionRef();
         ref.tellNow(c -> {
-            c.start("go", null, e -> {}, ref, TurnEnd.nobody(), null, false);
+            c.start("go", null, e -> {}, ref, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
         // The model saw each ask_chat's result as the next prompt: numbered 1 and 2 within turn 1.
@@ -768,7 +768,7 @@ class ConversationToolsTest {
         AskChatTool.send(system, "project1", "01", "02", "run the tests", "project1/chat-01:t1:r1");
         waitUntil(() -> asker.entered.size() == 1);
         queue1.ask(q -> q.enqueue("[urgent request x from y]\nhow far?", null, "queue", e -> {}, one.asChatSessionRef(),
-                "agent:ask_chat:project1/chat-09", null, TurnEnd.nobody(), false, true, List.of(), null, true))
+                "agent:ask_chat:project1/chat-09", null, new CompletableFuture<>(), false, true, List.of(), null, true))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
         keeper.tick(System.currentTimeMillis() + 1);
 
@@ -812,7 +812,7 @@ class ConversationToolsTest {
         keeper.tick(System.currentTimeMillis() + 120_000);
         waitUntil(() -> promiser.entered.size() == 2);
         queue2.ask(q -> q.enqueue("[urgent request x from y]\nhow far?", null, "queue", e -> {}, two.asChatSessionRef(),
-                "agent:ask_chat:project1/chat-09", null, TurnEnd.nobody(), false, true, List.of(), null, true))
+                "agent:ask_chat:project1/chat-09", null, new CompletableFuture<>(), false, true, List.of(), null, true))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
         keeper.tick(System.currentTimeMillis() + 1);
 
@@ -831,10 +831,10 @@ class ConversationToolsTest {
         IIActorSystem system = new IIActorSystem("conversation-tools-removed-item");
         ChatSessionIIAR two = chat(system, "02", new Scripted(List.of("unused"), List.of()), new FakeControls());
         ActorRef<PromptQueue> queue = queueOf(two);
-        TurnProbe done = new TurnProbe();
+        CompletableFuture<TurnReply> done = new CompletableFuture<>();
         // Held (auto off), so it waits in the queue until it is removed.
         queue.tellNow(q -> q.enqueue("held", null, "queue", e -> {}, two.asChatSessionRef(),
-                "agent:ask_chat:project1/chat-01", "k", done.end(), false, false, List.of(), "project1/chat-01:t1:r1")).join();
+                "agent:ask_chat:project1/chat-01", "k", done, false, false, List.of(), "project1/chat-01:t1:r1")).join();
         assertTrue(queue.ask(q -> q.removeAt(0)).get(5, java.util.concurrent.TimeUnit.SECONDS));
         TurnReply told = done.get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(null, told.reply(), "there is no answer");
@@ -851,7 +851,7 @@ class ConversationToolsTest {
             try {
                 // Held (auto off), so nothing is dispatched while the order is checked.
                 return queue.ask(q -> q.enqueue(text, null, "queue", e -> {}, two.asChatSessionRef(), "human", null,
-                        TurnEnd.nobody(), false, false, List.of(), null, urgent))
+                        new CompletableFuture<>(), false, false, List.of(), null, urgent))
                         .get(5, java.util.concurrent.TimeUnit.SECONDS);
             } catch (Exception e) {
                 throw new RuntimeException(e);
@@ -881,7 +881,7 @@ class ConversationToolsTest {
         ActorRef<PromptQueue> queue1 = queueOf(one);
         queueOf(two);
         queue1.ask(q -> q.enqueue("held", null, "queue", e -> {}, one.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, false, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, false, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String sent = AskChatTool.sendUrgent(system, "project1", "01", "02", "how far are you?", "project1/chat-01:s7:t3:r1");
         assertTrue(sent.startsWith("sent to project1/chat-02 as urgent request project1/chat-01:s7:t3:r1, ahead of 0 waiting"),
@@ -935,7 +935,7 @@ class ConversationToolsTest {
         AskChatTool.send(system, "project1", "01", "02", "do the long job", "project1/chat-01:s7:t3:r1");
         waitUntil(() -> two.isBusyDirect());
         queue2.ask(q -> q.enqueue("[urgent request x from y]\nhow far?", null, "queue", e -> {}, two.asChatSessionRef(),
-                "agent:ask_chat:project1/chat-09", null, TurnEnd.nobody(), false, true, List.of(), null, true))
+                "agent:ask_chat:project1/chat-09", null, new CompletableFuture<>(), false, true, List.of(), null, true))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
         // A moment past the item's queueing time: the limit is "waited longer than", here 0 ms.
         keeper.tick(System.currentTimeMillis() + 1);
@@ -963,7 +963,7 @@ class ConversationToolsTest {
         ActorRef<PromptQueue> queue2 = superiorAndBusySubordinate(system);
         queue2.ask(q -> q.enqueue("[reply to request project1/chat-02:t1:r1, from project1/chat-03:t1]\ndone", null,
                 "queue", e -> {}, subordinateRef(system), ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + "project1/chat-03", null,
-                TurnEnd.nobody(), false, true, List.of(), "project1/chat-02:t1:r1", false))
+                new CompletableFuture<>(), false, true, List.of(), "project1/chat-02:t1:r1", false))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String sent = AskChatTool.send(system, "project1", "01", "02", "decision: use plan B", "project1/chat-01:t1:r1");
@@ -986,7 +986,7 @@ class ConversationToolsTest {
         ActorRef<PromptQueue> queue2 = superiorAndBusySubordinate(system);
         queue2.ask(q -> q.enqueue("[reply to request project1/chat-02:t1:r1, from project1/chat-03:t1]\ndone", null,
                 "queue", e -> {}, subordinateRef(system), ChatSession.ASK_CHAT_REPLY_SOURCE_PREFIX + "project1/chat-03", null,
-                TurnEnd.nobody(), false, true, List.of(), "project1/chat-02:t1:r1", false))
+                new CompletableFuture<>(), false, true, List.of(), "project1/chat-02:t1:r1", false))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String sent = AskChatTool.sendUrgent(system, "project1", "01", "02", "decision: use plan B", "project1/chat-01:t1:r1");
@@ -1022,7 +1022,7 @@ class ConversationToolsTest {
         system.actorOf(ChatUiActorSystem.organizationActorName("project1"), org);
 
         queue2.ask(q -> q.enqueue("the long job", null, "queue", e -> {}, two.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         waitUntil(() -> two.isBusyDirect());
         return queue2;
     }
@@ -1042,16 +1042,16 @@ class ConversationToolsTest {
         Timekeeper keeper = new Timekeeper("project1/chat-02", two, queue2, e -> {}, 0, Long.MAX_VALUE);
 
         queue2.ask(q -> q.enqueue("do the long job", null, "queue", e -> {}, two.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         waitUntil(() -> two.isBusyDirect());
         queue2.ask(q -> q.enqueue("[urgent request q-A from project1/chat-09]\nhow far is the job?", null, "queue", e -> {},
-                two.asChatSessionRef(), "agent:ask_chat:project1/chat-09", null, TurnEnd.nobody(), false, true,
+                two.asChatSessionRef(), "agent:ask_chat:project1/chat-09", null, new CompletableFuture<>(), false, true,
                 List.of(), "q-A", true)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         keeper.tick(System.currentTimeMillis() + 1);
         // The urgent request's turn has begun its slow model call.
         waitUntil(() -> worker.entered.stream().anyMatch(p -> p.endsWith("how far is the job?")));
         queue2.ask(q -> q.enqueue("[urgent request q-B from project1/chat-08]\nanother question", null, "queue", e -> {},
-                two.asChatSessionRef(), "agent:ask_chat:project1/chat-08", null, TurnEnd.nobody(), false, true,
+                two.asChatSessionRef(), "agent:ask_chat:project1/chat-08", null, new CompletableFuture<>(), false, true,
                 List.of(), "q-B", true)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         keeper.tick(System.currentTimeMillis() + 1);
 
@@ -1084,7 +1084,7 @@ class ConversationToolsTest {
         AskChatTool.send(system, "project1", "01", "02", "do the long job", "project1/chat-01:s7:t3:r1");
         waitUntil(() -> two.isBusyDirect());
         queue2.ask(q -> q.enqueue("[resume paused turn project1/chat-02:t0]\ngo on", null, "queue", e -> {},
-                two.asChatSessionRef(), ChatSession.RESUME_SOURCE, null, TurnEnd.nobody(), false, true,
+                two.asChatSessionRef(), ChatSession.RESUME_SOURCE, null, new CompletableFuture<>(), false, true,
                 List.of(), null, true)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(null, queue2.ask(PromptQueue::frontUrgentQueuedAt).get(5, java.util.concurrent.TimeUnit.SECONDS),
                 "a resume message is not an urgent request");
@@ -1103,20 +1103,20 @@ class ConversationToolsTest {
         ChatSessionIIAR two = chat(system, "02", worker, controls);
         ActorRef<PromptQueue> queue2 = queueOf(two);
         queue2.ask(q -> q.enqueue("first", null, "queue", e -> {}, two.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         waitUntil(() -> two.isBusyDirect());
         queue2.ask(q -> q.enqueue("[resume paused turn project1/chat-02:t0]\ngo on", null, "queue", e -> {},
-                two.asChatSessionRef(), ChatSession.RESUME_SOURCE, null, TurnEnd.nobody(), false, true,
+                two.asChatSessionRef(), ChatSession.RESUME_SOURCE, null, new CompletableFuture<>(), false, true,
                 List.of(), null, true)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         long before = System.currentTimeMillis();
         queue2.ask(q -> q.enqueue("[urgent request x from y]\nhow far?", null, "queue", e -> {}, two.asChatSessionRef(),
-                "agent:ask_chat:project1/chat-09", null, TurnEnd.nobody(), false, true, List.of(), null, true))
+                "agent:ask_chat:project1/chat-09", null, new CompletableFuture<>(), false, true, List.of(), null, true))
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
         Long since = queue2.ask(PromptQueue::frontUrgentQueuedAt).get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(since != null && since >= before, "the urgent request's own time counts: " + since);
         // The urgent request went ahead of the resume message, which stays ahead of ordinary work.
         queue2.ask(q -> q.enqueue("ordinary", null, "queue", e -> {}, two.asChatSessionRef(), "human", null,
-                TurnEnd.nobody(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                new CompletableFuture<>(), false, true, List.of(), null, false)).get(5, java.util.concurrent.TimeUnit.SECONDS);
         List<String> order = queue2.ask(q -> q.snapshot().stream().map(PromptQueue.QueueEntry::prompt).toList())
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(3, order.size(), order.toString());
@@ -1205,7 +1205,7 @@ class ConversationToolsTest {
         ActorRef<ChatSession> ref = two.asChatSessionRef();
         ref.tellNow(c -> {
             c.start("[request project1/chat-01:t4:r1 from project1/chat-01]\nquestion", null, events::add, ref,
-                    TurnEnd.nobody(), "project1/chat-01:t4:r1", false, List.of(),
+                    new CompletableFuture<>(), "project1/chat-01:t4:r1", false, List.of(),
                     "agent:ask_chat:project1/chat-01", "project1/chat-01:t4:r1");
             c.runUntilEnd();
         }).join();
@@ -1317,7 +1317,7 @@ class ConversationToolsTest {
         queueOf(two);
         ActorRef<ChatSession> ref = two.asChatSessionRef();
         CompletableFuture<Void> turn = ref.tellNow(c -> {
-            c.start("do step A", null, e -> {}, ref, TurnEnd.nobody(), null, false);
+            c.start("do step A", null, e -> {}, ref, new CompletableFuture<>(), null, false);
             TurnToEnd.run(c);
         });
         waitUntil(() -> worker.prompts.size() == 1);

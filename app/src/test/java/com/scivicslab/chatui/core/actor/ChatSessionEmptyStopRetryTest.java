@@ -85,7 +85,7 @@ class ChatSessionEmptyStopRetryTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("question", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
+            c.start("question", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 
@@ -117,7 +117,7 @@ class ChatSessionEmptyStopRetryTest {
         List<ChatEvent> emitted = new ArrayList<>();
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
-            c.start("question", null, emitted::add, chatRef, TurnEnd.nobody(), null, false);
+            c.start("question", null, emitted::add, chatRef, new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 

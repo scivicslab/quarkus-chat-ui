@@ -73,7 +73,7 @@ class ChatSessionHarnessToolIoTest {
         ActorRef<ChatSession> chatRef = iiar.asChatSessionRef();
         chatRef.tellNow(c -> {
             c.start("what does the file say?", null, emitted::add, chatRef,
-                    TurnEnd.nobody(), null, false);
+                    new CompletableFuture<>(), null, false);
             c.runUntilEnd();
         }).join();
 

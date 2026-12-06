@@ -101,7 +101,7 @@ class ClosedOwnersTest {
             ActorRef<PromptQueue> ref = new ActorRef<>("closed-queue", queue);
             queue.setSelf(ref);
             ref.close();   // the queue's own actor is gone: the write of "started" cannot be told
-            PromptQueue.QueueItem item = new PromptQueue.QueueItem("do it", null, e -> { }, TurnEnd.nobody(),
+            PromptQueue.QueueItem item = new PromptQueue.QueueItem("do it", null, e -> { }, new CompletableFuture<>(),
                     "agent:project1/chat-01", null, false, true, List.of(), "project1/chat-01:s1:t1:r1", false, 0L, "id-1", null);
             queue.recordStartedAfterTheTurnBegan(item);
             Waits.until(20, 5_000, () -> !warnings.isEmpty());

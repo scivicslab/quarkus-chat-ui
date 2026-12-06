@@ -400,7 +400,7 @@ public class ChatSession extends Interpreter {
     private String turnModel;
     private Consumer<ChatEvent> turnEmitter;
     private ActorRef<ChatSession> turnSelf;
-    private TurnEnd turnDone;
+    private CompletableFuture<TurnReply> turnDone;
     private boolean turnNoThink;
     /** The source the screen's own messages carry (what the page sends as {@code "source"}). */
     static final String SCREEN_SOURCE = "screen";
@@ -994,7 +994,7 @@ public class ChatSession extends Interpreter {
      * @param done   completed with the turn's {@link TurnReply} once the prompt has finished processing (success or error)
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, TurnEnd done) {
+                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done) {
         startPrompt(prompt, model, emitter, self, done, null, false);
     }
 
@@ -1012,7 +1012,7 @@ public class ChatSession extends Interpreter {
      *                  {@link #getCompletedResult(String)}, or {@code null} for human-typed prompts
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, TurnEnd done,
+                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
                             String resultKey) {
         startPrompt(prompt, model, emitter, self, done, resultKey, false);
     }
@@ -1034,17 +1034,17 @@ public class ChatSession extends Interpreter {
      * @param noThink   whether to ask the provider to skip its reasoning/thinking phase
      */
     public void startPrompt(String prompt, String model, Consumer<ChatEvent> emitter,
-                            ActorRef<ChatSession> self, TurnEnd done,
+                            ActorRef<ChatSession> self, CompletableFuture<TurnReply> done,
                             String resultKey, boolean noThink) {
         if (busy) {
             emitter.accept(ChatEvent.error("Already processing a prompt. Please wait or cancel."));
-            done.ended(TurnReply.NONE);
+            done.complete(TurnReply.NONE);
             return;
         }
         if (!isAuthenticated()) {
             emitter.accept(ChatEvent.error(
                     "No authentication configured. Please provide an API key."));
-            done.ended(TurnReply.NONE);
+            done.complete(TurnReply.NONE);
             return;
         }
 
@@ -1148,7 +1148,7 @@ public class ChatSession extends Interpreter {
      * @param done    completed with the turn's answer and ending line, or {@link TurnReply#NONE} when it left none
      * @param self    this actor's own reference, forwarded to {@code PromptQueue} to dispatch the next prompt
      */
-    public void onPromptComplete(Consumer<ChatEvent> emitter, TurnEnd done, ActorRef<ChatSession> self) {
+    public void onPromptComplete(Consumer<ChatEvent> emitter, CompletableFuture<TurnReply> done, ActorRef<ChatSession> self) {
         // The answer goes out in done itself. Whoever waits on done must not have to ask this actor
         // for it afterwards: by then this actor may already be running the next queued prompt's turn,
         // and the question would wait behind it (AskChatWithoutWaiting_261022_oo01).
@@ -1164,7 +1164,7 @@ public class ChatSession extends Interpreter {
         // requests sent for it is still out; until then the asker's done stays open, and the answers
         // of every turn that worked for the request go in it, each under its turn's id
         // (ReportReachesTheAskerAfterDelegation_261107_oo01).
-        TurnEnd originalDone = null;
+        CompletableFuture<TurnReply> originalDone = null;
         boolean paused = cancelScope.isPauseRequested();
         if (turnOriginal != null) {
             originalDone = openRequests.doneOf(turnOriginal);
@@ -1197,7 +1197,7 @@ public class ChatSession extends Interpreter {
         }
 
         emitter.accept(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), false));
-        if (done != originalDone) done.ended(reply);
+        if (done != originalDone) done.complete(reply);
     }
 
     /** Why a turn that left no answer has none: what its asker is told ({@code TurnWithoutAnAnswerTellsTheAsker_261119_oo01}). */
@@ -1251,7 +1251,7 @@ public class ChatSession extends Interpreter {
      *                  every LLM call in this turn (see {@link #stepExpectingAction()})
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
+                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
                        boolean noThink) {
         start(prompt, model, emitter, self, done, resultKey, noThink, List.of());
     }
@@ -1263,7 +1263,7 @@ public class ChatSession extends Interpreter {
      *               provider only on this turn's first LLM call — see {@link #pendingImages}
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
+                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
                        boolean noThink, List<String> images) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, null);
     }
@@ -1276,7 +1276,7 @@ public class ChatSession extends Interpreter {
      *               prompt from a workflow's ({@code PromptOriginOnScreen_260915_oo01})
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
+                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
                        boolean noThink, List<String> images, String source) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, source, null);
     }
@@ -1289,7 +1289,7 @@ public class ChatSession extends Interpreter {
      *                  Kept on the user's line and on this turn's answer in the record.
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
+                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
                        boolean noThink, List<String> images, String source, String requestId) {
         start(prompt, model, emitter, self, done, resultKey, noThink, images, source, requestId, null);
     }
@@ -1299,17 +1299,17 @@ public class ChatSession extends Interpreter {
      *             recorded with the received request, so its reply survives a restart
      */
     public void start(String prompt, String model, Consumer<ChatEvent> emitter,
-                       ActorRef<ChatSession> self, TurnEnd done, String resultKey,
+                       ActorRef<ChatSession> self, CompletableFuture<TurnReply> done, String resultKey,
                        boolean noThink, List<String> images, String source, String requestId,
                        OpenRequests.RemoteLink link) {
         if (busy) {
             emitter.accept(ChatEvent.error("Already processing a prompt. Please wait or cancel."));
-            done.ended(TurnReply.NONE);
+            done.complete(TurnReply.NONE);
             return;
         }
         if (!isAuthenticated()) {
             emitter.accept(ChatEvent.error("No authentication configured. Please provide an API key."));
-            done.ended(TurnReply.NONE);
+            done.complete(TurnReply.NONE);
             return;
         }
 
@@ -4047,7 +4047,7 @@ public class ChatSession extends Interpreter {
                 + "it was doing for the message below, and answer that message only; what it had done so far is in "
                 + "your previous answer.\n\n" + turnTask;
         queue.tell(q -> q.enqueue(text, null, "queue", emitter, self, RESUME_SOURCE + ":" + pausedId, null,
-                TurnEnd.nobody(), false, true, List.of(), original, true));
+                new CompletableFuture<>(), false, true, List.of(), original, true));
     }
 
     /** Publishes the child requests still out for the timekeeper to read. */
@@ -4353,14 +4353,16 @@ public class ChatSession extends Interpreter {
         if (json == null || json.isBlank()) return;
         try {
             openRequests.load(new org.json.JSONObject(json), (id, asker, urgent, link) -> {
-                return TurnEnd.onJob("reply-delivery", reply -> {
+                CompletableFuture<TurnReply> done = new CompletableFuture<>();
+                com.scivicslab.chatui.agent.AskChatTool.deliverWhenDone(done, (reply, failure) -> {
                     if (reply == TurnReply.WITHDRAWN || asker == null) return;
                     if (link != null) {
-                        com.scivicslab.chatui.agent.AskChatTool.deliverRemoteReply(system, link, asker, myChatName(), urgent, reply, null);
+                        com.scivicslab.chatui.agent.AskChatTool.deliverRemoteReply(system, link, asker, myChatName(), urgent, reply, failure);
                     } else {
-                        com.scivicslab.chatui.agent.AskChatTool.deliverReplyTo(system, asker, myChatName(), id, urgent, reply, null);
+                        com.scivicslab.chatui.agent.AskChatTool.deliverReplyTo(system, asker, myChatName(), id, urgent, reply, failure);
                     }
                 });
+                return done;
             });
         } catch (RuntimeException ex) {
             logger.log(Level.WARNING, "Could not restore the open requests of " + myChatName(), ex);
