@@ -33,10 +33,9 @@ public interface LlmProvider {
     /**
      * Sends a prompt and streams events to the emitter.
      *
-     * <p>This method is blocking. It is called via
-     * {@code providerRef.ask(p -> p.sendPrompt(...), actorSystem.getManagedThreadPool())}
-     * so that the blocking I/O runs on a managed platform thread, not on an actor's
-     * virtual thread.</p>
+     * <p>This method is blocking. It is called via {@code providerRef.tellNow(p -> p.sendPromptThen(...))},
+     * which runs it on a virtual thread of its own: the wait for the model's bytes holds no real thread, and the
+     * provider actor's mailbox stays free (a cancel, a tool call parked for the conversation).</p>
      *
      * @param prompt  user prompt text
      * @param model   model name to use
@@ -52,8 +51,8 @@ public interface LlmProvider {
      * end of the request reaches it as a message ({@code AntiPattern ProviderPollsItsRun_261206_oo01}). A provider whose
      * request ends later than this call returns (a CLI that streams its turn) overrides it and calls {@code ended} when
      * the turn ends, from whatever thread that happens on. The default suits a provider whose request is one blocking
-     * call: it runs {@link #sendPrompt} and tells {@code ended} when that returns, so it must be called on a managed
-     * thread, as {@link #sendPrompt} is.</p>
+     * call: it runs {@link #sendPrompt} and tells {@code ended} when that returns, so it must be called off the actor's
+     * mailbox ({@code tellNow}), as {@link #sendPrompt} is.</p>
      *
      * <p>{@code ended} is told once.</p>
      *
@@ -403,7 +402,7 @@ public interface LlmProvider {
      * surfaced.
      *
      * <p>This method blocks until the autonomous turn's {@code result} arrives (or the buffer
-     * drains). It is called on a managed thread pool, never on an actor's virtual thread.</p>
+     * drains). It is called with {@code tellNow}, on a virtual thread of its own.</p>
      *
      * @param emitter callback that receives the streamed {@link ChatEvent} instances
      * @return {@code true} if at least one event was surfaced (an autonomous turn happened)
@@ -414,7 +413,7 @@ public interface LlmProvider {
      * Drains one autonomous turn as {@link #drainAutonomousActivity} does, and tells {@code done} whether any event was
      * surfaced instead of returning it. A provider whose autonomous turn ends later than this call returns overrides it
      * and tells {@code done} when the turn ends, from whatever thread that happens on. The default runs
-     * {@link #drainAutonomousActivity}, so it must be called on a managed thread, as that is.
+     * {@link #drainAutonomousActivity}, so it must be called with {@code tellNow}, as that is.
      *
      * <p>{@code done} is told once.</p>
      *

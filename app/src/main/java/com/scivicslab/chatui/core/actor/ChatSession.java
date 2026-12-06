@@ -1087,7 +1087,7 @@ public class ChatSession extends Interpreter {
         // The turn closes when the provider says its call ended, once, whichever way (AntiPattern
         // ProviderPollsItsRun_261206_oo01): the provider is asked and this action returns.
         Consumer<Throwable> ended = Once.of(thrown -> self.tell(b -> b.onPromptComplete(emitter, done, self)));
-        providerRef.tell(p -> {
+        providerRef.tellNow(p -> {
             try {
                 if (model != null && !model.isBlank()) p.setModel(model);
 
@@ -1136,7 +1136,7 @@ public class ChatSession extends Interpreter {
                 emitter.accept(ChatEvent.error("Error: " + e.getMessage()));
                 ended.accept(e);
             }
-        }, system.getManagedThreadPool())
+        })
         .whenComplete((r, ex) -> { if (ex != null) ended.accept(ex); });
     }
 
@@ -2183,7 +2183,7 @@ public class ChatSession extends Interpreter {
         // The provider reports the end of its call, once. A failure it reports ends the step as a failed
         // one; what it streamed before stays in the step's record (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
         CompletableFuture<Throwable> ended = new CompletableFuture<>();
-        providerRef.tell(p -> p.sendPromptThen(promptToSend, turnModel, wrapped, ctx, ended::complete), system.getManagedThreadPool())
+        providerRef.tellNow(p -> p.sendPromptThen(promptToSend, turnModel, wrapped, ctx, ended::complete))
                 .whenComplete((ignored, thrown) -> { if (thrown != null) ended.complete(thrown); });
         Throwable thrown = ended.get();
         boolean failed = false;
@@ -3111,7 +3111,7 @@ public class ChatSession extends Interpreter {
             }
         };
         CompletableFuture<Throwable> ended = new CompletableFuture<>();
-        providerRef().tell(p -> p.sendPromptThen(prompt, turnModel, wrapped, ctx, ended::complete), system.getManagedThreadPool())
+        providerRef().tellNow(p -> p.sendPromptThen(prompt, turnModel, wrapped, ctx, ended::complete))
                 .whenComplete((ignored, thrown) -> { if (thrown != null) ended.complete(thrown); });
         Throwable thrown = ended.get();
         if (thrown != null) throw thrown instanceof Exception e ? e : new RuntimeException(thrown);
@@ -3913,7 +3913,7 @@ public class ChatSession extends Interpreter {
         // From a pool thread, POJO-actor 5.0.0 runs this tell inline. The drain's end comes back as a
         // message, once: from the provider when its autonomous turn ends, or from the tell failing.
         Consumer<Boolean> drained = Once.of(happened -> self.tell(b -> b.onAutonomousComplete(self)));
-        providerRef.tell(p -> {
+        providerRef.tellNow(p -> {
             StringBuilder assistantBuf = new StringBuilder();
             StringBuilder thinkingBuf = new StringBuilder();
             Consumer<ChatEvent> wrapped = event -> {
@@ -3931,7 +3931,7 @@ public class ChatSession extends Interpreter {
                 emitToSse(event);
             };
             p.drainAutonomousActivityThen(wrapped, drained);
-        }, system.getManagedThreadPool())
+        })
         .whenComplete((r, ex) -> { if (ex != null) drained.accept(false); });
     }
 

@@ -66,7 +66,7 @@ class SuggestPromptKeeperActorTest {
         };
         ActorRef<Object> caller = system.actorOf("suggestprompt-call", new Object());
         SuggestPromptKeeper keeper = new SuggestPromptKeeper(SQUAD, repo, turns, model,
-                call -> caller.tell(o -> call.run(), system.getManagedThreadPool()), () -> SuggestRelation.NONE, System::currentTimeMillis);
+                call -> caller.tellNow(o -> call.run()), () -> SuggestRelation.NONE, System::currentTimeMillis);
         ActorRef<SuggestPromptKeeper> ref = system.actorOf("suggestprompt", keeper);
         ref.tell(k -> k.bind(ref::tell)).join();
         return ref;
