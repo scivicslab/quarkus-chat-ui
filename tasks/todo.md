@@ -1781,3 +1781,20 @@ Rule: no `new CompletableFuture` completed by another thread, no collection of f
 | `ParallelCalls.Fan.runAll` | 3cebbd1 | `start` / `ended` / `cancelled` messages; one `SyncWaiter` for the caller | `ParallelCallsTest` 13 (2 new) |
 
 Final counts on W206: kernel 165, app 1227, harness 103 (before the app commit), all green; `ConcurrencyPrimitiveRatchetTest` green.
+
+## t1360/t1361: remove handmade async (branch `remove-handmade-async`)
+
+Plan
+- [x] Turing-workflow: continuation actions (`message-driven-action`, 627307a, 56a6e61, bf38df9); 645 tests green on W206
+- [x] Place 1: MCP hand-off via `setAsyncHandler` (774af5b)
+- [x] Place 4: `ParallelCalls` (4de2e16)
+- [x] Place 3: `ask_chat`/`Chats` in continuation form, `AskLeg` actor, scheduler timeout (15771c9)
+- [x] Place 2 app side: `sendPromptThen`, `ChatSession` CPS (9db8d76)
+- [ ] Place 2 provider side: CLI providers message-driven, delete `SyncWaiter`/`EventQueue`/`StateOwner.poll` (sub-agent)
+- [ ] Update `concurrency-baseline.txt`
+- [ ] Whole-repo build and tests on W206 (no `-DskipTests`), fix failures
+- [ ] Zero-remaining grep over `src/main`
+- [ ] Single report to chat-01
+
+Review
+- (filled in at the end)
