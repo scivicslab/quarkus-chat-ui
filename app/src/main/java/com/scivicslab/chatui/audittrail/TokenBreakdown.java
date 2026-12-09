@@ -8,6 +8,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.Map;
 
 /**
@@ -334,39 +335,57 @@ public final class TokenBreakdown {
     /** @return the requests of a provider that sends its own request body ({@code openai-compat}), split by {@link #splitOpenAiBody} */
     public static List<Req> openAiRequests(List<LlmRow> rows) {
         List<Req> out = new ArrayList<>();
-        for (LlmRow r : rows) out.add(req(r, splitOpenAiBody(r.request())));
+        Consumer<LlmRow> each = openAiCollector(out);
+        for (LlmRow r : rows) each.accept(r);
         return out;
+    }
+
+    /**
+     * Takes the rows one at a time: each row's request is split into a {@link Req} added to {@code out}, and the row
+     * itself is not kept.
+     */
+    public static Consumer<LlmRow> openAiCollector(List<Req> out) {
+        return r -> out.add(req(r, splitOpenAiBody(r.request())));
     }
 
     /** @return the requests of a CLI harness, split by {@link #splitCliRequest} from the log's own text and {@code head} */
     public static List<Req> cliRequests(List<LlmRow> rows, Map<String, Integer> head) {
         List<Req> out = new ArrayList<>();
+        Consumer<LlmRow> each = cliCollector(head, out);
+        for (LlmRow r : rows) each.accept(r);
+        return out;
+    }
+
+    /**
+     * Takes the rows one at a time, oldest first. What stays in memory is the {@link Req}s in {@code out} and the text of
+     * the turns so far (what the split of a later request needs), not the rows.
+     */
+    public static Consumer<LlmRow> cliCollector(Map<String, Integer> head, List<Req> out) {
         StringBuilder askedBefore = new StringBuilder(), answeredBefore = new StringBuilder();
         // This turn so far: its input, and what its earlier steps answered, called and were handed back.
-        String turnInput = "";
+        String[] turnInput = {""};
         StringBuilder stepsAnswered = new StringBuilder(), stepsCalls = new StringBuilder(), stepsPrompts = new StringBuilder();
-        int turn = Integer.MIN_VALUE;
-        for (LlmRow r : rows) {
-            boolean first = r.turn() != turn;
+        int[] turn = {Integer.MIN_VALUE};
+        return r -> {
+            boolean first = r.turn() != turn[0];
             if (first) {
                 // The turn before is history now: its input is what was asked, the rest what was answered.
-                askedBefore.append(turnInput);
+                askedBefore.append(turnInput[0]);
                 answeredBefore.append(stepsAnswered).append(stepsCalls).append(stepsPrompts);
-                turnInput = "";
+                turnInput[0] = "";
                 stepsAnswered.setLength(0);
                 stepsCalls.setLength(0);
                 stepsPrompts.setLength(0);
-                turn = r.turn();
+                turn[0] = r.turn();
             }
             String prompt = promptOf(r.request());
-            if (first) turnInput = prompt;
-            out.add(req(r, splitCliRequest(head, askedBefore.toString(), answeredBefore.toString(), turnInput,
+            if (first) turnInput[0] = prompt;
+            out.add(req(r, splitCliRequest(head, askedBefore.toString(), answeredBefore.toString(), turnInput[0],
                     stepsAnswered.toString(), stepsCalls.toString(), stepsPrompts.toString(), prompt, first)));
             if (!first) stepsPrompts.append(prompt);
             stepsAnswered.append(r.response());
             stepsCalls.append(r.toolCalls());
-        }
-        return out;
+        };
     }
 
     /** The text of the one user message chat-ui recorded for a CLI request. */

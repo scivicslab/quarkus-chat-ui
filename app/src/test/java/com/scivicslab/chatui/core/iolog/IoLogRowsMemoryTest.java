@@ -95,8 +95,13 @@ class IoLogRowsMemoryTest {
             assertEquals("", view.fullMessage(sid, -42));
 
             // The Tokens tab's breakdown reads the latest requests only.
-            var rows = view.llmRows(sid);
-            assertTrue(rows.size() <= 2000);
+            // Rows come one at a time and none is kept.
+            int[] seen = {0};
+            long[] prompt = {0};
+            view.llmRowsLatest(sid, 2000, r -> { seen[0]++; prompt[0] += r.prompt(); });
+            assertEquals(TURNS, seen[0]);
+            assertEquals(TURNS * 1000L, prompt[0]);
+            assertEquals(TURNS, view.llmRowCount(sid));
         } finally {
             log.close();
         }

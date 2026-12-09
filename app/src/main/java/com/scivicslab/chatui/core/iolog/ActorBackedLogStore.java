@@ -9,6 +9,8 @@ import com.scivicslab.turingworkflow.plugins.logdb.SessionStatus;
 import com.scivicslab.turingworkflow.plugins.logdb.SessionSummary;
 
 import java.sql.Connection;
+import java.time.LocalDateTime;
+import com.scivicslab.pojoactor.core.ActorClosedException;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
@@ -33,20 +35,84 @@ public final class ActorBackedLogStore implements DistributedLogStore {
 
     private final ActorSystem actors = new ActorSystem("io-log");
     private final ActorRef<DistributedLogStore> store;
+    private final DistributedLogStore plain;
     private final Connection readConnection;
-
     /** @param plain the store to wrap; this takes it over and closes it in {@link #close()} */
     public ActorBackedLogStore(DistributedLogStore plain) {
+        this.plain = plain;
         this.readConnection = plain.getConnection();
         this.store = actors.actorOf("io-log.store", plain);
+    }
+
+    /** What stopped the store's actor, as it was first seen. Owned by its own actor, so any thread may note and read it. */
+    private static final class StopRecord {
+        private String reason;
+        private Throwable cause;
+
+        /** Keeps the first stop; a later one is not recorded. @return the kept stop, and whether this call kept it */
+        Noted note(String newReason, Throwable newCause) {
+            boolean first = reason == null;
+            if (first) {
+                reason = newReason;
+                cause = newCause;
+            }
+            return new Noted(reason, cause, first);
+        }
+    }
+
+    private record Noted(String reason, Throwable cause, boolean first) {}
+
+    private final ActorRef<StopRecord> stopRecord = actors.actorOf("io-log.stop", new StopRecord());
+
+    /**
+     * Thrown by every call once the store's actor has stopped. An {@code Error} inside an actor ends its message loop, so
+     * from then on nothing is recorded or read through it; the message says when that happened and why.
+     */
+    public static final class StoppedException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+
+        StoppedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** @return {@code "I/O log store stopped at <time>: <cause>. Restart chat-ui to resume recording."}, or {@code null} while the actor runs */
+    public String stoppedReason() {
+        return stopRecord.ask(r -> r.reason).join();
+    }
+
+    /**
+     * Records the stop the first time it is seen: the time, and the cause from the first failure that reached a caller
+     * (the {@code Error} that ended the loop), and logs it once at SEVERE.
+     *
+     * @return what to throw to a caller whose call found the store stopped
+     */
+    private StoppedException noteStop(Throwable failure) {
+        Throwable cause = failure;
+        while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
+        String reason = "I/O log store stopped at " + LocalDateTime.now().withNano(0) + ": "
+                + (cause == null ? "its message loop ended" : cause.toString())
+                + ". Restart chat-ui to resume recording.";
+        Throwable seen = cause;
+        Noted noted = stopRecord.ask(r -> r.note(reason, seen)).join();
+        if (noted.first()) LOG.log(Level.SEVERE, noted.reason(), noted.cause());
+        return new StoppedException(noted.reason(), noted.cause());
+    }
+
+    private static boolean isActorClosed(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof ActorClosedException) return true;
+        }
+        return false;
     }
 
     /** A write nobody waits for: told to the actor; one that fails is logged, not lost. */
     private void tell(String what, java.util.function.Consumer<DistributedLogStore> write) {
         store.tell(write).exceptionally(e -> {
-            // A write told to a closed store is dropped without a word: the log is closed, which is not a failure of the write.
-            if (!(e instanceof com.scivicslab.pojoactor.core.ActorClosedException)
-                    && !(e.getCause() instanceof com.scivicslab.pojoactor.core.ActorClosedException)) {
+            Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+            if (cause instanceof Error || isActorClosed(e) || !store.isAlive()) {
+                noteStop(cause);   // a write told to a stopped store is dropped; the stop is on record and logged once
+            } else {
                 LOG.log(Level.WARNING, "I/O log " + what + " failed", e);
             }
             return null;
@@ -58,7 +124,13 @@ public final class ActorBackedLogStore implements DistributedLogStore {
         try {
             return store.ask(call).join();
         } catch (CompletionException e) {
-            if (e.getCause() instanceof RuntimeException cause) throw cause;
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            if (cause instanceof Error || isActorClosed(e) || !store.isAlive()) throw noteStop(cause);
+            if (cause instanceof RuntimeException r) throw r;
+            throw e;
+        } catch (IllegalStateException e) {
+            // A call after the loop has ended is refused by the actor itself.
+            if (!store.isAlive()) throw noteStop(e);
             throw e;
         }
     }
@@ -136,17 +208,21 @@ public final class ActorBackedLogStore implements DistributedLogStore {
         });
     }
 
-    /** Closes the wrapped store after the writes told before, then stops the actor system. */
+    /** Closes the wrapped store after the writes told before, then stops the actor system. A store whose actor has stopped is closed directly. */
     @Override public void close() throws Exception {
         try {
-            ask(s -> {
-                try {
-                    s.close();
-                } catch (Exception e) {
-                    throw new IllegalStateException("closing the I/O log failed", e);
-                }
-                return null;
-            });
+            try {
+                ask(s -> {
+                    try {
+                        s.close();
+                    } catch (Exception e) {
+                        throw new IllegalStateException("closing the I/O log failed", e);
+                    }
+                    return null;
+                });
+            } catch (StoppedException e) {
+                plain.close();
+            }
         } finally {
             actors.terminate();
         }
