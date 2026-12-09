@@ -1,6 +1,5 @@
 package com.scivicslab.chatui.core.iolog;
 
-import com.scivicslab.turingworkflow.plugins.logdb.DistributedLogStore;
 import com.scivicslab.turingworkflow.plugins.logdb.LogEntry;
 import com.scivicslab.turingworkflow.plugins.logdb.LogLevel;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -15,7 +14,7 @@ import java.util.stream.Collectors;
 
 /**
  * Read/shaping side of the complete I/O log (Sessions tab). Pulls a session's {@link LogEntry} rows
- * from the {@link DistributedLogStore} and shapes them with the Java Stream API: group by agent,
+ * from the I/O log database (through {@link IoLogRows}) and shapes them with the Java Stream API: group by agent,
  * filter, sort, preview, cap, and reconstruct the per-turn trace. Ported from quarkus-chat-ui3; the
  * stored-message marker format ({@code turnN/stepM/llm|tool} labels + REQUEST/RESPONSE/REASONING/
  * USAGE / TOOL/INPUT/OBSERVATION sections) is identical, so the same shaping applies to Claude turns.
@@ -102,24 +101,20 @@ public class IoLogView {
 
     /** Lists the agents in a session with their line counts (agent-axis index). */
     public List<AgentInfo> agents(long sessionId) {
-        return agentsOf(allLogs(sessionId));
+        return rows().agentCounts(sessionId).entrySet().stream()
+                .map(en -> new AgentInfo(en.getKey(), en.getValue()))
+                .sorted(Comparator.comparing(AgentInfo::agent))
+                .toList();
     }
 
     /** Returns a shaped, filtered, bounded page of one session's I/O. */
     public Page logs(long sessionId, Filter f) {
-        List<LogEntry> raw = (f.agent() != null && !f.agent().isBlank())
-                ? store().getLogsByNode(sessionId, f.agent())
-                : allLogs(sessionId);
-        return shape(raw, f);
+        return rows().page(sessionId, f);
     }
 
     /** Returns the full (untruncated) message of one entry, or "" if not found. */
     public String fullMessage(long sessionId, long logId) {
-        return allLogs(sessionId).stream()
-                .filter(e -> e.getId() == logId)
-                .map(e -> e.getMessage() == null ? "" : e.getMessage())
-                .findFirst()
-                .orElse("");
+        return rows().byId(sessionId, logId);
     }
 
     /**
@@ -153,7 +148,7 @@ public class IoLogView {
      *         turn answered by a provider that reports them, or one recorded before the entry existed)
      */
     public ModelLimits modelLimits(long sessionId) {
-        return modelLimitsOf(allLogs(sessionId));
+        return modelLimitsOf(rows().labelLike(sessionId, "turn%/model-limits"));
     }
 
     static ModelLimits modelLimitsOf(List<LogEntry> raw) {
@@ -205,7 +200,8 @@ public class IoLogView {
 
     /** Where the tokens of a session's requests went; see {@link #tokensOf}. */
     public Tokens tokens(long sessionId) {
-        return tokensOf(allLogs(sessionId));
+        // Only the end of each llm row, where its USAGE line is: the request and the answer are not read.
+        return tokensOf(rows().llmUsage(sessionId));
     }
 
     /**
@@ -255,9 +251,18 @@ public class IoLogView {
     public record LlmRow(int turn, int step, String request, String response, String reasoning, String toolCalls,
                          int prompt, int cacheCreation, int cacheRead, int completion) {}
 
-    /** Every {@code turnN/stepM/llm} row of a session, oldest first, for the Tokens tab's breakdown. */
-    public List<LlmRow> llmRows(long sessionId) {
-        return llmRowsOf(allLogs(sessionId));
+    /** @return how many {@code turnN/stepM/llm} rows a session holds; no message is read */
+    public long llmRowCount(long sessionId) {
+        return rows().llmRowCount(sessionId);
+    }
+
+    /**
+     * The newest {@code n} {@code turnN/stepM/llm} rows of a session, oldest first, for the Tokens tab's breakdown. Each
+     * row is read from the database when it is handed to {@code each} and is not kept by this method, so the caller
+     * decides what stays in memory.
+     */
+    public void llmRowsLatest(long sessionId, int n, java.util.function.Consumer<LlmRow> each) {
+        rows().llmRowsLatest(sessionId, n, e -> llmRowsOf(List.of(e)).forEach(each));
     }
 
     static List<LlmRow> llmRowsOf(List<LogEntry> raw) {
@@ -283,11 +288,6 @@ public class IoLogView {
         return rows;
     }
 
-    /** Reconstructs the per-turn trace for a session. */
-    public List<TraceTurn> trace(long sessionId) {
-        return traceOf(allLogs(sessionId));
-    }
-
     /**
      * A window of a session's turns, newest first, for a list to show.
      *
@@ -297,7 +297,18 @@ public class IoLogView {
      * @return the turns, newest first
      */
     public List<TurnHead> turnHeads(long sessionId, int beforeTurn, int limit) {
-        return turnHeadsOf(allLogs(sessionId), beforeTurn, limit);
+        if (limit <= 0) return List.of();
+        // The turns a list shows are the ones that have a step, a question or a conversation row.
+        List<Integer> numbers = new java.util.ArrayList<>(rows().turnNumbers(sessionId, HEAD_LABEL));
+        List<TurnHead> newestFirst = new java.util.ArrayList<>();
+        for (int i = numbers.size() - 1; i >= 0 && newestFirst.size() < limit; i--) {
+            int turn = numbers.get(i);
+            if (beforeTurn > 0 && turn >= beforeTurn) continue;
+            // One turn's rows at a time: its question rows and its first request, not the steps.
+            List<TurnHead> head = turnHeadsOf(rows().headRows(sessionId, turn), 0, 1);
+            newestFirst.add(head.isEmpty() ? new TurnHead(turn, "") : head.get(0));
+        }
+        return List.copyOf(newestFirst);
     }
 
     /**
@@ -308,10 +319,7 @@ public class IoLogView {
      * @return that turn, or {@code null} when the session holds no such turn
      */
     public TraceTurn traceTurn(long sessionId, int turn) {
-        List<LogEntry> ofTurn = allLogs(sessionId).stream()
-                .filter(e -> anyTurnOf(nz(e.getLabel())) == turn)
-                .toList();
-        List<TraceTurn> turns = traceOf(ofTurn);
+        List<TraceTurn> turns = traceOf(rows().ofTurn(sessionId, turn));
         return turns.isEmpty() ? null : turns.get(0);
     }
 
@@ -324,7 +332,11 @@ public class IoLogView {
      * @return the turns, oldest first
      */
     public List<Turn> conversation(long sessionId, int maxTurns) {
-        return conversationOf(allLogs(sessionId), maxTurns);
+        if (maxTurns <= 0) return List.of();
+        java.util.TreeSet<Integer> turns = rows().turnNumbers(sessionId, CONVERSATION_OR_QUESTION_LABEL);
+        List<Integer> last = new java.util.ArrayList<>(turns);
+        if (last.size() > maxTurns) last = last.subList(last.size() - maxTurns, last.size());
+        return conversationOf(rows().ofKinds(sessionId, last, "conversation", "question", "answer-meta"), maxTurns);
     }
 
     /**
@@ -340,7 +352,8 @@ public class IoLogView {
      * @return the highest {@code turnN} seen in any of its labels, or 0
      */
     public int lastTurnNumber(long sessionId) {
-        return lastTurnNumberOf(allLogs(sessionId));
+        java.util.TreeSet<Integer> turns = rows().turnNumbers(sessionId, null);
+        return turns.isEmpty() ? 0 : turns.last();
     }
 
     /** Label of the record that holds a conversation's provider and model (ConversationSettingsRecord_260913_oo01). */
@@ -388,7 +401,7 @@ public class IoLogView {
      * so the last one is the whole state.
      */
     public Settings latestSettings(long sessionId) {
-        return latestSettingsOf(allLogs(sessionId));
+        return latestSettingsOf(rows().latest(sessionId, SETTINGS_LABEL));
     }
 
     /**
@@ -399,11 +412,7 @@ public class IoLogView {
      * ({@code ProjectProperty_260929_oo01}).</p>
      */
     public String latestSettingsJson(long sessionId) {
-        return allLogs(sessionId).stream()
-                .filter(e -> SETTINGS_LABEL.equals(e.getLabel()))
-                .max(Comparator.comparingLong(LogEntry::getId))
-                .map(LogEntry::getMessage)
-                .orElse(null);
+        return rows().latest(sessionId, SETTINGS_LABEL).stream().findFirst().map(LogEntry::getMessage).orElse(null);
     }
 
     /** The label Suggest prompt writes its instruction and reply under. */
@@ -423,7 +432,7 @@ public class IoLogView {
 
     /** @return the message of the session's last entry with {@code label}, as written, or {@code null} when it has none */
     public String latestOf(long sessionId, String label) {
-        return latestOf(allLogs(sessionId), label);
+        return latestOf(rows().latest(sessionId, label), label);
     }
 
     static String latestOf(List<LogEntry> raw, String label) {
@@ -436,11 +445,7 @@ public class IoLogView {
 
     /** @return the messages of every entry of the session with {@code label}, oldest first */
     public List<String> allOf(long sessionId, String label) {
-        return allLogs(sessionId).stream()
-                .filter(e -> sameLabel(label, e.getLabel()))
-                .sorted(Comparator.comparingLong(LogEntry::getId))
-                .map(LogEntry::getMessage)
-                .toList();
+        return rows().withLabel(sessionId, label).stream().map(LogEntry::getMessage).toList();
     }
 
     /**
@@ -451,7 +456,7 @@ public class IoLogView {
      * @return the entry, or {@code null} when no entry with that label holds the key
      */
     public org.json.JSONObject latestWithKey(long sessionId, String label, String key) {
-        return latestWithKey(allLogs(sessionId), label, key);
+        return latestWithKey(rows().withLabel(sessionId, label), label, key);
     }
 
     static org.json.JSONObject latestWithKey(List<LogEntry> raw, String label, String key) {
@@ -488,10 +493,7 @@ public class IoLogView {
 
     /** @return the session's last {@link #AGENT_LOOP_LABEL} entry, or {@code null} when it has none */
     public String latestAgentLoop(long sessionId) {
-        return allLogs(sessionId).stream()
-                .filter(e -> AGENT_LOOP_LABEL.equals(e.getLabel()))
-                .max(Comparator.comparingLong(LogEntry::getId))
-                .map(LogEntry::getMessage)
+        return rows().latest(sessionId, AGENT_LOOP_LABEL).stream().findFirst().map(LogEntry::getMessage)
                 .filter(m -> m != null && !m.isBlank())
                 .orElse(null);
     }
@@ -501,7 +503,7 @@ public class IoLogView {
      * the last one cleared it (an empty message).
      */
     public String latestName(long sessionId) {
-        return latestNameOf(allLogs(sessionId));
+        return latestNameOf(rows().latest(sessionId, NAME_LABEL));
     }
 
     static String latestNameOf(List<LogEntry> raw) {
@@ -522,9 +524,7 @@ public class IoLogView {
      * or model, and to what ({@code ConversationSettingsRecord_260913_oo01}).
      */
     public List<SettingsRecord> settingsHistory(long sessionId) {
-        return allLogs(sessionId).stream()
-                .filter(e -> SETTINGS_LABEL.equals(e.getLabel()))
-                .sorted(Comparator.comparingLong(LogEntry::getId))
+        return rows().withLabel(sessionId, SETTINGS_LABEL).stream()
                 .map(e -> {
                     Settings s = parseSettings(e.getMessage());
                     return s == null ? null
@@ -571,14 +571,30 @@ public class IoLogView {
         }
     }
 
-    private List<LogEntry> allLogs(long sessionId) {
-        DistributedLogStore s = store();
-        // DEBUG is the lowest level, so "at least DEBUG" returns every row of the session.
-        return s == null ? List.of() : s.getLogsByLevel(sessionId, LogLevel.DEBUG);
-    }
+    /** The turns a list of turns shows: those with a step, a question or a conversation row. */
+    private static final java.util.regex.Pattern HEAD_LABEL =
+            java.util.regex.Pattern.compile("turn(\\d+)/(step\\d+/(?:llm|tool)|question|conversation)");
+    private static final java.util.regex.Pattern CONVERSATION_OR_QUESTION_LABEL =
+            java.util.regex.Pattern.compile("turn(\\d+)/(?:conversation|question)");
 
-    private DistributedLogStore store() {
-        return ioLog.store();
+    /**
+     * Reads of the log's rows. Each call opens a short-lived connection of its own, after the writes told so far are in
+     * the file; a closed or disabled log answers as an empty one.
+     */
+    private IoLogRows rows() {
+        return new IoLogRows(() -> {
+            if (ioLog.store() == null) return null;   // logging is off or the log is closed
+            try {
+                ioLog.flush();
+            } catch (ActorBackedLogStore.StoppedException stopped) {
+                // The recorder has stopped; what it wrote before is still in the file, and that is what is read.
+            }
+            try {
+                return java.sql.DriverManager.getConnection(ioLog.jdbcUrl());
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Failed to open the I/O log: " + e.getMessage(), e);
+            }
+        });
     }
 
     // ── Pure shaping (unit-testable: no DB) ───────────────────────────────────
@@ -1011,13 +1027,13 @@ public class IoLogView {
         catch (NumberFormatException ex) { return -1; }
     }
 
-    private static LogLevel parseLevel(String s) {
+    static LogLevel parseLevel(String s) {
         if (s == null || s.isBlank()) return null;
         try { return LogLevel.valueOf(s.trim().toUpperCase()); }
         catch (IllegalArgumentException e) { return null; }
     }
 
-    private static LocalDateTime parseTime(String s) {
+    static LocalDateTime parseTime(String s) {
         if (s == null || s.isBlank()) return null;
         try { return LocalDateTime.parse(s.trim()); }
         catch (Exception e) { return null; }

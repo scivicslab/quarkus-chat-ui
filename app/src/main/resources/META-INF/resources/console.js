@@ -2782,7 +2782,13 @@
         var c = (typeof window.chatUiGetActiveChat === "function") ? window.chatUiGetActiveChat() : null;
         var url = c ? ("api/sessions?conversationSquadId=" + encodeURIComponent(c.projectId + "/chat-" + c.chatId))
                     : "api/sessions";
-        return fetch(url).then(function (r) { return r.json(); }).then(function (list) {
+        return fetch(url).then(function (r) {
+            if (r.ok) return r.json();
+            // A stopped recorder answers 503 with the reason: show it, not an empty list.
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                throw new Error(body.error || ("HTTP " + r.status));
+            });
+        }).then(function (list) {
             if (!el) return;
             el.textContent = "";
             list = list || [];
@@ -2797,7 +2803,14 @@
             });
             ioSessionsLoaded = true;
             ioSetStatus(list.length + " session(s)");
-        }).catch(function (err) { ioSetStatus("error: " + err.message); });
+        }).catch(function (err) {
+            if (el) {
+                el.textContent = "";
+                var e = document.createElement("div"); e.className = "io-empty"; e.textContent = err.message;
+                el.appendChild(e);
+            }
+            ioSetStatus("error: " + err.message);
+        });
     }
 
     function ioSessionEl(s) {

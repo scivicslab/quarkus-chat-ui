@@ -64,25 +64,22 @@ public class TokensBreakdownResource {
         String model = session.getModelDirect();
 
         long sessionId = ioLog.sessionIdOf(id);
-        List<IoLogView.LlmRow> rows = sessionId < 0 ? List.of() : ioLogView.llmRows(sessionId);
         List<String> notes = new ArrayList<>();
-        if (rows.size() > MAX_REQUESTS) {
-            rows = rows.subList(rows.size() - MAX_REQUESTS, rows.size());
-            notes.add("The cumulative column adds the latest " + MAX_REQUESTS + " requests of the session.");
-        }
 
-        List<Req> reqs;
+        List<Req> reqs = new ArrayList<>();
         String basis = "estimated";
+        // The newest requests only, read one row at a time: a row holds the whole request body, and the session's
+        // rows together can be larger than the heap.
         if ("openai-compat".equals(provider)) {
-            reqs = TokenBreakdown.openAiRequests(rows);
+            readLatest(sessionId, TokenBreakdown.openAiCollector(reqs), notes);
             notes.add("Each row is estimated from the request body as it was sent; the input is what the server reported."
                     + " The server's /tokenize is not reachable through the configured server (the broker), so no count is exact.");
         } else if ("claude".equals(provider)) {
-            reqs = TokenBreakdown.cliRequests(rows, headTokens(id));
+            readLatest(sessionId, TokenBreakdown.cliCollector(headTokens(id), reqs), notes);
             notes.add("Claude Code keeps its own prompt, tools and history; chat-ui sees only its own prompts, the answers and the"
                     + " head-block files, so the rows are estimates from those and the rest is in the residual.");
         } else {
-            reqs = TokenBreakdown.cliRequests(rows, headTokens(id));
+            readLatest(sessionId, TokenBreakdown.cliCollector(headTokens(id), reqs), notes);
             for (int i = 0; i < reqs.size(); i++) {
                 Req r = reqs.get(i);
                 reqs.set(i, new Req(r.turn(), r.step(), r.rows(), null, 0, 0, null, 0));
@@ -121,6 +118,15 @@ public class TokensBreakdownResource {
     }
 
     /** The head-block parts of a conversation as tokens per row ({@link TokenBreakdown#rowOfHeadPart}). */
+    /** Hands the session's newest {@link #MAX_REQUESTS} {@code llm} rows to {@code each}, one at a time, and says in {@code notes} when older ones were left out. */
+    private void readLatest(long sessionId, java.util.function.Consumer<IoLogView.LlmRow> each, List<String> notes) {
+        if (sessionId < 0) return;
+        if (ioLogView.llmRowCount(sessionId) > MAX_REQUESTS) {
+            notes.add("The cumulative column adds the latest " + MAX_REQUESTS + " requests of the session.");
+        }
+        ioLogView.llmRowsLatest(sessionId, MAX_REQUESTS, each);
+    }
+
     private Map<String, Integer> headTokens(String id) {
         Map<String, Integer> head = new LinkedHashMap<>();
         Response r = headBlock.headBlock(id);

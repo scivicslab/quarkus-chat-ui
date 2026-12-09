@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.audittrail;
 
+import com.scivicslab.chatui.core.iolog.ActorBackedLogStore;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.iolog.IoLogView;
 import com.scivicslab.turingworkflow.plugins.logdb.DistributedLogStore;
@@ -42,15 +43,24 @@ public class SessionsResource {
      */
     @GET
     @Produces(MediaType.APPLICATION_JSON)
-    public List<Map<String, Object>> sessions(@QueryParam("conversationSquadId") String conversationSquadId) {
+    public Response sessions(@QueryParam("conversationSquadId") String conversationSquadId) {
         DistributedLogStore store = ioLog.store();
-        if (store == null) return List.of();
-        List<SessionSummary> all = store.listSessions(200);
+        if (store == null) return Response.ok(List.of()).build();
+        List<SessionSummary> all;
+        try {
+            all = store.listSessions(200);
+        } catch (ActorBackedLogStore.StoppedException stopped) {
+            // The recorder is down: say so, rather than answering with a list that looks like "no sessions".
+            return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+                    .type(MediaType.APPLICATION_JSON)
+                    .entity(Map.of("error", String.valueOf(stopped.getMessage())))
+                    .build();
+        }
         if (conversationSquadId != null) {
             String want = "chat-ui-conversation-" + conversationSquadId;
             all = all.stream().filter(s -> want.equals(s.getWorkflowName())).toList();
         }
-        return all.stream().map(SessionsResource::toMap).toList();
+        return Response.ok(all.stream().map(SessionsResource::toMap).toList()).build();
     }
 
     /**
