@@ -303,6 +303,9 @@
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
+          <excludes>
+            <exclude>**/IoLogRowsMemoryTest.java</exclude>
+          </excludes>
           <systemPropertyVariables>
             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
             <!-- The end-of-turn reminder step adds a model call to every turn; the tests that count a conversation's
@@ -310,6 +313,23 @@
             <chat-ui.reminder-decision>false</chat-ui.reminder-decision>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <!-- A session four times the heap must be readable: this test alone runs in a 128 MB JVM. -->
+          <execution>
+            <id>iolog-rows-small-heap</id>
+            <phase>test</phase>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <excludes combine.self="override"/>
+              <includes>
+                <include>**/IoLogRowsMemoryTest.java</include>
+              </includes>
+              <argLine>-Xmx128m</argLine>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <!-- *IT.java: integration tests (the project's testing rule). They run on k8s-dev with
            "mvn verify -DskipITs=false"; a build anywhere else leaves them out, since skipITs is true by default. -->
