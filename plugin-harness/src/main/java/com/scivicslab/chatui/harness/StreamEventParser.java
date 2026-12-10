@@ -66,7 +66,7 @@ public class StreamEventParser {
         String content = "init".equals(subtype)
                 ? "Session initialized" + (model.isEmpty() ? "" : " (model: " + model + ")")
                 : json.optString("message", json.optString("content", subtype));
-        return new StreamEvent("system", content, sessionId, -1, -1, false, rawJson);
+        return StreamEvent.system(subtype, content, sessionId, rawJson);
     }
 
     private StreamEvent parsePermissionRequest(JSONObject json, String rawJson) {

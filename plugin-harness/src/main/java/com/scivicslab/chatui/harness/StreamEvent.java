@@ -26,6 +26,8 @@ import java.util.List;
  *                   and on {@code result}; {@code null} elsewhere
  * @param modelUsage the resolved model and its limits, from the {@code modelUsage} of a {@code result} line;
  *                   {@code null} elsewhere, and when the CLI reports none
+ * @param subtype    the {@code subtype} of a {@code system} line ("init", "commands_changed", "status", ...);
+ *                   {@code null} elsewhere
  */
 public record StreamEvent(
     String type,
@@ -41,8 +43,18 @@ public record StreamEvent(
     String toolName,
     String toolUseId,
     TokenUsage usage,
-    ModelUsage modelUsage
+    ModelUsage modelUsage,
+    String subtype
 ) {
+
+    /** Event without a {@code system} subtype. */
+    public StreamEvent(String type, String content, String sessionId, double costUsd, long durationMs,
+                       boolean isError, String rawJson, String promptId, String promptType,
+                       List<String> options, String toolName, String toolUseId, TokenUsage usage,
+                       ModelUsage modelUsage) {
+        this(type, content, sessionId, costUsd, durationMs, isError, rawJson, promptId, promptType, options,
+                toolName, toolUseId, usage, modelUsage, null);
+    }
 
     /** Event without the resolved model's limits. */
     public StreamEvent(String type, String content, String sessionId, double costUsd, long durationMs,
@@ -63,13 +75,27 @@ public record StreamEvent(
     /** @return this event carrying the given token usage */
     public StreamEvent withUsage(TokenUsage usage) {
         return new StreamEvent(type, content, sessionId, costUsd, durationMs, isError, rawJson, promptId, promptType,
-                options, toolName, toolUseId, usage, modelUsage);
+                options, toolName, toolUseId, usage, modelUsage, subtype);
     }
 
     /** @return this event carrying the resolved model and its limits */
     public StreamEvent withModelUsage(ModelUsage modelUsage) {
         return new StreamEvent(type, content, sessionId, costUsd, durationMs, isError, rawJson, promptId, promptType,
-                options, toolName, toolUseId, usage, modelUsage);
+                options, toolName, toolUseId, usage, modelUsage, subtype);
+    }
+
+    /** A {@code system} line of the given subtype. */
+    public static StreamEvent system(String subtype, String content, String sessionId, String rawJson) {
+        return new StreamEvent("system", content, sessionId, -1, -1, false, rawJson, null, null, null, null, null,
+                null, null, subtype);
+    }
+
+    /**
+     * @return whether this event only informs between turns (a {@code system} line other than {@code init},
+     *         or a {@code rate_limit_event}), as opposed to an event the CLI writes inside a turn
+     */
+    public boolean isNotice() {
+        return ("system".equals(type) && !"init".equals(subtype)) || "rate_limit_event".equals(type);
     }
 
     /** Plain event without prompt or tool fields. */

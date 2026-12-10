@@ -80,7 +80,10 @@ public class CliProcess {
             boolean isResult = "result".equals(event.type());
             if (!turnActive) {
                 autonomous.offer(event);
-                autonomousTurnOpen = !isResult;
+                // A notice between turns (commands_changed, status, rate_limit_event) starts no turn, so no
+                // result will close one; only an event of a turn the CLI started by itself opens it
+                // (NoticeBetweenTurnsSwallowsTheNextAnswer_261211_oo01).
+                if (!event.isNotice()) autonomousTurnOpen = !isResult;
             } else if (autonomousTurnOpen) {
                 // A prompt was written while the CLI was part-way through a turn it started by itself.
                 // The CLI answers the two turns in order, so the events up to the first result still
