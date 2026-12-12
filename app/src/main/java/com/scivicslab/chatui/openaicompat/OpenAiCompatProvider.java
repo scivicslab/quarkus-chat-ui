@@ -93,6 +93,12 @@ public class OpenAiCompatProvider implements LlmProvider {
      */
     private static final double HISTORY_SHARE = 0.5;
     /**
+     * Share of the history budget the history is cut down to once it exceeds the budget. The room this frees
+     * lets the following steps add their messages without dropping any, so the request keeps the same head
+     * and the server can reuse what it read for the step before ({@code TrimHistoryInOneCut_261212_oo01}).
+     */
+    private static final double HISTORY_TRIM_TARGET_SHARE = 0.75;
+    /**
      * Fewest tokens a reply is ever allowed to run to, however full the window already is. Below this a
      * request would be refused or cut in a few sentences; the server's own context check, and the
      * history trimming that follows it, decide what happens when even this does not fit.
@@ -695,8 +701,9 @@ public class OpenAiCompatProvider implements LlmProvider {
     }
 
     /**
-     * Drops the oldest messages until the history's estimated tokens fit the budget the model's
-     * context length allows.
+     * When the history's estimated tokens exceed the budget the model's context length allows, drops the
+     * oldest messages until they fit {@link #HISTORY_TRIM_TARGET_SHARE} of that budget; under the budget,
+     * drops nothing.
      *
      * <p>This used to be a cap on the number of messages (20), which ignored how large a message
      * was: one message of ten characters and one of twenty thousand counted the same. It also had
@@ -714,8 +721,13 @@ public class OpenAiCompatProvider implements LlmProvider {
     private void fitHistoryToBudget() {
         int budget = historyBudgetTokens();
         int used = estimateHistoryTokens();
+        if (used <= budget) return;
+        // Cut well below the budget in one go: dropping only what crosses the line would drop the oldest
+        // message again on nearly every step, which changes the request's head each time, so the server
+        // could reuse none of what it read for the previous step (TrimHistoryInOneCut_261212_oo01).
+        int target = (int) (budget * HISTORY_TRIM_TARGET_SHARE);
         int keep = !history.isEmpty() && history.getFirst() instanceof ChatMessage.System ? 2 : 1;
-        while (used > budget && history.size() > keep) {
+        while (used > target && history.size() > keep) {
             int dropped = evictOldest();
             if (dropped == 0 && history.size() > keep) dropped = 1;
             used -= dropped;

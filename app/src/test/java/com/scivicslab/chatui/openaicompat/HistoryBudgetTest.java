@@ -130,4 +130,39 @@ class HistoryBudgetTest {
         assertTrue(((ChatMessage.User) history.getFirst()).content().startsWith("huge "),
                 "the surviving message must be the newest one");
     }
+
+    /**
+     * Once the history exceeds the budget it is cut well below it, so the steps that follow add their
+     * messages without dropping any and the request keeps the same head
+     * ({@code TrimHistoryInOneCut_261212_oo01}). Dropping only what crosses the line changed the head on
+     * nearly every step of a long conversation, and the server re-read about 100K tokens each time.
+     */
+    @Test
+    void aTrimLeavesRoomSoTheNextStepsKeepTheSamePrefix() {
+        OpenAiCompatProvider provider = newProvider();
+        LinkedList<ChatMessage> history = historyOf(provider);
+        String step = "z".repeat(1_000);   // about 500 tokens a message
+
+        // Add steps until the first one that makes the history cross the budget, and fit after each as the
+        // provider does. 200 steps of about 500 tokens are well past the 64,000-token budget.
+        int added = 0;
+        boolean trimmed = false;
+        while (!trimmed && added < 200) {
+            int before = history.size();
+            history.addLast(new ChatMessage.User("step " + added++ + " " + step));
+            fit(provider);
+            trimmed = history.size() <= before;
+        }
+        assertTrue(trimmed, "200 steps must cross the budget at least once");
+        assertTrue(estimatedTokens(history) <= EXPECTED_BUDGET_TOKENS * 3 / 4,
+                "a trim must cut down to 75% of the budget, was " + estimatedTokens(history) + " tokens");
+
+        ChatMessage head = history.getFirst();
+        for (int i = 0; i < 10; i++) {
+            history.addLast(new ChatMessage.User("step " + added++ + " " + step));
+            fit(provider);
+            assertTrue(head == history.getFirst(),
+                    "step " + i + " after the trim must keep the same first message, so the server can reuse the prefix");
+        }
+    }
 }
