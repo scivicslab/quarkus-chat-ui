@@ -465,8 +465,7 @@ final class IoLogSessions {
     }
 
     static String jdbcUrl(Settings s) {
-        return "jdbc:h2:" + Path.of(s.dbPathForPort()).toAbsolutePath() + ";AUTO_SERVER=TRUE"
-                + (s.compress() ? ";COMPRESS=TRUE" : "");
+        return IoLogDbUrl.of(s.dbPathForPort(), s.compress());
     }
 
     /**

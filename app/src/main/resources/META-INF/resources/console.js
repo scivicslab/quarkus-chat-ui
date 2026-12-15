@@ -4137,11 +4137,18 @@
             var state = list.statuses[i] || "";
             st.className = "cwf-state " + state;
             st.textContent = CWF_STATE_LABEL[state] || "";
+            // The prompt on top; its Add, Delete and state underneath it.
+            var body = document.createElement("div");
+            body.className = "cwf-body";
+            var actions = document.createElement("div");
+            actions.className = "cwf-actions";
+            actions.appendChild(add);
+            actions.appendChild(del);
+            actions.appendChild(st);
+            body.appendChild(ta);
+            body.appendChild(actions);
             row.appendChild(no);
-            row.appendChild(ta);
-            row.appendChild(add);
-            row.appendChild(del);
-            row.appendChild(st);
+            row.appendChild(body);
             box.appendChild(row);
         });
     }
@@ -4224,6 +4231,138 @@
         cwfSetStatus("");
         cwfRender();
         cwfPoll();
+        cwfRefreshSaved();
+    }
+
+    // ── Saved prompt lists (OneH2PerPortAndPromptListSaveLoad_261215_oo01) ──
+    // Kept per project in the instance's H2 file. Export and Import only convert to and from YAML on the
+    // server; nothing is saved until Save.
+    function cwfListsUrl(suffix) {
+        var c = (typeof window.chatUiGetActiveChat === "function") ? window.chatUiGetActiveChat() : null;
+        if (!c) return null;
+        return "api/projects/" + encodeURIComponent(c.projectId) + "/prompt-lists" + (suffix || "");
+    }
+
+    function cwfJson(r) {
+        return r.text().then(function (t) {
+            var d = null;
+            try { d = t ? JSON.parse(t) : null; } catch (e) { d = null; }
+            if (!r.ok) throw new Error(d && d.error ? d.error : (t || "HTTP " + r.status));
+            return d;
+        });
+    }
+
+    function cwfPrompts() {
+        var list = cwfList();
+        return list ? list.prompts.filter(function (p) { return p.trim() !== ""; }) : [];
+    }
+
+    function cwfName() {
+        var input = document.getElementById("cwf-name");
+        return input ? input.value.trim() : "";
+    }
+
+    function cwfShowPrompts(prompts) {
+        var list = cwfList();
+        if (!list || list.running) return false;
+        list.prompts = prompts.length ? prompts.slice() : [""];
+        list.statuses = [];
+        cwfRender();
+        return true;
+    }
+
+    // Fills the Load menu with the project's saved lists.
+    function cwfRefreshSaved() {
+        var sel = document.getElementById("cwf-load");
+        var url = cwfListsUrl();
+        if (!sel || !url) return Promise.resolve();
+        return fetch(url).then(cwfJson).then(function (rows) {
+            sel.textContent = "";
+            var head = document.createElement("option");
+            head.value = "";
+            head.textContent = rows && rows.length ? "Load…" : "Load… (none saved)";
+            sel.appendChild(head);
+            (rows || []).forEach(function (row) {
+                var o = document.createElement("option");
+                o.value = row.name;
+                o.textContent = row.name + " (" + row.count + ")";
+                sel.appendChild(o);
+            });
+            sel.value = "";
+        }).catch(function (e) { cwfSetStatus("lists: " + e.message); });
+    }
+
+    function cwfSave() {
+        var name = cwfName();
+        var url = name ? cwfListsUrl("/" + encodeURIComponent(name)) : null;
+        if (!name) { cwfSetStatus("give the list a name"); return; }
+        var prompts = cwfPrompts();
+        if (!prompts.length) { cwfSetStatus("no prompt to save"); return; }
+        if (!url) return;
+        fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({ prompts: prompts }) })
+            .then(cwfJson)
+            .then(function () { cwfSetStatus("saved " + name); return cwfRefreshSaved(); })
+            .catch(function (e) { cwfSetStatus("not saved: " + e.message); });
+    }
+
+    function cwfLoad() {
+        var sel = document.getElementById("cwf-load");
+        var name = sel ? sel.value : "";
+        var url = name ? cwfListsUrl("/" + encodeURIComponent(name)) : null;
+        if (!url) return;
+        fetch(url).then(cwfJson).then(function (d) {
+            if (cwfShowPrompts(d.prompts || [])) {
+                document.getElementById("cwf-name").value = name;
+                cwfSetStatus("loaded " + name);
+            }
+            sel.value = "";
+        }).catch(function (e) { cwfSetStatus("not loaded: " + e.message); sel.value = ""; });
+    }
+
+    function cwfRemove() {
+        var name = cwfName();
+        if (!name) { cwfSetStatus("type the name of the saved list to delete"); return; }
+        if (!confirm("Delete the saved list \"" + name + "\"?")) return;
+        fetch(cwfListsUrl("/" + encodeURIComponent(name)), { method: "DELETE" })
+            .then(cwfJson)
+            .then(function () { cwfSetStatus("deleted " + name); return cwfRefreshSaved(); })
+            .catch(function (e) { cwfSetStatus("not deleted: " + e.message); });
+    }
+
+    function cwfExport() {
+        var prompts = cwfPrompts();
+        var url = cwfListsUrl("/export");
+        if (!prompts.length) { cwfSetStatus("no prompt to export"); return; }
+        if (!url) return;
+        fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({ prompts: prompts }) })
+            .then(function (r) {
+                return r.text().then(function (t) { if (!r.ok) throw new Error(t || "HTTP " + r.status); return t; });
+            })
+            .then(function (yaml) {
+                var a = document.createElement("a");
+                a.href = URL.createObjectURL(new Blob([yaml], { type: "text/yaml" }));
+                a.download = (cwfName() || "prompt-list") + ".yaml";
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+                cwfSetStatus("exported " + a.download);
+            })
+            .catch(function (e) { cwfSetStatus("not exported: " + e.message); });
+    }
+
+    function cwfImportFile(file) {
+        var url = cwfListsUrl("/import");
+        if (!file || !url) return;
+        file.text().then(function (text) {
+            return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
+        }).then(cwfJson).then(function (d) {
+            if (cwfShowPrompts(d.prompts || [])) {
+                document.getElementById("cwf-name").value = file.name.replace(/\.ya?ml$/i, "");
+                cwfSetStatus("imported " + file.name + " (not saved)");
+            }
+        }).catch(function (e) { cwfSetStatus("not imported: " + e.message); });
     }
 
     function initCwf() {
@@ -4231,6 +4370,20 @@
         if (nw) nw.addEventListener("click", cwfNew);
         var run = document.getElementById("cwf-run");
         if (run) run.addEventListener("click", cwfRun);
+        var save = document.getElementById("cwf-save");
+        if (save) save.addEventListener("click", cwfSave);
+        var load = document.getElementById("cwf-load");
+        if (load) load.addEventListener("change", cwfLoad);
+        var remove = document.getElementById("cwf-remove");
+        if (remove) remove.addEventListener("click", cwfRemove);
+        var exp = document.getElementById("cwf-export");
+        if (exp) exp.addEventListener("click", cwfExport);
+        var file = document.getElementById("cwf-import-file");
+        var imp = document.getElementById("cwf-import");
+        if (imp && file) {
+            imp.addEventListener("click", function () { file.value = ""; file.click(); });
+            file.addEventListener("change", function () { cwfImportFile(file.files && file.files[0]); });
+        }
     }
 
     function initLsearch() {

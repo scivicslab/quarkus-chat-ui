@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * {@link SuggestRepository} on H2, through the Quarkus datasource {@code suggest} (Agroal). The work frame tables are
+ * {@link SuggestRepository} on H2, through the Quarkus datasource {@code iolog} (Agroal), which is the I/O log DB file. The work frame tables are
  * keyed by {@code squad} and {@code epoch}; a generation's rows are replaced in one transaction, and nothing deletes the
  * rows of another generation or of a conversation that is gone.
  */
@@ -30,7 +30,7 @@ public class H2SuggestRepository implements SuggestRepository {
     private final javax.sql.DataSource dataSource;
 
     @Inject
-    public H2SuggestRepository(@DataSource("suggest") javax.sql.DataSource dataSource) {
+    public H2SuggestRepository(@DataSource("iolog") javax.sql.DataSource dataSource) {
         this.dataSource = dataSource;
         ensureSchema();
     }
