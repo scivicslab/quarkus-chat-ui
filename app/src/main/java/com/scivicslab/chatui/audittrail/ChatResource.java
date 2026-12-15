@@ -620,7 +620,7 @@ public class ChatResource {
                 .map(run -> Response.ok(Map.of(
                         "running", run.isRunning(),
                         "statuses", run.statuses(),
-                        "outcome", run.done().getNow("")))
+                        "outcome", run.done().getNow(""))))
                 .orElseGet(() -> Response.ok(Map.of("running", false, "statuses", List.of(), "outcome", "")))
                 .build();
     }
