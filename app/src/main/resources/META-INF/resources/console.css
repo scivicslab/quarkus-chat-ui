@@ -1004,7 +1004,8 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 .cwf-row textarea { flex: 1 1 auto; min-height: 3.5em; resize: vertical; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
 .cwf-row button { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
 .cwf-row button:disabled, #cwf-run:disabled { opacity: 0.5; cursor: default; }
-.cwf-row .cwf-state { font-size: 12px; color: var(--text-secondary, #8a8a8a); }
-.cwf-row .cwf-state.RUNNING { color: #e0b050; }
-.cwf-row .cwf-state.DONE { color: #6cbf6c; }
-.cwf-row .cwf-state.FAILED { color: #e06c6c; }
+.cwf-row .cwf-act { display: flex; flex-direction: column; gap: 4px; padding-left: 6px; border-left: 2px solid var(--border-color, #444); }
+.cwf-row.cwf-current .cwf-no, .cwf-end.cwf-current { color: #e0b050; font-weight: bold; }
+.cwf-row.cwf-current .cwf-act { border-left-color: #e0b050; }
+.cwf-end { font-size: 12px; color: var(--text-secondary, #8a8a8a); margin: 0 0 10px; padding-left: 0.4em; }
+.cwf-row .cwf-no { width: 3em; }
