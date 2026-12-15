@@ -2,6 +2,7 @@ package com.scivicslab.chatui.core.actor;
 
 import com.scivicslab.pojoactor.action.Action;
 import com.scivicslab.pojoactor.action.ActionResult;
+import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 import org.json.JSONObject;
@@ -9,6 +10,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
@@ -16,6 +19,7 @@ import static com.scivicslab.chatui.core.actor.ConversationWorkflow.Status.DONE;
 import static com.scivicslab.chatui.core.actor.ConversationWorkflow.Status.FAILED;
 import static com.scivicslab.chatui.core.actor.ConversationWorkflow.Status.WAITING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,6 +64,21 @@ class ConversationWorkflowRunTest {
 
     private final IIActorSystem system = new IIActorSystem("conversation-workflow-test");
 
+    /** The Workflow's own actor, as chat-ui makes it at start-up. */
+    private ActorRef<ConversationWorkflow> workflows() {
+        ActorRef<ConversationWorkflow> ref = system.actorOf("conversation-workflows", new ConversationWorkflow(system));
+        ref.tell(w -> w.setSelf(ref));
+        return ref;
+    }
+
+    private static List<ConversationWorkflow.Status> statuses(ActorRef<ConversationWorkflow> wf) throws Exception {
+        return wf.ask(w -> w.snapshot("chat-a").orElseThrow().statuses()).get(5, TimeUnit.SECONDS);
+    }
+
+    private static CompletableFuture<String> start(ActorRef<ConversationWorkflow> wf, List<String> prompts) throws Exception {
+        return wf.ask(w -> w.start("chat-a", prompts)).get(5, TimeUnit.SECONDS);
+    }
+
     @AfterEach
     void close() {
         system.terminate();
@@ -72,21 +91,19 @@ class ConversationWorkflowRunTest {
         FakeSquadIIAR squad = new FakeSquadIIAR(system);
         system.addIIActor(squad);
 
-        ConversationWorkflow workflows = new ConversationWorkflow(system);
-        ConversationWorkflow.Run run = workflows.start("chat-a", List.of("one", "two ${x}", "three"));
-        run.done().get(10, TimeUnit.SECONDS);
+        ActorRef<ConversationWorkflow> wf = workflows();
+        start(wf, List.of("one", "two ${x}", "three")).get(10, TimeUnit.SECONDS);
 
         assertEquals(List.of("start one", "end one", "start two ${x}", "end two ${x}", "start three", "end three"),
                 chats.events);
-        assertEquals(List.of(DONE, DONE, DONE), run.statuses());
+        assertEquals(List.of(DONE, DONE, DONE), statuses(wf));
         assertEquals(List.of("chat-a.workflow", "chat-a.workflow", "chat-a.workflow"), chats.waiters);
         assertTrue(squad.getNamesOfChildren().contains("chat-a.workflow"));
         assertEquals("chat-a", system.getIIActor("chat-a.workflow").getParentName());
 
         // A second run reuses the same child.
-        ConversationWorkflow.Run again = workflows.start("chat-a", List.of("four"));
-        again.done().get(10, TimeUnit.SECONDS);
-        assertEquals(List.of(DONE), again.statuses());
+        start(wf, List.of("four")).get(10, TimeUnit.SECONDS);
+        assertEquals(List.of(DONE), statuses(wf));
     }
 
     @Test
@@ -96,11 +113,11 @@ class ConversationWorkflowRunTest {
         system.addIIActor(new FakeChatsIIAR(chats, system));
         system.addIIActor(new FakeSquadIIAR(system));
 
-        ConversationWorkflow.Run run = new ConversationWorkflow(system).start("chat-a", List.of("one", "two", "three"));
-        run.done().get(10, TimeUnit.SECONDS);
+        ActorRef<ConversationWorkflow> wf = workflows();
+        start(wf, List.of("one", "two", "three")).get(10, TimeUnit.SECONDS);
 
         assertEquals(List.of("start one", "end one", "start two", "end two"), chats.events);
-        assertEquals(List.of(DONE, FAILED, WAITING), run.statuses());
+        assertEquals(List.of(DONE, FAILED, WAITING), statuses(wf));
     }
 
     @Test
@@ -109,9 +126,11 @@ class ConversationWorkflowRunTest {
         system.addIIActor(new FakeChatsIIAR(chats, system));
         system.addIIActor(new FakeSquadIIAR(system));
 
-        ConversationWorkflow workflows = new ConversationWorkflow(system);
-        ConversationWorkflow.Run run = workflows.start("chat-a", List.of("one", "two"));
-        assertThrows(IllegalStateException.class, () -> workflows.start("chat-a", List.of("x")));
-        run.done().get(10, TimeUnit.SECONDS);
+        ActorRef<ConversationWorkflow> wf = workflows();
+        CompletableFuture<String> first = start(wf, List.of("one", "two"));
+        ExecutionException refused = assertThrows(ExecutionException.class,
+                () -> wf.ask(w -> w.start("chat-a", List.of("x"))).get(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, refused.getCause());
+        first.get(10, TimeUnit.SECONDS);
     }
 }

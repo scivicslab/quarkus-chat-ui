@@ -618,9 +618,9 @@ public class ChatResource {
         }
         return actorSystem.conversationWorkflowRun(projectId, chatId)
                 .map(run -> Response.ok(Map.of(
-                        "running", run.isRunning(),
+                        "running", run.running(),
                         "statuses", run.statuses(),
-                        "outcome", run.done().getNow(""))))
+                        "outcome", run.outcome())))
                 .orElseGet(() -> Response.ok(Map.of("running", false, "statuses", List.of(), "outcome", "")))
                 .build();
     }

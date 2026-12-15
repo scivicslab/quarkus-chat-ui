@@ -10,12 +10,12 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
@@ -33,6 +33,11 @@ import java.util.regex.Pattern;
  * <p>The workflow runs on a {@link PlanRunner} that is a child of the conversation's own actor,
  * named {@code <conversation>.workflow}; it is made at the first run and reused after that. One
  * conversation runs one list at a time.</p>
+ *
+ * <p>A plain POJO meant to live in one actor: every method is called on that actor's thread. The
+ * runner reports each step and the end of the run back to this actor with {@code tell}, so the
+ * statuses are only ever touched here, and a run's {@link #start future} completes after its last
+ * status has been recorded.</p>
  */
 public final class ConversationWorkflow {
 
@@ -40,6 +45,15 @@ public final class ConversationWorkflow {
 
     /** Where a prompt of a run is. */
     public enum Status { WAITING, RUNNING, DONE, FAILED }
+
+    /**
+     * What a run looks like at one moment.
+     *
+     * @param running  whether it has not ended yet
+     * @param statuses each prompt's status, in order
+     * @param outcome  how it ended, empty while it runs
+     */
+    public record Snapshot(boolean running, List<Status> statuses, String outcome) { }
 
     /** What the runner's name adds to the conversation's name. */
     public static final String RUNNER_SUFFIX = ".workflow";
@@ -49,12 +63,19 @@ public final class ConversationWorkflow {
             Pattern.compile("^step \\d+ prompt-(\\d+) \\[[^\\]]*\\] (ok|failed)");
 
     private final IIActorSystem system;
+    /** This object's own actor, which the runners report back to. */
+    private ActorRef<ConversationWorkflow> self;
     /** The latest run of each conversation, by the conversation's full name. */
-    private final Map<String, Run> runs = new ConcurrentHashMap<>();
+    private final Map<String, Run> runs = new HashMap<>();
 
     /** @param system where the conversations, {@code chats} and the runners are */
     public ConversationWorkflow(IIActorSystem system) {
         this.system = system;
+    }
+
+    /** @param self the actor this object lives in */
+    public void setSelf(ActorRef<ConversationWorkflow> self) {
+        this.self = self;
     }
 
     /** @return the runner's actor name for {@code chat} */
@@ -120,41 +141,38 @@ public final class ConversationWorkflow {
      *
      * @param chat    the conversation's full name; its actor becomes the runner's parent
      * @param prompts the prompts, in order; none may be blank
-     * @return the run, whose statuses follow the prompts as they go
+     * @return completed with the run's outcome once the run has ended and its statuses are final
      * @throws IllegalArgumentException when there is no prompt, one is blank, or one starts with
      *                                  {@code jexl:} (the workflow would evaluate it instead of sending it)
      * @throws IllegalStateException    when the conversation is still running an earlier list
      */
-    public Run start(String chat, List<String> prompts) {
+    public CompletableFuture<String> start(String chat, List<String> prompts) {
         if (prompts == null || prompts.isEmpty()) throw new IllegalArgumentException("no prompt to run");
         for (String p : prompts) {
             if (p == null || p.isBlank()) throw new IllegalArgumentException("a prompt is empty");
             if (p.startsWith("jexl:")) throw new IllegalArgumentException("a prompt may not start with 'jexl:'");
         }
-        Run run = new Run(prompts.size());
-        runs.compute(chat, (k, previous) -> {
-            if (previous != null && previous.isRunning()) {
-                throw new IllegalStateException("a workflow is already running in " + chat);
-            }
-            return run;
-        });
-        try {
-            PlanRunnerIIAR runnerRef = runnerOf(chat);
-            go(runnerRef, run, yaml(chat, runnerRef.getName(), prompts));
-        } catch (RuntimeException e) {
-            run.end("(workflow could not start: " + e + ")");
-            throw e;
+        Run previous = runs.get(chat);
+        if (previous != null && previous.isRunning()) {
+            throw new IllegalStateException("a workflow is already running in " + chat);
         }
-        return run;
+        Run run = new Run(prompts.size());
+        runs.put(chat, run);
+        PlanRunnerIIAR runnerRef = runnerOf(chat);
+        go(self, runnerRef, run, yaml(chat, runnerRef.getName(), prompts));
+        return run.done;
     }
 
-    /** @return the latest run in {@code chat}, if there was one since start-up */
-    public Optional<Run> runOf(String chat) {
-        return Optional.ofNullable(runs.get(chat));
+    /** @return the latest run in {@code chat} since start-up, if any */
+    public Optional<Snapshot> snapshot(String chat) {
+        Run run = runs.get(chat);
+        if (run == null) return Optional.empty();
+        return Optional.of(new Snapshot(run.isRunning(), List.of(run.statuses.clone()),
+                run.isRunning() ? "" : run.done.getNow("")));
     }
 
     /** The conversation's runner, made under the conversation's actor at the first run. */
-    private synchronized PlanRunnerIIAR runnerOf(String chat) {
+    private PlanRunnerIIAR runnerOf(String chat) {
         String name = runnerName(chat);
         IIActorRef<?> existing = system.getIIActor(name);
         if (existing instanceof PlanRunnerIIAR runner) return runner;
@@ -169,81 +187,75 @@ public final class ConversationWorkflow {
         return runnerRef;
     }
 
-    /** Loads the workflow into the runner and runs it, as one message to the runner (as a project's job does). */
-    private static void go(PlanRunnerIIAR runnerRef, Run run, String yaml) {
+    /**
+     * Loads the workflow into the runner and runs it, as one message to the runner (as a project's
+     * job does). Each step and the end are told back to {@code workflow}.
+     */
+    private static void go(ActorRef<ConversationWorkflow> workflow, PlanRunnerIIAR runnerRef, Run run, String yaml) {
         runnerRef.tell(interp -> {
             PlanRunner runner = (PlanRunner) interp;
-            runner.setDone(run.done);
-            runner.setStepListener(run::onStep);
+            // The runner's own waiter; the run's future is completed by this actor in ended(), after the last status.
+            runner.setDone(new CompletableFuture<>());
+            runner.setStepListener(line -> workflow.tell(w -> w.stepped(run, line)));
+            String outcome;
             try {
                 runner.clearStop();
                 runner.reset();
                 runner.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
-                run.begin();
+                workflow.tell(w -> w.began(run));
                 var result = runner.runUntilEnd();
-                run.end(result.isSuccess()
+                outcome = result.isSuccess()
                         ? (runner.lastResult() != null ? runner.lastResult() : "(workflow finished)")
-                        : "(workflow did not finish: " + result.getResult() + ")");
+                        : "(workflow did not finish: " + result.getResult() + ")";
             } catch (Throwable t) {
                 LOG.log(Level.WARNING, "workflow " + runnerRef.getName() + " failed", t);
-                run.end("(workflow failed: " + t + ")");
+                outcome = "(workflow failed: " + t + ")";
             } finally {
                 runner.setStepListener(null);
             }
+            String ended = outcome;
+            workflow.tell(w -> w.ended(run, ended));
         });
     }
 
-    /** One run of a list of prompts. */
-    public static final class Run {
-        private final Status[] statuses;
-        private final CompletableFuture<String> done = new CompletableFuture<>();
+    void began(Run run) {
+        if (run.isRunning() && run.statuses[0] == Status.WAITING) run.statuses[0] = Status.RUNNING;
+    }
+
+    /** Follows one line of the runner's step listener. */
+    void stepped(Run run, String line) {
+        Matcher m = PROMPT_STEP.matcher(line);
+        if (!m.find()) return;
+        int i = Integer.parseInt(m.group(1)) - 1;
+        if (i < 0 || i >= run.statuses.length) return;
+        if ("ok".equals(m.group(2))) {
+            run.statuses[i] = Status.DONE;
+            if (i + 1 < run.statuses.length) run.statuses[i + 1] = Status.RUNNING;
+        } else {
+            run.statuses[i] = Status.FAILED;
+        }
+    }
+
+    /** Ends the run: a prompt still marked running did not finish. */
+    void ended(Run run, String outcome) {
+        for (int i = 0; i < run.statuses.length; i++) {
+            if (run.statuses[i] == Status.RUNNING) run.statuses[i] = Status.FAILED;
+        }
+        run.done.complete(outcome);
+    }
+
+    /** One run of a list of prompts; touched only on the owning actor's thread. */
+    static final class Run {
+        final Status[] statuses;
+        final CompletableFuture<String> done = new CompletableFuture<>();
 
         Run(int size) {
             statuses = new Status[size];
             Arrays.fill(statuses, Status.WAITING);
         }
 
-        /** @return each prompt's status, in order */
-        public synchronized List<Status> statuses() {
-            return List.of(statuses.clone());
-        }
-
-        /** @return completed with the run's outcome when it has ended */
-        public CompletableFuture<String> done() {
-            return done;
-        }
-
-        /** @return whether the run has not ended yet */
-        public boolean isRunning() {
+        boolean isRunning() {
             return !done.isDone();
-        }
-
-        synchronized void begin() {
-            statuses[0] = Status.RUNNING;
-        }
-
-        /** Follows one line of the runner's step listener. */
-        synchronized void onStep(String line) {
-            Matcher m = PROMPT_STEP.matcher(line);
-            if (!m.find()) return;
-            int i = Integer.parseInt(m.group(1)) - 1;
-            if (i < 0 || i >= statuses.length) return;
-            if ("ok".equals(m.group(2))) {
-                statuses[i] = Status.DONE;
-                if (i + 1 < statuses.length) statuses[i + 1] = Status.RUNNING;
-            } else {
-                statuses[i] = Status.FAILED;
-            }
-        }
-
-        /** Ends the run: a prompt still marked running did not finish. */
-        void end(String outcome) {
-            synchronized (this) {
-                for (int i = 0; i < statuses.length; i++) {
-                    if (statuses[i] == Status.RUNNING) statuses[i] = Status.FAILED;
-                }
-            }
-            done.complete(outcome);
         }
     }
 }
