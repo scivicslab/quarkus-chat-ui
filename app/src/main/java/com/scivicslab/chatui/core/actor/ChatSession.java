@@ -1000,6 +1000,51 @@ public class ChatSession extends Interpreter {
         if (done != originalDone) done.complete(reply);
     }
 
+    /**
+     * Ends, as a failed turn, a turn that threw out of {@link #start} or {@link #runUntilEnd} instead of reaching
+     * {@link #finish}: without this it would stay answering for ever, with no thread running it, so that the
+     * conversation could neither take its next message nor be deleted. It ends the way every failed turn ends: the error
+     * goes into the record and the asker is told why. Does nothing when no turn is running.
+     *
+     * @param prompt  the prompt the turn began with
+     * @param emitter the turn's emitter, as given to {@link #start}
+     * @param done    the turn's completion, as given to {@link #start}
+     * @param self    this actor's own reference
+     * @param cause   what the turn threw
+     */
+    public void endTurnThatThrew(String prompt, Consumer<ChatEvent> emitter, CompletableFuture<TurnReply> done,
+                                 ActorRef<ChatSession> self, Throwable cause) {
+        if (!busy) return;
+        logger.log(Level.SEVERE, myChatName() + ": its turn threw; it ends as a failed turn", cause);
+        // start may have thrown before it set these; they are this turn's, whatever start reached.
+        this.turnEmitter = emitter;
+        this.turnDone = done;
+        this.turnSelf = self;
+        this.question = prompt;
+        this.finalAnswer = null;
+        this.personQuestion = null;
+        this.turnError = String.valueOf(cause);
+        try {
+            finish();
+        } catch (Throwable again) {
+            // The normal end threw too: the turn is closed here with no more than it takes to free the conversation and
+            // answer the asker.
+            logger.log(Level.SEVERE, myChatName() + ": ending the failed turn threw as well; it is closed without its record",
+                    again);
+            TurnReply failed = new TurnReply(null, "its turn failed: " + turnError, turnId());
+            try {
+                if (turnOriginal != null) openRequests.turnEnded(turnOriginal, failed);
+            } catch (RuntimeException e) {
+                logger.log(Level.WARNING, myChatName() + ": could not close request " + turnOriginal, e);
+            }
+            done.complete(failed);
+            busy = false;
+            publishStatus();
+            ActorRef<PromptQueue> promptQueue = getPromptQueue();
+            if (promptQueue != null) promptQueue.tell(q -> q.onPromptComplete(self));
+        }
+    }
+
     /** Why a turn that left no answer has none: what its asker is told ({@code TurnWithoutAnAnswerTellsTheAsker_261119_oo01}). */
     private String noAnswerReason() {
         if (turnAnswer != null && turnAnswer.ending() != null) return turnAnswer.ending();
@@ -1114,6 +1159,9 @@ public class ChatSession extends Interpreter {
         }
 
         busy = true;
+        // Set below for a request; cleared first, so a start that throws before then cannot end the previous turn's
+        // request again (endTurnThatThrew).
+        this.turnOriginal = null;
         publishStatus();
         applyWorkflowBaseDir();
         this.turnSource = source;

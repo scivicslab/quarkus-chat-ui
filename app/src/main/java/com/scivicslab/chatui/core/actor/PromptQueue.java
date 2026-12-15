@@ -713,14 +713,26 @@ public class PromptQueue {
         }
         if (item == null) return;
 
-        chat.start(item.prompt(), item.model(), item.emitter(), chatSessionRef, item.done(), item.resultKey(),
-                item.noThink(), item.images(), item.source(), item.requestId(), item.link());
-        // A request's "started" is recorded now that the turn has written the request's own record: until then the
-        // queue still holds it, so an instance that stops inside the start loses nothing (the request runs again).
-        if (recordsStartAfterTheTurnBegins(item)) recordStartedAfterTheTurnBegan(item);
-        com.scivicslab.pojoactor.action.ActionResult result = chat.runUntilEnd();
-        if (!result.isSuccess()) {
-            LOG.warning("Agent loop did not reach 'end': " + result.getResult());
+        boolean startRecorded = !recordsStartAfterTheTurnBegins(item);
+        try {
+            chat.start(item.prompt(), item.model(), item.emitter(), chatSessionRef, item.done(), item.resultKey(),
+                    item.noThink(), item.images(), item.source(), item.requestId(), item.link());
+            // A request's "started" is recorded now that the turn has written the request's own record: until then the
+            // queue still holds it, so an instance that stops inside the start loses nothing (the request runs again).
+            if (!startRecorded) {
+                recordStartedAfterTheTurnBegan(item);
+                startRecorded = true;
+            }
+            com.scivicslab.pojoactor.action.ActionResult result = chat.runUntilEnd();
+            if (!result.isSuccess()) {
+                LOG.warning("Agent loop did not reach 'end': " + result.getResult());
+            }
+        } catch (Throwable thrown) {
+            // This runs inside a tell, which would drop the exception without a word and leave the conversation
+            // answering for ever. The turn ends as a failed one instead, and its asker is told why.
+            chat.endTurnThatThrew(item.prompt(), item.emitter(), item.done(), chatSessionRef, thrown);
+            // It has been run and answered: a restart must not put it back, where it would fail the same way again.
+            if (!startRecorded) recordStartedAfterTheTurnBegan(item);
         }
     }
 
