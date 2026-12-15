@@ -84,51 +84,69 @@ public final class CreateChatTool {
      */
     public static String create(IIActorSystem system, ConversationControls controls, String myProjectId,
                                 String myChatId, String provider, String model, String superior, String role) {
-        if (controls == null) return "error: create_chat is not available here";
+        return made(system, controls, myProjectId, myChatId, provider, model, superior, role).message();
+    }
+
+    /**
+     * What {@link #create(IIActorSystem, ConversationControls, String, String, String, String, String, String)} did.
+     *
+     * @param chatName the new conversation's full name, {@code null} when nothing was created
+     * @param message  the {@code ok: ...} or {@code error: ...} line the tool answers
+     */
+    public record Created(String chatName, String message) {
+        static Created refused(String message) {
+            return new Created(null, message);
+        }
+    }
+
+    /** As {@link #create(IIActorSystem, ConversationControls, String, String, String, String, String, String)}, also naming what it made. */
+    public static Created made(IIActorSystem system, ConversationControls controls, String myProjectId,
+                               String myChatId, String provider, String model, String superior, String role) {
+        if (controls == null) return Created.refused("error: create_chat is not available here");
         TeamRoles.Role roleSettings = null;
         String roleName = role == null ? "" : role.strip();
         if (!roleName.isEmpty()) {
             if ((provider != null && !provider.isBlank()) || (model != null && !model.isBlank())) {
-                return "error: refused — a role decides the provider and the model; give the role or the provider and "
-                        + "model, not both (no conversation was created)";
+                return Created.refused("error: refused — a role decides the provider and the model; give the role or the provider and "
+                        + "model, not both (no conversation was created)");
             }
             try {
                 TeamRoles roles = TeamRoles.of(controls.rolesText(myProjectId));
                 if (!TeamRoles.NAMES.contains(roleName)) {
-                    return "error: unknown role '" + roleName + "'; choose one of: " + String.join(", ", TeamRoles.NAMES)
-                            + " (no conversation was created)";
+                    return Created.refused("error: unknown role '" + roleName + "'; choose one of: " + String.join(", ", TeamRoles.NAMES)
+                            + " (no conversation was created)");
                 }
                 roleSettings = roles.role(roleName);
             } catch (IllegalArgumentException | IllegalStateException e) {
-                return "error: " + e.getMessage() + " (no conversation was created)";
+                return Created.refused("error: " + e.getMessage() + " (no conversation was created)");
             }
             provider = roleSettings.provider();
             model = roleSettings.model();
         }
         String sup = superiorIdOf(myProjectId, myChatId, superior);
-        if (sup != null && sup.startsWith("error:")) return sup;
+        if (sup != null && sup.startsWith("error:")) return Created.refused(sup);
         if (sup != null) {
             String full = controls.roomFor(myProjectId, sup);
-            if (full != null) return "error: refused — " + full + " (no conversation was created)";
+            if (full != null) return Created.refused("error: refused — " + full + " (no conversation was created)");
         }
         boolean providerGiven = provider != null && !provider.isBlank();
         boolean modelGiven = model != null && !model.isBlank();
         ConversationControls.ProviderOption option = ProviderTools.find(controls, providerGiven ? provider : DEFAULT_PROVIDER);
         if (option == null) {
-            if (providerGiven) return ProviderTools.unknownProvider(controls, provider);
-            return "error: refused — this instance has no " + DEFAULT_PROVIDER + " provider, which create_chat uses "
+            if (providerGiven) return Created.refused(ProviderTools.unknownProvider(controls, provider));
+            return Created.refused("error: refused — this instance has no " + DEFAULT_PROVIDER + " provider, which create_chat uses "
                     + "when no provider is named; name one of: "
                     + controls.providerOptions().stream().map(ConversationControls.ProviderOption::value)
-                            .collect(java.util.stream.Collectors.joining(", ")) + " (no conversation was created)";
+                            .collect(java.util.stream.Collectors.joining(", ")) + " (no conversation was created)");
         }
         String chatId;
         try {
             chatId = controls.createChat(myProjectId);
         } catch (IllegalArgumentException e) {
-            return "error: " + e.getMessage();
+            return Created.refused("error: " + e.getMessage());
         } catch (Exception e) {
             LOG.log(Level.WARNING, "create_chat: failed in " + myProjectId, e);
-            return "error: create_chat failed: " + e.getMessage();
+            return Created.refused("error: create_chat failed: " + e.getMessage());
         }
         String name = ChatUiActorSystem.chatActorName(myProjectId, chatId);
         try {
@@ -138,22 +156,22 @@ public final class CreateChatTool {
                 String refusal = ChatInspection.refusalFor(model, available);
                 if (refusal != null) {
                     controls.deleteChat(myProjectId, chatId);
-                    return refusal.replace("this conversation's models", "the models of " + option.value())
-                            + "\n(no conversation was created)";
+                    return Created.refused(refusal.replace("this conversation's models", "the models of " + option.value())
+                            + "\n(no conversation was created)");
                 }
                 controls.setModel(myProjectId, chatId, model);
             }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "create_chat: could not set up " + name, e);
             controls.deleteChat(myProjectId, chatId);
-            return "error: create_chat failed: " + e.getMessage() + " (no conversation was created)";
+            return Created.refused("error: create_chat failed: " + e.getMessage() + " (no conversation was created)");
         }
         String reportsTo = "";
         if (sup != null) {
             String placed = controls.setSuperior(myProjectId, chatId, sup);
             if (placed.startsWith("error:")) {
                 controls.deleteChat(myProjectId, chatId);
-                return placed + " (no conversation was created)";
+                return Created.refused(placed + " (no conversation was created)");
             }
             reportsTo = ", reporting to chat-" + sup;
         }
@@ -167,11 +185,11 @@ public final class CreateChatTool {
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "create_chat: could not give " + name + " its role", e);
                 controls.deleteChat(myProjectId, chatId);
-                return "error: create_chat failed: " + e.getMessage() + " (no conversation was created)";
+                return Created.refused("error: create_chat failed: " + e.getMessage() + " (no conversation was created)");
             }
             asRole = ", as " + roleName;
         }
-        return "ok: created " + name + " (address it as \"" + chatId + "\") on " + option.value()
-                + ", model " + (modelGiven ? model : "the provider's default") + reportsTo + asRole;
+        return new Created(name, "ok: created " + name + " (address it as \"" + chatId + "\") on " + option.value()
+                + ", model " + (modelGiven ? model : "the provider's default") + reportsTo + asRole);
     }
 }

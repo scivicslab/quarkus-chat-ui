@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.promptlist;
 
+import com.scivicslab.chatui.core.actor.WorkflowRow;
 import com.scivicslab.chatui.core.iolog.IoLogDbUrl;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.suggestprompt.H2SuggestRepository;
@@ -34,25 +35,42 @@ class PromptListRepositoryTest {
         return ds;
     }
 
+    private static List<WorkflowRow> sends(String... prompts) {
+        return java.util.Arrays.stream(prompts).map(WorkflowRow::send).toList();
+    }
+
     @Test
     void savedListsAreListedReadReplacedAndDeletedPerProject() {
         PromptListRepository repo = new PromptListRepository(dataSource(dir.resolve("iolog").toString(), 28098));
-        repo.save("project1", "plan", List.of("計画を立てて", "反省して"));
-        repo.save("project1", "review", List.of("見直して"));
-        repo.save("project2", "plan", List.of("other project"));
+        List<WorkflowRow> plan = List.of(new WorkflowRow("addWorker", "w1", "", "", "", ""),
+                new WorkflowRow("sendTo", "w1", "", "", "計画を立てて", "end"));
+        repo.save("project1", "plan", plan);
+        repo.save("project1", "review", sends("見直して"));
+        repo.save("project2", "plan", sends("other project"));
 
         assertEquals(List.of("plan", "review"), repo.list("project1").stream().map(PromptListRepository.Entry::name).toList());
         assertEquals(2, repo.list("project1").get(0).count());
-        assertEquals(Optional.of(List.of("計画を立てて", "反省して")), repo.read("project1", "plan"));
-        assertEquals(Optional.of(List.of("other project")), repo.read("project2", "plan"));
+        assertEquals(Optional.of(plan), repo.read("project1", "plan"));
+        assertEquals(Optional.of(sends("other project")), repo.read("project2", "plan"));
 
-        repo.save("project1", "plan", List.of("書き直した"));
-        assertEquals(Optional.of(List.of("書き直した")), repo.read("project1", "plan"));
+        repo.save("project1", "plan", sends("書き直した"));
+        assertEquals(Optional.of(sends("書き直した")), repo.read("project1", "plan"));
 
         assertTrue(repo.delete("project1", "plan"));
         assertFalse(repo.delete("project1", "plan"));
         assertEquals(Optional.empty(), repo.read("project1", "plan"));
         assertEquals(List.of("review"), repo.list("project1").stream().map(PromptListRepository.Entry::name).toList());
+    }
+
+    /** A list saved before rows had actions holds strings; it reads as rows that send them. */
+    @Test
+    void aListSavedAsStringsReadsAsRowsThatSendThem() throws Exception {
+        JdbcDataSource ds = dataSource(dir.resolve("iolog").toString(), 28096);
+        PromptListRepository repo = new PromptListRepository(ds);
+        try (Connection c = ds.getConnection()) {
+            c.createStatement().execute("INSERT INTO prompt_list VALUES ('project1', 'old', '[\"a\",\"b\"]', 2, 0)");
+        }
+        assertEquals(Optional.of(sends("a", "b")), repo.read("project1", "old"));
     }
 
     /** One file holds all three, and deleting I/O log sessions leaves the other tables' rows alone. */
@@ -69,7 +87,7 @@ class PromptListRepositoryTest {
         JdbcDataSource ds = dataSource(dbPath, 28097);
         PromptListRepository lists = new PromptListRepository(ds);
         new H2SuggestRepository(ds);
-        lists.save("project1", "plan", List.of("a", "b"));
+        lists.save("project1", "plan", sends("a", "b"));
         try (Connection c = ds.getConnection()) {
             c.createStatement().execute("INSERT INTO suggest_question VALUES ('common', 'common-1', 't', 1)");
         }
@@ -83,7 +101,7 @@ class PromptListRepositoryTest {
             System.out.println(dbs);
             assertEquals(List.of("chat-ui-iolog-28097.mv.db"), dbs);
         }
-        assertEquals(Optional.of(List.of("a", "b")), lists.read("project1", "plan"));
+        assertEquals(Optional.of(sends("a", "b")), lists.read("project1", "plan"));
         try (Connection c = ds.getConnection();
              ResultSet r = c.createStatement().executeQuery("SELECT COUNT(*) FROM suggest_question")) {
             r.next();

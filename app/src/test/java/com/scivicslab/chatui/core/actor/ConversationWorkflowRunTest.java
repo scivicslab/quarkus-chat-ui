@@ -24,9 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Running the lined-up prompts ({@code ConversationWorkflowPanel_261215_oo01}): each prompt goes to the
- * conversation only after the previous one's reply came back, from a runner that is a child of the
- * conversation's actor.
+ * Running the lined-up rows ({@code ConversationWorkflowPanel_261215_oo01},
+ * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}): each row runs only after the previous one finished,
+ * from a runner that is a child of the conversation's actor; a row that succeeds goes where it says, one that fails
+ * goes to the next row.
  */
 class ConversationWorkflowRunTest {
 
@@ -35,10 +36,34 @@ class ConversationWorkflowRunTest {
         final List<String> events = new CopyOnWriteArrayList<>();
         final List<String> waiters = new CopyOnWriteArrayList<>();
         String failOn;
+        /** Fails the ask of {@link #failRepeated} from this try on; 0 for never. */
+        int failAfter;
+        String failRepeated;
+        int asked;
     }
 
     static final class FakeChatsIIAR extends IIActorRef<FakeChats> {
         FakeChatsIIAR(FakeChats c, IIActorSystem s) { super("chats", c, s); }
+
+        @Action("addWorker")
+        public ActionResult addWorker(String args) {
+            object.events.add("add");
+            return new ActionResult(true, "p/chat-9");
+        }
+
+        @Action("askWorker")
+        public ActionResult askWorker(String args) {
+            JSONObject a = new JSONObject(args);
+            object.events.add("to " + a.getString("worker") + " " + a.getString("prompt"));
+            return new ActionResult(true, "reply");
+        }
+
+        @Action("removeWorker")
+        public ActionResult removeWorker(String args) {
+            JSONObject a = new JSONObject(args);
+            object.events.add("remove " + a.getString("worker"));
+            return new ActionResult(true, "removed");
+        }
 
         @Action("ask")
         public ActionResult ask(String args) {
@@ -53,6 +78,7 @@ class ConversationWorkflowRunTest {
             }
             object.events.add("end " + prompt);
             if (prompt.equals(object.failOn)) return new ActionResult(false, "no reply");
+            if (prompt.equals(object.failRepeated) && object.failAfter > 0 && ++object.asked >= object.failAfter) return new ActionResult(false, "no reply");
             return new ActionResult(true, "reply to " + prompt);
         }
     }
@@ -76,7 +102,11 @@ class ConversationWorkflowRunTest {
     }
 
     private static CompletableFuture<String> start(ActorRef<ConversationWorkflow> wf, List<String> prompts) throws Exception {
-        return wf.ask(w -> w.start("chat-a", prompts)).get(5, TimeUnit.SECONDS);
+        return startRows(wf, prompts.stream().map(WorkflowRow::send).toList());
+    }
+
+    private static CompletableFuture<String> startRows(ActorRef<ConversationWorkflow> wf, List<WorkflowRow> rows) throws Exception {
+        return wf.ask(w -> w.start("chat-a", rows)).get(5, TimeUnit.SECONDS);
     }
 
     @AfterEach
@@ -107,7 +137,7 @@ class ConversationWorkflowRunTest {
     }
 
     @Test
-    void aFailedPromptStopsTheRunAndLeavesTheRestWaiting() throws Exception {
+    void aFailedRowGoesOnToTheNextRow() throws Exception {
         FakeChats chats = new FakeChats();
         chats.failOn = "two";
         system.addIIActor(new FakeChatsIIAR(chats, system));
@@ -116,8 +146,59 @@ class ConversationWorkflowRunTest {
         ActorRef<ConversationWorkflow> wf = workflows();
         start(wf, List.of("one", "two", "three")).get(10, TimeUnit.SECONDS);
 
-        assertEquals(List.of("start one", "end one", "start two", "end two"), chats.events);
-        assertEquals(List.of(DONE, FAILED, WAITING), statuses(wf));
+        assertEquals(List.of("start one", "end one", "start two", "end two", "start three", "end three"), chats.events);
+        assertEquals(List.of(DONE, FAILED, DONE), statuses(wf));
+    }
+
+    @Test
+    void aRowThatSucceedsGoesWhereItSays() throws Exception {
+        FakeChats chats = new FakeChats();
+        system.addIIActor(new FakeChatsIIAR(chats, system));
+        system.addIIActor(new FakeSquadIIAR(system));
+
+        ActorRef<ConversationWorkflow> wf = workflows();
+        startRows(wf, List.of(
+                new WorkflowRow("send", "", "", "", "one", "3"),
+                WorkflowRow.send("skipped"),
+                new WorkflowRow("send", "", "", "", "three", "end"),
+                WorkflowRow.send("never"))).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("start one", "end one", "start three", "end three"), chats.events);
+        assertEquals(List.of(DONE, WAITING, DONE, WAITING), statuses(wf));
+    }
+
+    @Test
+    void aRowNamingAnEarlierRowLoopsUntilItFails() throws Exception {
+        FakeChats chats = new FakeChats();
+        chats.failAfter = 3;
+        chats.failRepeated = "again";
+        system.addIIActor(new FakeChatsIIAR(chats, system));
+        system.addIIActor(new FakeSquadIIAR(system));
+
+        ActorRef<ConversationWorkflow> wf = workflows();
+        startRows(wf, List.of(
+                new WorkflowRow("send", "", "", "", "again", "1"),
+                WorkflowRow.send("after"))).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("start again", "end again", "start again", "end again", "start again", "end again",
+                "start after", "end after"), chats.events);
+        assertEquals(List.of(FAILED, DONE), statuses(wf));
+    }
+
+    @Test
+    void aWorkerAddedByARowIsTheOneTheLaterRowsName() throws Exception {
+        FakeChats chats = new FakeChats();
+        system.addIIActor(new FakeChatsIIAR(chats, system));
+        system.addIIActor(new FakeSquadIIAR(system));
+
+        ActorRef<ConversationWorkflow> wf = workflows();
+        startRows(wf, List.of(
+                new WorkflowRow("addWorker", "w1", "", "", "", ""),
+                new WorkflowRow("sendTo", "w1", "", "", "hi", ""),
+                new WorkflowRow("removeWorker", "w1", "", "", "", ""))).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("add", "to p/chat-9 hi", "remove p/chat-9"), chats.events);
+        assertEquals(List.of(DONE, DONE, DONE), statuses(wf));
     }
 
     @Test
@@ -129,7 +210,7 @@ class ConversationWorkflowRunTest {
         ActorRef<ConversationWorkflow> wf = workflows();
         CompletableFuture<String> first = start(wf, List.of("one", "two"));
         ExecutionException refused = assertThrows(ExecutionException.class,
-                () -> wf.ask(w -> w.start("chat-a", List.of("x"))).get(5, TimeUnit.SECONDS));
+                () -> wf.ask(w -> w.start("chat-a", List.of(WorkflowRow.send("x")))).get(5, TimeUnit.SECONDS));
         assertInstanceOf(IllegalStateException.class, refused.getCause());
         first.get(10, TimeUnit.SECONDS);
     }

@@ -571,12 +571,12 @@ public class ChatResource {
     }
 
     /**
-     * Runs the prompts lined up in the conversation's right-pane Workflow, one after another, each
-     * after the previous one's reply ({@code ConversationWorkflowPanel_261215_oo01}).
+     * Runs the rows lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
+     * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @param body {@code {"prompts": ["...", ...]}}, in order
+     * @param body {@code {"rows": [{action, worker, provider, model, prompt, next}, ...]}}, in order
      * @return {@code {"running": true, "statuses": [...]}}; 404 when the conversation does not
-     *         exist, 400 when the prompts cannot run, 409 when an earlier list is still running
+     *         exist, 400 when a row cannot run, 409 when an earlier list is still running
      */
     @POST
     @Path("/{projectId}/chats/{chatId}/workflow/run")
@@ -587,13 +587,14 @@ public class ChatResource {
         if (!actorSystem.hasChat(projectId, chatId)) {
             return Response.status(404).entity(Map.of("type", "error", "message", "no such conversation")).build();
         }
-        Object raw = body == null ? null : body.get("prompts");
-        if (!(raw instanceof List<?> list)) {
-            return Response.status(400).entity(Map.of("type", "error", "message", "prompts must be a list")).build();
+        Object raw = body == null ? null : body.get("rows");
+        if (!(raw instanceof List<?> list) || list.stream().anyMatch(r -> !(r instanceof Map<?, ?>))) {
+            return Response.status(400).entity(Map.of("type", "error", "message", "rows must be a list of objects")).build();
         }
-        List<String> prompts = list.stream().map(p -> p == null ? "" : p.toString()).toList();
+        List<com.scivicslab.chatui.core.actor.WorkflowRow> rows = list.stream()
+                .map(r -> com.scivicslab.chatui.core.actor.WorkflowRow.fromMap((Map<?, ?>) r)).toList();
         try {
-            var statuses = actorSystem.startConversationWorkflow(projectId, chatId, prompts);
+            var statuses = actorSystem.startConversationWorkflow(projectId, chatId, rows);
             return Response.ok(Map.of("running", true, "statuses", statuses)).build();
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();

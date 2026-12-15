@@ -29,7 +29,7 @@
         logdb: "To see exactly what this conversation sent to its model and what came back, open a recorded session and follow its turns step by step.",
         syslog: "When a turn of this conversation went wrong, read its log here; set Level to WARN or ERROR to find the failure.",
         agentloop: "This conversation runs each of its turns by the agent loop shown here; choose another one to change how it works.",
-        convworkflow: "To send several prompts to this conversation one after another, line them up here and press Run: each goes in after the previous one's reply.",
+        convworkflow: "Line up rows and press Run. Each row sends a prompt to this conversation or to a worker, or adds or removes a worker; a row that succeeds goes where it says, one that fails (an error or no reply in time) goes to the next row.",
         suggest: "When you cannot decide what to say next, get long instructions suggested from the conversation's overall picture and the assistant's last message, and put one in the input box; nothing is sent.",
         tokens: "When this conversation's window fills up, see here which part of its first request takes the tokens and who can cut it; nothing here cuts anything.",
         logsearch: "When you remember what was said but not which conversation said it, search here: it covers every conversation this instance recorded.",
@@ -4060,13 +4060,45 @@
         showRightTab("logsearch");
     }
 
-    // ── Workflow tab (ConversationWorkflowPanel_261215_oo01) ───────────
-    // Prompts lined up to go into the conversation one after another; the server runs them as a Turing
-    // workflow whose runner is a child of the conversation's actor. The list is kept per conversation in
-    // this page only.
-    var cwfLists = {};          // "<projectId>/<chatId>" -> { prompts: [..], statuses: [..] }
+    // ── Workflow tab (ConversationWorkflowPanel_261215_oo01, WorkflowRowsWithActionsAndSuccessTarget_261215_oo01) ──
+    // Rows lined up to run in the conversation; the server runs them as a Turing workflow whose runner is a
+    // child of the conversation's actor. Each row is one action (send, sendTo, addWorker, removeWorker) with its
+    // arguments, and the row to go to when it succeeds; a row that fails goes on to the next row. The list is
+    // kept per conversation in this page only, until it is saved.
+    var cwfLists = {};          // "<projectId>/<chatId>" -> { rows: [..], statuses: [..], running }
     var cwfPollTimer = null;
     var CWF_STATE_LABEL = { WAITING: "waiting", RUNNING: "running", DONE: "done", FAILED: "failed" };
+    var CWF_ACTIONS = [
+        { value: "send", label: "send (to this conversation)" },
+        { value: "sendTo", label: "sendTo (a worker)" },
+        { value: "addWorker", label: "addWorker" },
+        { value: "removeWorker", label: "removeWorker" }
+    ];
+    // Which inputs each action has.
+    var CWF_FIELDS = {
+        send: ["prompt"],
+        sendTo: ["worker", "prompt"],
+        addWorker: ["worker", "provider", "model"],
+        removeWorker: ["worker"]
+    };
+    var CWF_PLACEHOLDER = {
+        sendTo: { worker: "worker: a name an addWorker row gives, or a conversation id" },
+        addWorker: { worker: "name for the later rows (e.g. w1)", provider: "provider (blank: create_chat's default)",
+                     model: "model (blank: the provider's default)" },
+        removeWorker: { worker: "worker: a name an addWorker row gives, or a conversation id" }
+    };
+
+    function cwfEmptyRow() {
+        return { action: "send", worker: "", provider: "", model: "", prompt: "", next: "" };
+    }
+
+    // A row as the server answers it (fields it does not use are left out) made whole for the page.
+    function cwfRowOf(r) {
+        var row = cwfEmptyRow();
+        Object.keys(row).forEach(function (k) { if (r && r[k] != null) row[k] = String(r[k]); });
+        if (!row.action) row.action = "send";
+        return row;
+    }
 
     function cwfActive() {
         var t = document.getElementById("tab-convworkflow");
@@ -4081,13 +4113,23 @@
     function cwfList() {
         var key = cwfKey();
         if (!key) return null;
-        if (!cwfLists[key]) cwfLists[key] = { prompts: [""], statuses: [], running: false };
+        if (!cwfLists[key]) cwfLists[key] = { rows: [cwfEmptyRow()], statuses: [], running: false };
         return cwfLists[key];
     }
 
     function cwfSetStatus(text) {
         var s = document.getElementById("cwf-status");
         if (s) s.textContent = text || "";
+    }
+
+    // Keeps each row's success target on the same row when a row is put in at, or taken out of, position i (0-based).
+    function cwfShiftTargets(list, i, delta) {
+        list.rows.forEach(function (r) {
+            var k = parseInt(r.next, 10);
+            if (isNaN(k)) return;
+            if (delta < 0 && k === i + 1) r.next = "";
+            else if (k > i + (delta > 0 ? 0 : 1)) r.next = String(k + delta);
+        });
     }
 
     function cwfRender() {
@@ -4100,52 +4142,105 @@
         if (run) run.disabled = list.running;
         var nw = document.getElementById("cwf-new");
         if (nw) nw.disabled = list.running;
-        list.prompts.forEach(function (text, i) {
+        var changed = function () { list.statuses = []; };
+        list.rows.forEach(function (rowData, i) {
             var row = document.createElement("div");
             row.className = "cwf-row";
             var no = document.createElement("span");
             no.className = "cwf-no";
             no.textContent = (i + 1) + ".";
-            var ta = document.createElement("textarea");
-            ta.value = text;
-            ta.placeholder = "Prompt " + (i + 1);
-            ta.disabled = list.running;
-            ta.addEventListener("input", function () { list.prompts[i] = ta.value; list.statuses = []; });
+            var body = document.createElement("div");
+            body.className = "cwf-body";
+
+            // The action, then the inputs it has.
+            var head = document.createElement("div");
+            head.className = "cwf-head";
+            var act = document.createElement("select");
+            act.className = "cwf-action";
+            act.disabled = list.running;
+            CWF_ACTIONS.forEach(function (a) {
+                var o = document.createElement("option");
+                o.value = a.value;
+                o.textContent = a.label;
+                act.appendChild(o);
+            });
+            act.value = rowData.action;
+            act.addEventListener("change", function () { rowData.action = act.value; changed(); cwfRender(); });
+            head.appendChild(act);
+            body.appendChild(head);
+            var fields = CWF_FIELDS[rowData.action] || ["prompt"];
+            fields.forEach(function (f) {
+                var input;
+                if (f === "prompt") {
+                    input = document.createElement("textarea");
+                    input.placeholder = "Prompt " + (i + 1);
+                    body.appendChild(input);
+                } else {
+                    input = document.createElement("input");
+                    input.type = "text";
+                    input.className = "cwf-field cwf-" + f;
+                    input.placeholder = (CWF_PLACEHOLDER[rowData.action] || {})[f] || f;
+                    head.appendChild(input);
+                }
+                input.value = rowData[f] || "";
+                input.disabled = list.running;
+                input.addEventListener("input", function () { rowData[f] = input.value; changed(); });
+            });
+
+            // Where it goes on success; on failure it always goes to the next row.
+            var to = document.createElement("select");
+            to.className = "cwf-next";
+            to.disabled = list.running;
+            to.title = "Where to go when this row succeeds; a row that fails goes to the next row";
+            var opts = [{ v: "", t: "on success: next row" }];
+            for (var k = 1; k <= list.rows.length; k++) opts.push({ v: String(k), t: "on success: row " + k });
+            opts.push({ v: "end", t: "on success: end" });
+            opts.forEach(function (o) {
+                var e = document.createElement("option");
+                e.value = o.v;
+                e.textContent = o.t;
+                to.appendChild(e);
+            });
+            to.value = rowData.next || "";
+            to.addEventListener("change", function () { rowData.next = to.value; changed(); });
+
             var add = document.createElement("button");
             add.type = "button";
             add.textContent = "Add";
-            add.title = "Put a new prompt right below this one";
+            add.title = "Put a new row right below this one";
             add.disabled = list.running;
             add.addEventListener("click", function () {
-                list.prompts.splice(i + 1, 0, "");
-                list.statuses = [];
+                cwfShiftTargets(list, i + 1, 1);
+                list.rows.splice(i + 1, 0, cwfEmptyRow());
+                changed();
                 cwfRender();
-                var next = box.querySelectorAll("textarea")[i + 1];
-                if (next) next.focus();
+                var next = box.querySelectorAll(".cwf-row")[i + 1];
+                var t = next && next.querySelector("textarea");
+                if (t) t.focus();
             });
             var del = document.createElement("button");
             del.type = "button";
             del.textContent = "Delete";
-            del.title = "Remove this prompt";
+            del.title = "Remove this row";
             del.disabled = list.running;
             del.addEventListener("click", function () {
-                list.prompts.splice(i, 1);
-                list.statuses = [];
+                list.rows.splice(i, 1);
+                cwfShiftTargets(list, i, -1);
+                if (!list.rows.length) list.rows.push(cwfEmptyRow());
+                changed();
                 cwfRender();
             });
             var st = document.createElement("span");
             var state = list.statuses[i] || "";
             st.className = "cwf-state " + state;
             st.textContent = CWF_STATE_LABEL[state] || "";
-            // The prompt on top; its Add, Delete and state underneath it.
-            var body = document.createElement("div");
-            body.className = "cwf-body";
+            // The row's inputs on top; its success target, Add, Delete and state underneath.
             var actions = document.createElement("div");
             actions.className = "cwf-actions";
+            actions.appendChild(to);
             actions.appendChild(add);
             actions.appendChild(del);
             actions.appendChild(st);
-            body.appendChild(ta);
             body.appendChild(actions);
             row.appendChild(no);
             row.appendChild(body);
@@ -4157,23 +4252,32 @@
         var key = cwfKey();
         if (!key) return;
         if (cwfLists[key] && cwfLists[key].running) return;
-        cwfLists[key] = { prompts: [""], statuses: [], running: false };
+        cwfLists[key] = { rows: [cwfEmptyRow()], statuses: [], running: false };
         cwfSetStatus("");
         cwfRender();
         var first = document.querySelector("#cwf-rows textarea");
         if (first) first.focus();
     }
 
+    // The rows to send: each with only the values its action uses.
+    function cwfRowsToSend() {
+        var list = cwfList();
+        if (!list) return [];
+        return list.rows.map(function (r) {
+            var out = { action: r.action, next: r.next };
+            (CWF_FIELDS[r.action] || []).forEach(function (f) { out[f] = r[f]; });
+            return out;
+        });
+    }
+
     function cwfRun() {
         var list = cwfList();
         var url = activeChatUrl("/workflow/run");
         if (!list || !url || list.running) return;
-        var prompts = list.prompts.filter(function (p) { return p.trim() !== ""; });
-        if (!prompts.length) { cwfSetStatus("no prompt to run"); return; }
-        list.prompts = prompts;
+        var rows = cwfRowsToSend();
         cwfSetStatus("starting…");
         fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ prompts: prompts }) })
+                     body: JSON.stringify({ rows: rows }) })
             .then(function (r) {
                 return r.json().then(function (d) {
                     if (!r.ok) throw new Error(d && d.message ? d.message : "HTTP " + r.status);
@@ -4209,17 +4313,16 @@
                 if (!list) return;
                 if (d.statuses && d.statuses.length) {
                     // A run the page did not start (or started before a reload) still shows its states.
-                    if (list.prompts.length !== d.statuses.length && d.running) {
-                        while (list.prompts.length < d.statuses.length) list.prompts.push("");
+                    if (list.rows.length !== d.statuses.length && d.running) {
+                        while (list.rows.length < d.statuses.length) list.rows.push(cwfEmptyRow());
                     }
                     list.statuses = d.statuses;
                 }
                 list.running = !!d.running;
                 if (d.running) cwfSetStatus("running");
                 else if (d.statuses && d.statuses.length) {
-                    var allDone = d.statuses.every(function (x) { return x === "DONE"; });
-                    cwfSetStatus(allDone ? "finished"
-                            : "stopped" + (d.outcome ? ": " + String(d.outcome).slice(0, 200) : ""));
+                    var failed = d.statuses.filter(function (x) { return x === "FAILED"; }).length;
+                    cwfSetStatus(failed ? "finished, " + failed + " row(s) failed" : "finished");
                 }
                 cwfRender();
                 if (d.running && cwfActive()) cwfSchedulePoll();
@@ -4234,7 +4337,7 @@
         cwfRefreshSaved();
     }
 
-    // ── Saved prompt lists (OneH2PerPortAndPromptListSaveLoad_261215_oo01) ──
+    // ── Saved lists (OneH2PerPortAndPromptListSaveLoad_261215_oo01) ──
     // Kept per project in the instance's H2 file. Export and Import only convert to and from YAML on the
     // server; nothing is saved until Save.
     function cwfListsUrl(suffix) {
@@ -4252,20 +4355,16 @@
         });
     }
 
-    function cwfPrompts() {
-        var list = cwfList();
-        return list ? list.prompts.filter(function (p) { return p.trim() !== ""; }) : [];
-    }
 
     function cwfName() {
         var input = document.getElementById("cwf-name");
         return input ? input.value.trim() : "";
     }
 
-    function cwfShowPrompts(prompts) {
+    function cwfShowRows(rows) {
         var list = cwfList();
         if (!list || list.running) return false;
-        list.prompts = prompts.length ? prompts.slice() : [""];
+        list.rows = rows.length ? rows.map(cwfRowOf) : [cwfEmptyRow()];
         list.statuses = [];
         cwfRender();
         return true;
@@ -4296,11 +4395,9 @@
         var name = cwfName();
         var url = name ? cwfListsUrl("/" + encodeURIComponent(name)) : null;
         if (!name) { cwfSetStatus("give the list a name"); return; }
-        var prompts = cwfPrompts();
-        if (!prompts.length) { cwfSetStatus("no prompt to save"); return; }
         if (!url) return;
         fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ prompts: prompts }) })
+                     body: JSON.stringify({ rows: cwfRowsToSend() }) })
             .then(cwfJson)
             .then(function () { cwfSetStatus("saved " + name); return cwfRefreshSaved(); })
             .catch(function (e) { cwfSetStatus("not saved: " + e.message); });
@@ -4312,7 +4409,7 @@
         var url = name ? cwfListsUrl("/" + encodeURIComponent(name)) : null;
         if (!url) return;
         fetch(url).then(cwfJson).then(function (d) {
-            if (cwfShowPrompts(d.prompts || [])) {
+            if (cwfShowRows(d.rows || [])) {
                 document.getElementById("cwf-name").value = name;
                 cwfSetStatus("loaded " + name);
             }
@@ -4331,12 +4428,10 @@
     }
 
     function cwfExport() {
-        var prompts = cwfPrompts();
         var url = cwfListsUrl("/export");
-        if (!prompts.length) { cwfSetStatus("no prompt to export"); return; }
         if (!url) return;
         fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ prompts: prompts }) })
+                     body: JSON.stringify({ rows: cwfRowsToSend() }) })
             .then(function (r) {
                 return r.text().then(function (t) { if (!r.ok) throw new Error(t || "HTTP " + r.status); return t; });
             })
@@ -4358,7 +4453,7 @@
         file.text().then(function (text) {
             return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
         }).then(cwfJson).then(function (d) {
-            if (cwfShowPrompts(d.prompts || [])) {
+            if (cwfShowRows(d.rows || [])) {
                 document.getElementById("cwf-name").value = file.name.replace(/\.ya?ml$/i, "");
                 cwfSetStatus("imported " + file.name + " (not saved)");
             }

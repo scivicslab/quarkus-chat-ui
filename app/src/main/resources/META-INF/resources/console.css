@@ -998,6 +998,9 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 .cwf-row .cwf-no { width: 2em; text-align: right; color: var(--text-secondary, #8a8a8a); font-size: 12px; padding-top: 5px; }
 .cwf-row .cwf-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cwf-row .cwf-actions { display: flex; gap: 6px; align-items: center; }
+.cwf-row .cwf-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.cwf-row .cwf-field { flex: 1 1 8em; min-width: 6em; }
+.cwf-row select, .cwf-row input[type=text] { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
 .cwf-row textarea { flex: 1 1 auto; min-height: 3.5em; resize: vertical; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
 .cwf-row button { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
 .cwf-row button:disabled, #cwf-run:disabled { opacity: 0.5; cursor: default; }

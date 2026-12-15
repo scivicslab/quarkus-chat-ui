@@ -147,6 +147,25 @@ public class PlanRunnerIIAR extends InterpreterIIAR {
         return runner().reportFailure();
     }
 
+    /**
+     * Always succeeds and says nothing: the fallback of a step whose action failed, when the plan is to go on to the
+     * next state rather than stop ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
+     *
+     * <pre>{@code
+     * - states: ["2", "3"]
+     *   actions:
+     *     - actor: this
+     *       method: carryOn
+     *       execution: direct
+     * }</pre>
+     *
+     * @param args ignored
+     */
+    @Action("carryOn")
+    public ActionResult carryOn(String args) {
+        return new ActionResult(true, "");
+    }
+
     private static org.json.JSONArray arguments(String arg) {
         if (arg == null || arg.isBlank()) return new org.json.JSONArray();
         try {
