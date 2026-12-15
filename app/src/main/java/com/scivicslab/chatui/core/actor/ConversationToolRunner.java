@@ -261,7 +261,8 @@ public final class ConversationToolRunner implements ToolCallRecorder {
                 case "set_chat_provider" -> ProviderTools.setChatProvider(controls, projectId,
                         input(args, "chatId"), input(args, "provider"));
                 case "set_chat_timekeeper" -> TimekeeperTool.set(controls, projectId,
-                        input(args, "chatId"), input(args, "urgentWaitMinutes"), input(args, "childReplyWarnMinutes"));
+                        input(args, "chatId"), input(args, "urgentWaitMinutes"), input(args, "childReplyWarnMinutes"),
+                        input(args, "suggestUpdate"));
                 case "set_mcp_servers" -> controls != null
                         ? controls.setMcpServers(projectId, input(args, "chatId"), input(args, "servers"))
                         : "error: this conversation has no controls to register MCP servers with";

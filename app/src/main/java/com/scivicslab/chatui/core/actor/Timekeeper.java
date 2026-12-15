@@ -176,6 +176,7 @@ public class Timekeeper {
         Long warn = saved.has("childReplyWarnMinutes") && !saved.isNull("childReplyWarnMinutes")
                 ? saved.optLong("childReplyWarnMinutes") : null;
         applyLimits(urgent != null && urgent >= 0 ? urgent : null, warn != null && warn >= 0 ? warn : null);
+        suggestUpdateStopped = saved.optBoolean("suggestUpdateStopped", false);
         org.json.JSONObject savedPromises = saved.optJSONObject("promised");
         if (!earlierForm && savedPromises != null) promised.load(savedPromises);
         if (earlierForm) record();
@@ -188,7 +189,8 @@ public class Timekeeper {
     private void record() {
         if (entries == null) return;
         entries.write(TIMEKEEPER_LABEL, new org.json.JSONObject().put("urgentWaitMinutes", urgentWaitMinutes())
-                .put("childReplyWarnMinutes", childReplyWarnMinutes()).put("promised", promised.toJson()).toString());
+                .put("childReplyWarnMinutes", childReplyWarnMinutes()).put("suggestUpdateStopped", suggestUpdateStopped)
+                .put("promised", promised.toJson()).toString());
     }
 
     /** @return how long, in minutes, an urgent request may wait at the front of a running turn */
@@ -334,6 +336,22 @@ public class Timekeeper {
     /** When the work frame was last asked to update, or when this watch was armed. */
     private long suggestSentAt;
     private Runnable suggestSend = () -> { };
+    /** Whether the person or a tool stopped the work-frame update of this conversation; recorded with the limits. */
+    private boolean suggestUpdateStopped;
+
+    /**
+     * Stops or resumes this conversation's work-frame update, and records it so a restart keeps it. While stopped the
+     * timekeeper sends no update; the keeper also drops a result that was still coming.
+     */
+    public void setSuggestUpdateStopped(boolean stopped) {
+        this.suggestUpdateStopped = stopped;
+        record();
+    }
+
+    /** @return whether the work-frame update of this conversation is stopped */
+    public boolean suggestUpdateStopped() {
+        return suggestUpdateStopped;
+    }
 
     /**
      * Has this timekeeper send {@code send} (a {@code tell} to the conversation's Suggest prompt keeper) each time
@@ -352,7 +370,7 @@ public class Timekeeper {
 
     /** Sends the work frame its update when the interval has passed, and counts the next one from now. */
     private void bringSuggestPromptUpToDate(long now) {
-        if (suggestIntervalMillis <= 0 || now - suggestSentAt < suggestIntervalMillis) return;
+        if (suggestUpdateStopped || suggestIntervalMillis <= 0 || now - suggestSentAt < suggestIntervalMillis) return;
         suggestSentAt = now;
         try {
             suggestSend.run();

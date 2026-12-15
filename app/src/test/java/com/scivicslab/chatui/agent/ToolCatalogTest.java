@@ -38,7 +38,7 @@ class ToolCatalogTest {
             Map.entry("ask_chat", List.of(List.of("chatId", "prompt", "node", "think"), List.of("chatId", "prompt"))),
             Map.entry("ask_chat_urgent", List.of(List.of("chatId", "prompt", "node", "think"), List.of("chatId", "prompt"))),
             Map.entry("cancel_request", List.of(List.of("requestId", "node"), List.of("requestId"))),
-            Map.entry("set_chat_timekeeper", List.of(List.of("chatId", "urgentWaitMinutes", "childReplyWarnMinutes"), List.of("chatId"))),
+            Map.entry("set_chat_timekeeper", List.of(List.of("chatId", "urgentWaitMinutes", "childReplyWarnMinutes", "suggestUpdate"), List.of("chatId"))),
             Map.entry("accept_reply", List.of(List.of("requestId"), List.of())),
             Map.entry("expect_report", List.of(List.of("chatId", "requestId", "minutes", "node"), List.of("requestId", "minutes"))),
             Map.entry("set_chat_name", List.of(List.of("chatId", "name"), List.of("chatId"))),

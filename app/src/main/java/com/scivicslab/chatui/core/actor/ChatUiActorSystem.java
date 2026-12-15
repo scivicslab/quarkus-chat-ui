@@ -1782,10 +1782,11 @@ public class ChatUiActorSystem implements ConversationControls {
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
-                new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalOnly,
+                new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalAsBackgroundJob, this::askLocalOnly,
                         text -> recordPromptSuggestion(qualifiedName, text)),
                 call -> caller.tellNow(o -> call.run()),
-                () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis);
+                () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis,
+                () -> suggestUpdateStopped(projectId, chatId));
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
         long minutes = minutesSetting("chat-ui.suggest-prompt.update-interval-minutes", DEFAULT_SUGGEST_UPDATE_MINUTES);
@@ -1801,6 +1802,19 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     /** One completion from the local LLM Translate uses, outside any conversation; gives up after two minutes. */
+    /**
+     * The work-frame update's call: a BACKGROUND job on the GPU broker, so it gives way to the calls a person waits for.
+     * Nobody waits for it, so it has no cutoff.
+     */
+    private String[] askLocalAsBackgroundJob(String prompt) throws Exception {
+        String submitter = "chat-ui-" + httpPort + ".suggestprompt";
+        OpenAiCompatProvider.PreparedCompletion call = translator()
+                .ask(p -> ((OpenAiCompatProvider) p).prepareCompletionAsBackgroundJob(prompt, submitter)).get();
+        if (call == null) return new String[] { null, null };
+        // The wait runs here, on the caller's own thread: the provider's actor serves the translation meanwhile.
+        return new String[] { call.run().get(), call.model() };
+    }
+
     private String[] askLocalOnly(String prompt) throws Exception {
         return translator().ask(p -> {
             OpenAiCompatProvider local = (OpenAiCompatProvider) p;
@@ -2781,6 +2795,41 @@ public class ChatUiActorSystem implements ConversationControls {
         }
         // The timekeeper records its limits itself (EachActorRecordsItsOwnState_261118_oo01).
         return limits;
+    }
+
+    /**
+     * Stops or resumes one conversation's work-frame update and records it with the timekeeper's limits
+     * ({@code SuggestPromptKeeperAsBackgroundJob_261213_oo01}). A stopped conversation gets no update from the timekeeper,
+     * and its Suggest prompt actor drops the result of a call that was out.
+     *
+     * @return the state now in force: {@code true} when stopped
+     * @throws IllegalArgumentException for an unknown conversation
+     */
+    @Override
+    public boolean setSuggestUpdateStopped(String projectId, String chatId, boolean stopped) {
+        String name = chatActorName(projectId, chatId);
+        ActorRef<Timekeeper> clock = actorSystem.getActor(name + ".timekeeper");
+        if (clock == null || !chats.containsKey(name)) throw new IllegalArgumentException("no such conversation: " + name);
+        try {
+            return clock.ask(k -> {
+                k.setSuggestUpdateStopped(stopped);
+                return k.suggestUpdateStopped();
+            }).get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("the timekeeper of " + name + " did not answer: " + e.getMessage(), e);
+        }
+    }
+
+    /** @return whether the conversation's work-frame update is stopped; {@code false} when it cannot be read */
+    public boolean suggestUpdateStopped(String projectId, String chatId) {
+        ActorRef<Timekeeper> clock = actorSystem.getActor(chatActorName(projectId, chatId) + ".timekeeper");
+        if (clock == null) return false;
+        try {
+            return clock.ask(Timekeeper::suggestUpdateStopped).get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            LOG.log(Level.FINE, "Whether the update of " + projectId + "/" + chatId + " is stopped could not be read", e);
+            return false;
+        }
     }
 
     public boolean setTemperature(String projectId, String chatId, Double temperature) {

@@ -2,6 +2,7 @@ package com.scivicslab.chatui.suggestprompt;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -41,6 +42,14 @@ public class SuggestPromptKeeper {
     public interface Model {
         /** @return the reply text; an exception means the call failed or timed out */
         String complete(String prompt) throws Exception;
+
+        /**
+         * The call of an update the person asked for with {@code Analyze conversation}: someone waits for it, so it must not
+         * give way to other calls. By default it is the same call.
+         */
+        default String completeForPerson(String prompt) throws Exception {
+            return complete(prompt);
+        }
     }
 
     /** Runs a blocking call away from the message loop, on the actor system's managed thread pool. */
@@ -55,6 +64,7 @@ public class SuggestPromptKeeper {
     private final Launcher launcher;
     private final Supplier<SuggestRelation> relation;
     private final LongSupplier clock;
+    private final BooleanSupplier updateStopped;
     private Consumer<Consumer<SuggestPromptKeeper>> self = action -> {
         throw new IllegalStateException("the keeper was not bound to its actor");
     };
@@ -66,6 +76,8 @@ public class SuggestPromptKeeper {
     // One update: from the first call until the frame has caught up, a call failed, or a reply held nothing usable.
     // It spans the gaps between calls of a catch-up, so the screen can show one steady run.
     private boolean running;
+    // The running update was asked for by the person: it ignores the stop, and its calls are made for a waiting person.
+    private boolean byPerson;
     private long runStartedAt;
     private int runFromTurn;
 
@@ -80,6 +92,16 @@ public class SuggestPromptKeeper {
      */
     public SuggestPromptKeeper(String squad, SuggestRepository repository, Turns turns, Model model, Launcher launcher,
                                Supplier<SuggestRelation> relation, LongSupplier clock) {
+        this(squad, repository, turns, model, launcher, relation, clock, () -> false);
+    }
+
+    /**
+     * @param updateStopped whether this conversation's work-frame update is stopped, read live each time it matters: while
+     *                      it is, no call starts, and the result of a call that was out is dropped
+     */
+    public SuggestPromptKeeper(String squad, SuggestRepository repository, Turns turns, Model model, Launcher launcher,
+                               Supplier<SuggestRelation> relation, LongSupplier clock, BooleanSupplier updateStopped) {
+        this.updateStopped = updateStopped;
         this.squad = squad;
         this.repository = repository;
         this.turns = turns;
@@ -123,7 +145,7 @@ public class SuggestPromptKeeper {
      */
     public void startNewFrame() {
         try {
-            running = false;
+            endRun();
             frame = SuggestFrame.empty(squad, repository.maxEpoch(squad) + 1);
             repository.save(frame);
         } catch (RuntimeException e) {
@@ -137,15 +159,19 @@ public class SuggestPromptKeeper {
      */
     public void bringUpToDate() {
         if (calling) return;
+        if (stopped() && !byPerson) {
+            endRun();
+            return;
+        }
         try {
             if (frame == null) restore();
             if (frame == null) {
-                running = false;
+                endRun();
                 return;
             }
             int finished = turns.finishedTurn();
             if (finished <= frame.digestedTurn()) {
-                running = false;
+                endRun();
                 return;
             }
             List<SuggestPatchPrompt.Message> messages = turns.read(frame.digestedTurn(), finished);
@@ -162,9 +188,10 @@ public class SuggestPromptKeeper {
             }
             calling = true;
             callEpoch = frame.epoch();
-            launcher.launch(() -> call(built, callEpoch));
+            boolean forPerson = byPerson;
+            launcher.launch(() -> call(built, callEpoch, forPerson));
         } catch (RuntimeException e) {
-            running = false;
+            endRun();
             LOG.log(Level.WARNING, squad + ": the work frame could not be brought up to date", e);
         }
     }
@@ -194,6 +221,7 @@ public class SuggestPromptKeeper {
             }
             int unread = finished - frame.digestedTurn();
             if (unread <= 0) return new Analysis(Analysis.Kind.NOTHING_NEW, 0);
+            byPerson = true;   // the button works while the automatic update is stopped; the run ends when the frame has caught up
             bringUpToDate();
             return new Analysis(Analysis.Kind.STARTED, unread);
         } catch (RuntimeException e) {
@@ -203,10 +231,10 @@ public class SuggestPromptKeeper {
     }
 
     /** Runs on the launcher's thread: waits for the LLM, and hands the result back as a message. */
-    private void call(SuggestPatchPrompt.Built built, int epoch) {
+    private void call(SuggestPatchPrompt.Built built, int epoch, boolean forPerson) {
         String reply;
         try {
-            reply = model.complete(built.prompt());
+            reply = forPerson ? model.completeForPerson(built.prompt()) : model.complete(built.prompt());
         } catch (Exception e) {
             self.accept(k -> k.onFailure(e));
             return;
@@ -217,8 +245,12 @@ public class SuggestPromptKeeper {
     /** The LLM answered. Applies the patch, moves {@code digested_turn}, saves, and goes on if turns remain. */
     public void onReply(SuggestPatchPrompt.Built built, int epoch, String reply) {
         calling = false;
+        if (stopped() && !byPerson) {   // the update was stopped while the call was out: its result is dropped, the turns stay unread
+            endRun();
+            return;
+        }
         if (frame == null || frame.epoch() != epoch) {   // a /clear came in between: the answer is for the old frame
-            running = false;
+            endRun();
             return;
         }
         try {
@@ -227,7 +259,7 @@ public class SuggestPromptKeeper {
             if (patch.isEmpty()) {
                 // Nothing readable: the turns stay unread, and the next interval asks again.
                 LOG.warning(squad + ": the LLM's reply held no patch: " + parsed.reason());
-                running = false;
+                endRun();
                 return;
             }
             SuggestFrame.Applied applied = frame.apply(patch.get(), built.digestedUpTo(), clock.getAsLong());
@@ -243,7 +275,7 @@ public class SuggestPromptKeeper {
             repository.save(frame);
         } catch (RuntimeException e) {
             LOG.log(Level.WARNING, squad + ": the patch could not be applied", e);
-            running = false;
+            endRun();
             return;
         }
         continueIfBehind();
@@ -252,7 +284,7 @@ public class SuggestPromptKeeper {
     /** The LLM call failed or timed out. {@code digested_turn} does not move, and nothing is read until the next interval. */
     public void onFailure(Exception cause) {
         calling = false;
-        running = false;
+        endRun();
         LOG.log(Level.WARNING, squad + ": the LLM call for the work frame failed", cause);
     }
 
@@ -268,7 +300,7 @@ public class SuggestPromptKeeper {
     /** Catch-up: while finished turns are still unread, update again at once instead of waiting for the interval. */
     private void continueIfBehind() {
         if (turns.finishedTurn() > frame.digestedTurn()) self.accept(SuggestPromptKeeper::bringUpToDate);
-        else running = false;
+        else endRun();
     }
 
     /**
@@ -287,6 +319,22 @@ public class SuggestPromptKeeper {
     /** @return the state of the update, whatever started it: the interval, the button, or a catch-up */
     public Progress progress() {
         return running ? new Progress(calling, true, runStartedAt, runFromTurn) : new Progress(calling, false, 0, 0);
+    }
+
+    /** Ends the update in hand, whoever asked for it. */
+    private void endRun() {
+        running = false;
+        byPerson = false;
+    }
+
+    /** @return whether this conversation's update is stopped; a source that cannot be read counts as not stopped */
+    private boolean stopped() {
+        try {
+            return updateStopped.getAsBoolean();
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, squad + ": whether the update is stopped could not be read", e);
+            return false;
+        }
     }
 
     private SuggestRelation relationNow() {

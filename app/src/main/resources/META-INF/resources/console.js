@@ -3801,6 +3801,7 @@
     function sgPaintAnalysis(f) {
         var btn = sgEl("suggest-analyze-btn");
         var status = sgEl("suggest-analyze-status");
+        sgPaintUpdateToggle(f);
         var a = f && f.analysis;
         if (a && (a.running || a.calling)) {
             if (!sgRunSeen) { sgRunSeen = true; }
@@ -3816,6 +3817,38 @@
                     : "The update ended without a result; it is tried again at the next interval.";
         }
         if (f) sgRevisionBefore = f.revision;
+    }
+    // The automatic update of this conversation's work frame: stopped or running. The button shows what a press does.
+    var sgUpdateStopped = false;
+    function sgPaintUpdateToggle(f) {
+        var toggle = sgEl("suggest-update-toggle-btn");
+        if (!toggle) return;
+        if (f && typeof f.updateStopped === "boolean") sgUpdateStopped = f.updateStopped;
+        toggle.textContent = sgUpdateStopped ? "Resume automatic update" : "Stop automatic update";
+        toggle.classList.toggle("update-stopped", sgUpdateStopped);
+        sgEl("suggest-frame-line").classList.toggle("update-stopped", sgUpdateStopped);
+    }
+    function sgToggleUpdate() {
+        var toggle = sgEl("suggest-update-toggle-btn");
+        var status = sgEl("suggest-analyze-status");
+        var key = sgChat;
+        var want = !sgUpdateStopped;
+        toggle.disabled = true;
+        sgRequest("POST", "/suggest-frame/update-stopped", { stopped: want }).then(function (res) {
+            if (key !== sgChat) return;
+            toggle.disabled = false;
+            if (res.j && typeof res.j.stopped === "boolean") {
+                sgUpdateStopped = res.j.stopped;
+                sgPaintUpdateToggle(null);
+                status.textContent = sgUpdateStopped ? "The automatic update is stopped." : "The automatic update is resumed.";
+            } else {
+                status.textContent = "Could not change the update: " + ((res.j && res.j.message) || "no answer");
+            }
+        }).catch(function (e) {
+            if (key !== sgChat) return;
+            toggle.disabled = false;
+            status.textContent = "Could not change the update: " + e.message;
+        });
     }
     function sgPoll() {
         sgPollTimer = null;
@@ -3894,6 +3927,7 @@
         var analyze = sgEl("suggest-analyze-btn");
         if (!analyze) return;
         analyze.addEventListener("click", sgAnalyze);
+        sgEl("suggest-update-toggle-btn").addEventListener("click", sgToggleUpdate);
         sgEl("suggest-back-btn").addEventListener("click", sgBack);
         sgEl("suggest-last-btn").addEventListener("click", sgEnterLast);
         sgEl("suggest-picture-btn").addEventListener("click", function () {

@@ -174,12 +174,14 @@ public final class ConversationToolCatalog {
                 how long an urgent request may wait during a long turn before the turn is paused to answer it
                 (default 10). childReplyWarnMinutes: how long a request it sent may go without a reply before it
                 is told (default 10). Give at least one, in whole minutes; one left out keeps its value. 0 turns
-                that watch off.
+                that watch off. suggestUpdate: "stop" or "resume" the conversation's work-frame update (the
+                Suggest prompt actor's periodic calls to the model); a stopped update stays stopped after a restart.
                 """,
                 List.of(
                     new ToolParameter("chatId", "string", true, ""),
                     new ToolParameter("urgentWaitMinutes", "integer", false, ""),
-                    new ToolParameter("childReplyWarnMinutes", "integer", false, "")),
+                    new ToolParameter("childReplyWarnMinutes", "integer", false, ""),
+                    new ToolParameter("suggestUpdate", "string", false, "")),
                 false);
         add(m, "accept_reply", """
                 record that the reply to your request "requestId" is enough. When a turn of yours begins with a

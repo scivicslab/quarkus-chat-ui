@@ -318,6 +318,7 @@ public class ChatResource {
         }
         Map<String, Object> view = com.scivicslab.chatui.suggestprompt.SuggestFrameView.of(read.frame(), read.finishedTurn(), read.progress(), read.relation());
         view.put("preamble", com.scivicslab.chatui.suggestprompt.SuggestPreamble.forDefaultEntry(read.frame()));
+        view.put("updateStopped", actorSystem.suggestUpdateStopped(projectId, chatId));
         return Response.ok(view).build();
     }
 
@@ -371,6 +372,28 @@ public class ChatResource {
             case ALREADY_RUNNING -> Response.ok(Map.of("result", "already-running")).build();
             case NOTHING_NEW -> Response.ok(Map.of("result", "nothing-new")).build();
         };
+    }
+
+    /**
+     * Stops or resumes the conversation's automatic work-frame update, without a restart. The body is
+     * {@code {"stopped": true | false}}.
+     *
+     * @return {@code {"stopped": bool}}, the state now in force; 404 for no such conversation
+     */
+    @POST
+    @Path("/{projectId}/chats/{chatId}/suggest-frame/update-stopped")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response suggestFrameUpdateStopped(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId,
+                                              Map<String, Object> body) {
+        if (body == null || !(body.get("stopped") instanceof Boolean stopped)) {
+            return Response.status(400).entity(Map.of("type", "error", "message", "the body is {\"stopped\": true or false}")).build();
+        }
+        try {
+            return Response.ok(Map.of("stopped", actorSystem.setSuggestUpdateStopped(projectId, chatId, stopped))).build();
+        } catch (IllegalArgumentException e) {
+            return Response.status(404).entity(Map.of("type", "error", "message", e.getMessage())).build();
+        }
     }
 
     private static Response suggestionError(ChatUiActorSystem.PromptSuggestions p) {

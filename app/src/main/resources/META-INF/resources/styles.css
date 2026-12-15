@@ -1604,7 +1604,7 @@ body { font-family: var(--font-body); }
 .pp-done { opacity: 0.6; }
 #suggest-heading { font-weight: 600; color: var(--text-primary); font-size: 13px; }
 #suggest-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; font-size: 13px; color: var(--text-primary); }
-#suggest-analyze-btn, #suggest-last-btn, #suggest-picture-btn {
+#suggest-analyze-btn, #suggest-update-toggle-btn, #suggest-last-btn, #suggest-picture-btn {
     padding: 4px 12px;
     background: transparent;
     color: var(--accent-blue);
@@ -1614,7 +1614,9 @@ body { font-family: var(--font-body); }
     font-size: 13px;
     cursor: pointer;
 }
-#suggest-analyze-btn:disabled, #suggest-picture-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+#suggest-update-toggle-btn.update-stopped { color: var(--accent-red, #d9534f); border-color: var(--accent-red, #d9534f); }
+#suggest-frame-line.update-stopped::after { content: " — automatic update stopped"; color: var(--accent-red, #d9534f); }
+#suggest-analyze-btn:disabled, #suggest-update-toggle-btn:disabled, #suggest-picture-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 #suggest-analyze-status, #suggest-frame-line, #suggest-picture-reason {
     font-size: 12px;
     color: var(--text-secondary);

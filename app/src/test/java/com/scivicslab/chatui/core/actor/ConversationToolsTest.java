@@ -104,6 +104,11 @@ class ConversationToolsTest {
             return "ok: " + target + "'s '" + role + "' collaborator set to " + collaborator;
         }
         final List<String> timekeeperCalls = new ArrayList<>();
+        final List<String> suggestUpdateCalls = new ArrayList<>();
+        @Override public boolean setSuggestUpdateStopped(String projectId, String chatId, boolean stopped) {
+            suggestUpdateCalls.add(projectId + "/" + chatId + "=" + stopped);
+            return stopped;
+        }
         @Override public long[] setTimekeeperLimits(String projectId, String chatId, Long urgent, Long warn) {
             if ((urgent != null && urgent < 1) || (warn != null && warn < 1)) {
                 throw new IllegalArgumentException("a limit is a whole number of minutes, at least 1");
@@ -1238,6 +1243,21 @@ class ConversationToolsTest {
         assertTrue(result.contains("ok: project1/chat-02 now pauses a turn for an urgent request after 1 minute(s), "
                 + "and reports a request with no reply after 30 minute(s)"), result);
         assertEquals(List.of("project1/02=1,null"), controls.timekeeperCalls);
+    }
+
+    @Test
+    void setChatTimekeeperStopsAndResumesTheWorkFrameUpdate() {
+        FakeControls controls = new FakeControls();
+        String stop = callFromChat01(invoke("set_chat_timekeeper", "chatId", "02", "suggestUpdate", "stop"), MODELS, controls);
+        assertTrue(stop.contains("ok: project1/chat-02 work-frame update stopped"), stop);
+        String resume = callFromChat01(invoke("set_chat_timekeeper", "chatId", "02", "suggestUpdate", "resume"), MODELS, controls);
+        assertTrue(resume.contains("ok: project1/chat-02 work-frame update resumed"), resume);
+        assertEquals(List.of("project1/02=true", "project1/02=false"), controls.suggestUpdateCalls);
+        assertTrue(controls.timekeeperCalls.isEmpty(), "the limits were not touched");
+        String bad = callFromChat01(invoke("set_chat_timekeeper", "chatId", "02", "suggestUpdate", "pause"), MODELS, controls);
+        assertTrue(bad.contains("error: suggestUpdate is stop or resume"), bad);
+        String other = callFromChat01(invoke("set_chat_timekeeper", "chatId", "project2/02", "suggestUpdate", "stop"), MODELS, controls);
+        assertTrue(other.contains("error: refused — project2/02 belongs to another project"), other);
     }
 
     @Test

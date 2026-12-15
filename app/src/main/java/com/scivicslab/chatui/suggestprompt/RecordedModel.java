@@ -24,15 +24,35 @@ public final class RecordedModel implements SuggestPromptKeeper.Model {
     }
 
     private final Asker asker;
+    private final Asker askerForPerson;
     private final Log log;
 
+    /** @param asker the call of the automatic update; the call for a person is the same */
     public RecordedModel(Asker asker, Log log) {
+        this(asker, asker, log);
+    }
+
+    /**
+     * @param asker          the call of the automatic update, which nobody waits for
+     * @param askerForPerson the call of an update a person asked for and waits on
+     */
+    public RecordedModel(Asker asker, Asker askerForPerson, Log log) {
         this.asker = asker;
+        this.askerForPerson = askerForPerson;
         this.log = log;
     }
 
     @Override
     public String complete(String prompt) throws Exception {
+        return ask(asker, prompt);
+    }
+
+    @Override
+    public String completeForPerson(String prompt) throws Exception {
+        return ask(askerForPerson, prompt);
+    }
+
+    private String ask(Asker asker, String prompt) throws Exception {
         String[] answer = {null, null};
         try {
             String[] got = asker.ask(prompt);

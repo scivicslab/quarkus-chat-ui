@@ -91,6 +91,17 @@ public interface ConversationControls {
     long[] setTimekeeperLimits(String projectId, String chatId, Long urgentWaitMinutes, Long childReplyWarnMinutes);
 
     /**
+     * Stops or resumes a conversation's work-frame update (its Suggest prompt actor's calls to the model), without a
+     * restart. Recorded with the timekeeper's limits, so a restart keeps it.
+     *
+     * @return the state now in force: {@code true} when stopped
+     * @throws IllegalArgumentException for an unknown conversation
+     */
+    default boolean setSuggestUpdateStopped(String projectId, String chatId, boolean stopped) {
+        throw new UnsupportedOperationException("stopping the work-frame update is not available here");
+    }
+
+    /**
      * Sets the name a person reads for a conversation, as the Project tab's name field does, and records it so a
      * restart keeps it; see {@link ChatUiActorSystem#setChatName}.
      *

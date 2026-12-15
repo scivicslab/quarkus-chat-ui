@@ -245,6 +245,52 @@ public class OpenAiCompatClient {
     }
 
     /**
+     * As {@link #sendNonStreaming(String, List, boolean, int, List, java.util.function.Consumer, CancelScope)}, but run as a
+     * BACKGROUND job on the GPU broker ({@link BackgroundJobCaller}): for a call nobody waits for, so it gives way to the
+     * calls a person waits for and has no cutoff. The server must be the broker. {@code scope} ends the waiting; the job
+     * already queued at the broker still runs and its result is dropped there after an hour.
+     *
+     * @param submitterId the {@code X-Submitter-Id} the broker counts the job under
+     */
+    public NonStreamingResponse sendNonStreamingAsBackgroundJob(String model, List<ChatMessage> messages,
+                                                                boolean noThink, int maxTokens,
+                                                                String submitterId, CancelScope scope) {
+        HttpExchange exchange = HttpExchange.begin(scope);
+        if (exchange == null) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
+        try {
+            String requestBody = buildRequestBody(model, messages, noThink, maxTokens, false, List.of(),
+                    learned.ask(l -> l.temperature));
+            BackgroundJobCaller caller = new BackgroundJobCaller(new BackgroundJobCaller.Transport() {
+                @Override public Reply post(String path, Map<String, String> headers, String body)
+                        throws IOException, InterruptedException {
+                    HttpRequest.Builder b = HttpRequest.newBuilder().uri(URI.create(baseUrl + path))
+                            .POST(HttpRequest.BodyPublishers.ofString(body)).timeout(Duration.ofSeconds(60));
+                    headers.forEach(b::header);
+                    HttpResponse<String> r = exchange.send(httpClient, b.build(), HttpResponse.BodyHandlers.ofString());
+                    return new Reply(r.statusCode(), r.body());
+                }
+
+                @Override public Reply get(String path) throws IOException, InterruptedException {
+                    HttpRequest request = HttpRequest.newBuilder().uri(URI.create(baseUrl + path)).GET()
+                            .timeout(Duration.ofSeconds(60)).build();
+                    HttpResponse<String> r = exchange.send(httpClient, request, HttpResponse.BodyHandlers.ofString());
+                    return new Reply(r.statusCode(), r.body());
+                }
+            }, Thread::sleep);
+            return parseNonStreamingResponse(caller.run(model, requestBody, submitterId));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new NonStreamingResponse("Cancelled", List.of(), "error:interrupted");
+        } catch (Exception e) {
+            if (exchange.stopped()) return new NonStreamingResponse("Cancelled", List.of(), "error:cancelled");
+            logger.warning("Background job failed: " + e.getMessage());
+            return new NonStreamingResponse("Error: " + e.getMessage(), List.of(), "error:exception");
+        } finally {
+            exchange.close();
+        }
+    }
+
+    /**
      * Sends a streaming chat completion request to the server.
      *
      * @param model     the model identifier to use

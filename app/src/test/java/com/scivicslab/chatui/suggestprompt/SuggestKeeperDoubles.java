@@ -88,6 +88,7 @@ public final class SuggestKeeperDoubles {
     /** Both the model and the launcher: a call waits until the test runs it, and then answers or fails as scripted. */
     static final class HandDrivenModel implements SuggestPromptKeeper.Model, SuggestPromptKeeper.Launcher {
         final List<String> prompts = new ArrayList<>();
+        final List<String> promptsForPerson = new ArrayList<>();
         final Deque<Runnable> waiting = new ArrayDeque<>();
         final Deque<Object> script = new ArrayDeque<>();
 
@@ -103,6 +104,12 @@ public final class SuggestKeeperDoubles {
             Object next = script.isEmpty() ? REPLY : script.poll();
             if (next instanceof Exception e) throw e;
             return (String) next;
+        }
+
+        @Override
+        public String completeForPerson(String prompt) throws Exception {
+            promptsForPerson.add(prompt);
+            return complete(prompt);
         }
 
         @Override

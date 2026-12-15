@@ -940,6 +940,37 @@ public class OpenAiCompatProvider implements LlmProvider {
         return response.content();
     }
 
+    /** A completion that is ready to run, and the model it will ask. */
+    public record PreparedCompletion(String model, java.util.function.Supplier<String> run) {}
+
+    /**
+     * As {@link #completeOutsideConversation(String)}, run as a BACKGROUND job on the GPU broker: for a call nobody
+     * waits for (the work-frame update), so it gives way to the calls a person waits for and is not cut off.
+     *
+     * <p>Only the choice of server and model is made here; it is quick, and the caller makes it on the provider's actor.
+     * The returned {@code run} waits for the job, so the caller runs it on its own thread and not on the provider's
+     * actor, which a long wait would block for everything else it serves.</p>
+     *
+     * @param submitterId the {@code X-Submitter-Id} the broker counts the job under
+     * @return the call to run, or {@code null} when no server is available; its {@code run} gives the reply text, or
+     *         {@code null} when the call failed
+     */
+    public PreparedCompletion prepareCompletionAsBackgroundJob(String prompt, String submitterId) {
+        OpenAiCompatClient client = clientForCompletionOutsideConversation();
+        if (client == null) {
+            return null;
+        }
+        String model = currentModel();
+        List<ChatMessage> oneShot = List.of(new ChatMessage.User(prompt));
+        int maxTokens = maxTokensFor(client, model, oneShot);
+        return new PreparedCompletion(model, () -> {
+            OpenAiCompatClient.NonStreamingResponse response = client.sendNonStreamingAsBackgroundJob(
+                    model, oneShot, true, maxTokens, submitterId, CancelScope.NEVER);
+            String reason = response.finishReason();
+            return reason != null && reason.startsWith("error") ? null : response.content();
+        });
+    }
+
     /**
      * One completion from exactly the given messages, outside the conversation. The history, the
      * agent loop's instruction text and the tool list are not part of the request; only the
