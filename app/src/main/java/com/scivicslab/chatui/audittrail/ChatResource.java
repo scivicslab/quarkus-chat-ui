@@ -571,6 +571,61 @@ public class ChatResource {
     }
 
     /**
+     * Runs the prompts lined up in the conversation's right-pane Workflow, one after another, each
+     * after the previous one's reply ({@code ConversationWorkflowPanel_261215_oo01}).
+     *
+     * @param body {@code {"prompts": ["...", ...]}}, in order
+     * @return {@code {"running": true, "statuses": [...]}}; 404 when the conversation does not
+     *         exist, 400 when the prompts cannot run, 409 when an earlier list is still running
+     */
+    @POST
+    @Path("/{projectId}/chats/{chatId}/workflow/run")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response runConversationWorkflow(@PathParam("projectId") String projectId,
+                                            @PathParam("chatId") String chatId, Map<String, Object> body) {
+        if (!actorSystem.hasChat(projectId, chatId)) {
+            return Response.status(404).entity(Map.of("type", "error", "message", "no such conversation")).build();
+        }
+        Object raw = body == null ? null : body.get("prompts");
+        if (!(raw instanceof List<?> list)) {
+            return Response.status(400).entity(Map.of("type", "error", "message", "prompts must be a list")).build();
+        }
+        List<String> prompts = list.stream().map(p -> p == null ? "" : p.toString()).toList();
+        try {
+            var statuses = actorSystem.startConversationWorkflow(projectId, chatId, prompts);
+            return Response.ok(Map.of("running", true, "statuses", statuses)).build();
+        } catch (IllegalArgumentException e) {
+            return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();
+        } catch (IllegalStateException e) {
+            return Response.status(409).entity(Map.of("type", "error", "message", e.getMessage())).build();
+        }
+    }
+
+    /**
+     * Where the conversation's latest Workflow run is.
+     *
+     * @return {@code {"running": bool, "statuses": [...], "outcome": "..."}}; statuses is empty and
+     *         running false when nothing has run since start-up
+     */
+    @GET
+    @Path("/{projectId}/chats/{chatId}/workflow/status")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response conversationWorkflowStatus(@PathParam("projectId") String projectId,
+                                               @PathParam("chatId") String chatId) {
+        if (!actorSystem.hasChat(projectId, chatId)) {
+            return Response.status(404).entity(Map.of("type", "error", "message", "no such conversation")).build();
+        }
+        return actorSystem.conversationWorkflowRun(projectId, chatId)
+                .map(run -> Response.ok(Map.of(
+                        "running", run.running(),
+                        "statuses", run.statuses(),
+                        "outcome", run.outcome())))
+                .orElseGet(() -> Response.ok(Map.of("running", false, "statuses", List.of(), "outcome", "")))
+                .build();
+    }
+
+    /**
      * Cancels the LLM call this conversation is running, if any.
      *
      * @param projectId owning project's id

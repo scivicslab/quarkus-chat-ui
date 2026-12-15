@@ -29,6 +29,7 @@
         logdb: "To see exactly what this conversation sent to its model and what came back, open a recorded session and follow its turns step by step.",
         syslog: "When a turn of this conversation went wrong, read its log here; set Level to WARN or ERROR to find the failure.",
         agentloop: "This conversation runs each of its turns by the agent loop shown here; choose another one to change how it works.",
+        convworkflow: "To send several prompts to this conversation one after another, line them up here and press Run: each goes in after the previous one's reply.",
         suggest: "When you cannot decide what to say next, get long instructions suggested from the conversation's overall picture and the assistant's last message, and put one in the input box; nothing is sent.",
         tokens: "When this conversation's window fills up, see here which part of its first request takes the tokens and who can cut it; nothing here cuts anything.",
         logsearch: "When you remember what was said but not which conversation said it, search here: it covers every conversation this instance recorded.",
@@ -80,6 +81,7 @@
         if (tab === "joblog") jobLogOnShow();
         if (tab === "actions") actOnShow();
         if (tab === "methodsearch") msOnShow();
+        if (tab === "convworkflow") cwfOnShow();
     }
 
     function initTabs() {
@@ -2074,6 +2076,7 @@
             tokensLoad();
         }
         if (sgActive()) suggestOnShow();
+        if (cwfActive()) cwfOnShow();
     }
 
     // The last tree drawn, to find the nodes above a conversation.
@@ -4057,6 +4060,179 @@
         showRightTab("logsearch");
     }
 
+    // ── Workflow tab (ConversationWorkflowPanel_261215_oo01) ───────────
+    // Prompts lined up to go into the conversation one after another; the server runs them as a Turing
+    // workflow whose runner is a child of the conversation's actor. The list is kept per conversation in
+    // this page only.
+    var cwfLists = {};          // "<projectId>/<chatId>" -> { prompts: [..], statuses: [..] }
+    var cwfPollTimer = null;
+    var CWF_STATE_LABEL = { WAITING: "waiting", RUNNING: "running", DONE: "done", FAILED: "failed" };
+
+    function cwfActive() {
+        var t = document.getElementById("tab-convworkflow");
+        return !!(t && t.classList.contains("active"));
+    }
+
+    function cwfKey() {
+        var c = (typeof window.chatUiGetActiveChat === "function") ? window.chatUiGetActiveChat() : null;
+        return c ? c.projectId + "/" + c.chatId : null;
+    }
+
+    function cwfList() {
+        var key = cwfKey();
+        if (!key) return null;
+        if (!cwfLists[key]) cwfLists[key] = { prompts: [""], statuses: [], running: false };
+        return cwfLists[key];
+    }
+
+    function cwfSetStatus(text) {
+        var s = document.getElementById("cwf-status");
+        if (s) s.textContent = text || "";
+    }
+
+    function cwfRender() {
+        var box = document.getElementById("cwf-rows");
+        var list = cwfList();
+        if (!box) return;
+        box.textContent = "";
+        if (!list) return;
+        var run = document.getElementById("cwf-run");
+        if (run) run.disabled = list.running;
+        var nw = document.getElementById("cwf-new");
+        if (nw) nw.disabled = list.running;
+        list.prompts.forEach(function (text, i) {
+            var row = document.createElement("div");
+            row.className = "cwf-row";
+            var no = document.createElement("span");
+            no.className = "cwf-no";
+            no.textContent = (i + 1) + ".";
+            var ta = document.createElement("textarea");
+            ta.value = text;
+            ta.placeholder = "Prompt " + (i + 1);
+            ta.disabled = list.running;
+            ta.addEventListener("input", function () { list.prompts[i] = ta.value; list.statuses = []; });
+            var add = document.createElement("button");
+            add.type = "button";
+            add.textContent = "Add";
+            add.title = "Put a new prompt right below this one";
+            add.disabled = list.running;
+            add.addEventListener("click", function () {
+                list.prompts.splice(i + 1, 0, "");
+                list.statuses = [];
+                cwfRender();
+                var next = box.querySelectorAll("textarea")[i + 1];
+                if (next) next.focus();
+            });
+            var del = document.createElement("button");
+            del.type = "button";
+            del.textContent = "Delete";
+            del.title = "Remove this prompt";
+            del.disabled = list.running;
+            del.addEventListener("click", function () {
+                list.prompts.splice(i, 1);
+                list.statuses = [];
+                cwfRender();
+            });
+            var st = document.createElement("span");
+            var state = list.statuses[i] || "";
+            st.className = "cwf-state " + state;
+            st.textContent = CWF_STATE_LABEL[state] || "";
+            row.appendChild(no);
+            row.appendChild(ta);
+            row.appendChild(add);
+            row.appendChild(del);
+            row.appendChild(st);
+            box.appendChild(row);
+        });
+    }
+
+    function cwfNew() {
+        var key = cwfKey();
+        if (!key) return;
+        if (cwfLists[key] && cwfLists[key].running) return;
+        cwfLists[key] = { prompts: [""], statuses: [], running: false };
+        cwfSetStatus("");
+        cwfRender();
+        var first = document.querySelector("#cwf-rows textarea");
+        if (first) first.focus();
+    }
+
+    function cwfRun() {
+        var list = cwfList();
+        var url = activeChatUrl("/workflow/run");
+        if (!list || !url || list.running) return;
+        var prompts = list.prompts.filter(function (p) { return p.trim() !== ""; });
+        if (!prompts.length) { cwfSetStatus("no prompt to run"); return; }
+        list.prompts = prompts;
+        cwfSetStatus("starting…");
+        fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({ prompts: prompts }) })
+            .then(function (r) {
+                return r.json().then(function (d) {
+                    if (!r.ok) throw new Error(d && d.message ? d.message : "HTTP " + r.status);
+                    return d;
+                });
+            })
+            .then(function (d) {
+                list.running = true;
+                list.statuses = d.statuses || [];
+                cwfSetStatus("running");
+                cwfRender();
+                cwfSchedulePoll();
+            })
+            .catch(function (e) { cwfSetStatus("not started: " + e.message); });
+    }
+
+    function cwfSchedulePoll() {
+        if (cwfPollTimer) clearTimeout(cwfPollTimer);
+        cwfPollTimer = setTimeout(cwfPoll, 2000);
+    }
+
+    // Reads where the conversation's latest run is. Keeps polling while it runs and the tab is shown.
+    function cwfPoll() {
+        cwfPollTimer = null;
+        var key = cwfKey();
+        var url = activeChatUrl("/workflow/status");
+        if (!key || !url) return;
+        fetch(url)
+            .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); })
+            .then(function (d) {
+                if (cwfKey() !== key) return;
+                var list = cwfList();
+                if (!list) return;
+                if (d.statuses && d.statuses.length) {
+                    // A run the page did not start (or started before a reload) still shows its states.
+                    if (list.prompts.length !== d.statuses.length && d.running) {
+                        while (list.prompts.length < d.statuses.length) list.prompts.push("");
+                    }
+                    list.statuses = d.statuses;
+                }
+                list.running = !!d.running;
+                if (d.running) cwfSetStatus("running");
+                else if (d.statuses && d.statuses.length) {
+                    var allDone = d.statuses.every(function (x) { return x === "DONE"; });
+                    cwfSetStatus(allDone ? "finished"
+                            : "stopped" + (d.outcome ? ": " + String(d.outcome).slice(0, 200) : ""));
+                }
+                cwfRender();
+                if (d.running && cwfActive()) cwfSchedulePoll();
+            })
+            .catch(function (e) { cwfSetStatus("error: " + e.message); });
+    }
+
+    function cwfOnShow() {
+        cwfSetStatus("");
+        cwfRender();
+        cwfPoll();
+    }
+
+    function initCwf() {
+        var nw = document.getElementById("cwf-new");
+        if (nw) nw.addEventListener("click", cwfNew);
+        var run = document.getElementById("cwf-run");
+        if (run) run.addEventListener("click", cwfRun);
+    }
+
     function initLsearch() {
         var go = document.getElementById("lsearch-go");
         if (go) go.addEventListener("click", lsearchRun);
@@ -4225,6 +4401,7 @@
         initLogs();
         initWorkflow();
         initLsearch();
+        initCwf();
         initTokens();
         initSuggest();
         initExtensions();

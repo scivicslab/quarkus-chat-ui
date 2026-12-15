@@ -268,6 +268,7 @@
                     <option value="logsearch" data-perspective="chat">Log Search</option>
                     <option value="tokens" data-perspective="chat">Tokens</option>
                     <option value="suggest" data-perspective="chat">Suggest prompt</option>
+                    <option value="convworkflow" data-perspective="chat">Workflow</option>
                     <option value="projectprop" data-perspective="project" data-default>Project Property</option>
                     <option value="jobrun" data-perspective="project">Run</option>
                     <option value="joblog" data-perspective="project">Job Log</option>
@@ -366,6 +367,17 @@
                 <!-- Log Search: one query against every conversation this instance has recorded,
                      the ones whose tab was removed included (CrossConversationLogSearch_260913_oo01).
                      Opened by clicking outputMultiplexer in the actor tree. -->
+                <!-- Prompts lined up to go into this conversation one after another, each after the previous
+                     one's reply (ConversationWorkflowPanel_261215_oo01). -->
+                <section id="tab-convworkflow" class="rtab-content" data-perspective="chat">
+                    <div class="tab-toolbar">
+                        <button id="cwf-new" type="button" title="Start a new list with one empty prompt">New</button>
+                        <button id="cwf-run" type="button" title="Send the prompts to this conversation, each after the previous one's reply">Run</button>
+                        <span id="cwf-status"></span>
+                    </div>
+                    <div id="cwf-rows"></div>
+                </section>
+
                 <section id="tab-logsearch" class="rtab-content" data-perspective="chat">
                     <div class="tab-toolbar">
                         <input id="lsearch-q" type="search" placeholder="Find in every conversation" spellcheck="false">

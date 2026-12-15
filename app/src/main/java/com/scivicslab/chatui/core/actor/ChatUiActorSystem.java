@@ -396,6 +396,10 @@ public class ChatUiActorSystem implements ConversationControls {
                 new Chats(actorSystem, callWatchdogRef, this::changeProviderForPlan), actorSystem);
         adopt(HOUSEKEEPER, chatsActor);
         actorSystem.addIIActor(chatsActor);
+        // Runs the prompts lined up in a conversation's right-pane Workflow (ConversationWorkflowPanel_261215_oo01).
+        conversationWorkflowRef = housekeeperRef.createChild(CONVERSATION_WORKFLOWS, new ConversationWorkflow(actorSystem));
+        ActorRef<ConversationWorkflow> workflowsSelf = conversationWorkflowRef;
+        workflowsSelf.tell(w -> w.setSelf(workflowsSelf));
         // What the plugin code of a job's workflow may do to the project's conversations
         // (TeamBuiltByProjectWorkflow_261108_oo01): a narrow desk, not this whole class. It has no workflow actions, so
         // no workflow calls it; the team builder a job makes with loader.createChild finds it by this name.
@@ -3116,6 +3120,53 @@ public class ChatUiActorSystem implements ConversationControls {
      */
     public ActorRef<SseConnection> getSseConnection(String projectId, String chatId) {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".sse");
+    }
+
+    /** The actor that runs the prompts lined up in a conversation's right-pane Workflow. */
+    public static final String CONVERSATION_WORKFLOWS = "conversation-workflows";
+
+    /** Runs the prompts lined up in a conversation's right-pane Workflow; made at start-up. */
+    private ActorRef<ConversationWorkflow> conversationWorkflowRef;
+
+    /**
+     * Starts running {@code prompts} into the conversation, one after another, each after the
+     * previous one's reply ({@code ConversationWorkflowPanel_261215_oo01}).
+     *
+     * @return each prompt's status at the start
+     * @throws IllegalArgumentException when the conversation does not exist or the prompts are not runnable
+     * @throws IllegalStateException    when the conversation is still running an earlier list
+     */
+    public List<ConversationWorkflow.Status> startConversationWorkflow(String projectId, String chatId,
+                                                                        List<String> prompts) {
+        if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
+        String chat = chatActorName(projectId, chatId);
+        return askWorkflows(w -> {
+            w.start(chat, prompts);
+            return w.snapshot(chat).map(ConversationWorkflow.Snapshot::statuses).orElse(List.of());
+        });
+    }
+
+    /**
+     * @return the latest Workflow run in the conversation since start-up, if any
+     */
+    public Optional<ConversationWorkflow.Snapshot> conversationWorkflowRun(String projectId, String chatId) {
+        String chat = chatActorName(projectId, chatId);
+        return askWorkflows(w -> w.snapshot(chat));
+    }
+
+    /** Asks the Workflow actor, handing on what it refused with as the exception it threw. */
+    private <R> R askWorkflows(java.util.function.Function<ConversationWorkflow, R> question) {
+        try {
+            return conversationWorkflowRef.ask(question).get(10, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            throw new IllegalStateException(String.valueOf(e.getCause()), e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted", e);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException("the workflow actor did not answer", e);
+        }
     }
 
     /**
