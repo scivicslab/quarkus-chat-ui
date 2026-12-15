@@ -3118,6 +3118,35 @@ public class ChatUiActorSystem implements ConversationControls {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".sse");
     }
 
+    /** Runs the prompts lined up in a conversation's right-pane Workflow; made on first use. */
+    private ConversationWorkflow conversationWorkflow;
+
+    private synchronized ConversationWorkflow conversationWorkflow() {
+        if (conversationWorkflow == null) conversationWorkflow = new ConversationWorkflow(actorSystem);
+        return conversationWorkflow;
+    }
+
+    /**
+     * Starts running {@code prompts} into the conversation, one after another, each after the
+     * previous one's reply ({@code ConversationWorkflowPanel_261215_oo01}).
+     *
+     * @return each prompt's status at the start
+     * @throws IllegalArgumentException when the conversation does not exist or the prompts are not runnable
+     * @throws IllegalStateException    when the conversation is still running an earlier list
+     */
+    public List<ConversationWorkflow.Status> startConversationWorkflow(String projectId, String chatId,
+                                                                        List<String> prompts) {
+        if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
+        return conversationWorkflow().start(chatActorName(projectId, chatId), prompts).statuses();
+    }
+
+    /**
+     * @return the latest Workflow run in the conversation since start-up, if any
+     */
+    public Optional<ConversationWorkflow.Run> conversationWorkflowRun(String projectId, String chatId) {
+        return conversationWorkflow().runOf(chatActorName(projectId, chatId));
+    }
+
     /**
      * Whether the conversation exists. A request for one that does not is an error, never a reason
      * to create it: a conversation is made only by {@link #createChat(String)} or
