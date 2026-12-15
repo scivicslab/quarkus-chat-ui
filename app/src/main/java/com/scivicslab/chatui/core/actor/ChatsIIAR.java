@@ -95,6 +95,61 @@ public class ChatsIIAR extends IIActorRef<Chats> {
     }
 
     /**
+     * Sends a prompt to one of a conversation's workers and waits for its reply, which is the message.
+     *
+     * <p>Fails when the worker does not have that conversation as its superior, is not there, or gave no reply.</p>
+     *
+     * <pre>{@code
+     * - actor: chats
+     *   method: askWorker
+     *   arguments: {chat: project1/chat-07, worker: 'jexl:state.getString("worker_w1")', prompt: "Summarize.", waiter: 'jexl:self'}
+     * }</pre>
+     *
+     * @param args {@code {chat, worker, prompt, waiter}}: the asking conversation's full name, its worker (an id or a
+     *             full name), what to ask, and who waits
+     */
+    @Action(value = "askWorker", orchestrates = true)
+    public ActionResult askWorker(String args) {
+        JSONObject a = new JSONObject(args);
+        return now("no reply", c -> c.askWorker(opt(a, "chat"), opt(a, "worker"), opt(a, "prompt"), opt(a, "waiter")));
+    }
+
+    /**
+     * Makes a worker of a conversation, as {@code create_chat} does with the conversation as the superior; the message
+     * is the new conversation's full name.
+     *
+     * <pre>{@code
+     * - actor: chats
+     *   method: addWorker
+     *   arguments: {chat: project1/chat-07, provider: "", model: ""}
+     * }</pre>
+     *
+     * @param args {@code {chat, provider, model}}: provider and model blank for {@code create_chat}'s defaults
+     */
+    @Action(value = "addWorker", orchestrates = true)
+    public ActionResult addWorker(String args) {
+        JSONObject a = new JSONObject(args);
+        return now("could not add a worker", c -> c.addWorker(opt(a, "chat"), opt(a, "provider"), opt(a, "model")));
+    }
+
+    /**
+     * Deletes one of a conversation's workers, with {@code delete_chat}'s refusals.
+     *
+     * <pre>{@code
+     * - actor: chats
+     *   method: removeWorker
+     *   arguments: {chat: project1/chat-07, worker: 'jexl:state.getString("worker_w1")'}
+     * }</pre>
+     *
+     * @param args {@code {chat, worker}}
+     */
+    @Action(value = "removeWorker", orchestrates = true)
+    public ActionResult removeWorker(String args) {
+        JSONObject a = new JSONObject(args);
+        return now("could not remove the worker", c -> c.removeWorker(opt(a, "chat"), opt(a, "worker")));
+    }
+
+    /**
      * Empties a conversation's history, so the next prompt starts from nothing.
      *
      * <pre>{@code

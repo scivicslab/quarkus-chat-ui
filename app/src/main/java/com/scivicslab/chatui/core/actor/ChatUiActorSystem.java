@@ -393,7 +393,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // What a job's workflow does with the conversations: ask, clear, stop, set a model or a provider. It holds
         // nothing that changes, so the jobs of every project use this one, naming each conversation in full.
         ChatsIIAR chatsActor = new ChatsIIAR(WORKFLOW_CHATS,
-                new Chats(actorSystem, callWatchdogRef, this::changeProviderForPlan), actorSystem);
+                new Chats(actorSystem, callWatchdogRef, this::changeProviderForPlan, this), actorSystem);
         adopt(HOUSEKEEPER, chatsActor);
         actorSystem.addIIActor(chatsActor);
         // Runs the prompts lined up in a conversation's right-pane Workflow (ConversationWorkflowPanel_261215_oo01).
@@ -2165,6 +2165,12 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     @Override
+    public String superiorOf(String projectId, String chatId) {
+        if (!projects.containsKey(projectId)) return null;
+        return organizationSnapshot(projectId).superiorOf(chatId);
+    }
+
+    @Override
     public String superiorToAsk(String projectId, String chatId) {
         if (!projects.containsKey(projectId) || isLiaison(projectId, chatId)) return null;
         return organizationSnapshot(projectId).superiorOf(chatId);
@@ -3129,19 +3135,19 @@ public class ChatUiActorSystem implements ConversationControls {
     private ActorRef<ConversationWorkflow> conversationWorkflowRef;
 
     /**
-     * Starts running {@code prompts} into the conversation, one after another, each after the
-     * previous one's reply ({@code ConversationWorkflowPanel_261215_oo01}).
+     * Starts running {@code rows} in the conversation ({@code ConversationWorkflowPanel_261215_oo01},
+     * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @return each prompt's status at the start
-     * @throws IllegalArgumentException when the conversation does not exist or the prompts are not runnable
+     * @return each row's status at the start
+     * @throws IllegalArgumentException when the conversation does not exist or a row cannot run
      * @throws IllegalStateException    when the conversation is still running an earlier list
      */
     public List<ConversationWorkflow.Status> startConversationWorkflow(String projectId, String chatId,
-                                                                        List<String> prompts) {
+                                                                        List<WorkflowRow> rows) {
         if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
         String chat = chatActorName(projectId, chatId);
         return askWorkflows(w -> {
-            w.start(chat, prompts);
+            w.start(chat, rows);
             return w.snapshot(chat).map(ConversationWorkflow.Snapshot::statuses).orElse(List.of());
         });
     }

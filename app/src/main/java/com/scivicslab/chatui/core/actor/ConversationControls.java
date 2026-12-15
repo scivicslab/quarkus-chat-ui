@@ -142,6 +142,14 @@ public interface ConversationControls {
     }
 
     /**
+     * @return the bare id of the conversation's superior, or {@code null} when it has none: the right-pane Workflow
+     *         sends to and removes only its own workers ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01})
+     */
+    default String superiorOf(String projectId, String chatId) {
+        return null;
+    }
+
+    /**
      * Sets {@code target}'s collaborator for {@code role}, and saves it with the project's settings so that a
      * restart finds it ({@code CollaborationGraph_260828_oo01}).
      *

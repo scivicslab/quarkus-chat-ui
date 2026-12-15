@@ -38,6 +38,8 @@ public final class Chats {
 
     private final IIActorSystem system;
     private final ActorRef<CallWatchdog> watchdog;
+    /** Makes and deletes conversations; {@code null} where there are none to make (a test). */
+    private final ConversationControls controls;
     private final ProviderChanger providerChanger;
 
     /**
@@ -45,9 +47,18 @@ public final class Chats {
      * @param providerChanger how to change a conversation's provider kind; {@code null} to refuse to
      */
     public Chats(IIActorSystem system, ActorRef<CallWatchdog> watchdog, ProviderChanger providerChanger) {
+        this(system, watchdog, providerChanger, null);
+    }
+
+    /**
+     * @param controls makes and deletes the workers of a conversation; {@code null} to refuse to
+     */
+    public Chats(IIActorSystem system, ActorRef<CallWatchdog> watchdog, ProviderChanger providerChanger,
+                 ConversationControls controls) {
         this.system = system;
         this.watchdog = watchdog;
         this.providerChanger = providerChanger;
+        this.controls = controls;
     }
 
 
@@ -67,6 +78,69 @@ public final class Chats {
         if (reply == null) throw new IllegalStateException("no reply from " + chat.strip());
         if (reply.startsWith("error:")) throw new IllegalStateException(reply);
         return reply;
+    }
+
+    /**
+     * Sends a prompt to one of {@code chat}'s workers and waits for its reply
+     * ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
+     *
+     * @param worker the worker: a bare id, {@code chat-<id>} or a full name in {@code chat}'s project
+     * @return the reply
+     * @throws IllegalStateException when the worker is not {@code chat}'s, is not there, or gave no reply
+     */
+    public String askWorker(String chat, String worker, String prompt, String waiter) {
+        return ask(workerOf(chat, worker), prompt, waiter);
+    }
+
+    /**
+     * Makes a conversation in {@code chat}'s project with {@code chat} as its superior, as {@code create_chat} does.
+     *
+     * @param provider the provider as {@code list_providers} prints it; blank for {@code create_chat}'s default
+     * @param model    one of the provider's models; blank for its default
+     * @return the new conversation's full name
+     * @throws IllegalStateException with {@code create_chat}'s reason when nothing was made
+     */
+    public String addWorker(String chat, String provider, String model) {
+        String[] me = conversation(chat);
+        if (controls == null) throw new IllegalStateException("workers cannot be made here");
+        com.scivicslab.chatui.agent.CreateChatTool.Created made = com.scivicslab.chatui.agent.CreateChatTool.made(
+                system, controls, me[0], me[1], provider, model, "", null);
+        if (made.chatName() == null) throw new IllegalStateException(made.message());
+        return made.chatName();
+    }
+
+    /**
+     * Deletes one of {@code chat}'s workers, with {@code delete_chat}'s refusals.
+     *
+     * @param worker the worker: a bare id, {@code chat-<id>} or a full name in {@code chat}'s project
+     * @throws IllegalStateException when the worker is not {@code chat}'s, or {@code delete_chat} refused
+     */
+    public String removeWorker(String chat, String worker) {
+        String name = workerOf(chat, worker);
+        String[] me = conversation(chat);
+        String answer = com.scivicslab.chatui.agent.DeleteChatTool.delete(controls, me[0], chat.strip(), name);
+        if (!answer.startsWith("ok:")) throw new IllegalStateException(answer);
+        return answer;
+    }
+
+    /** @return the worker's full name, once it is known to have {@code chat} as its superior */
+    private String workerOf(String chat, String worker) {
+        String[] me = conversation(chat);
+        require(worker, "worker");
+        String name = ChatUiActorSystem.resolveChatName(me[0], worker.strip());
+        String[] it = ChatUiActorSystem.splitConversationSquadId(name);
+        if (controls == null || it == null || !it[0].equals(me[0]) || !me[1].equals(controls.superiorOf(it[0], it[1]))) {
+            throw new IllegalStateException("refused — " + name + " is not a worker of " + chat.strip());
+        }
+        return name;
+    }
+
+    /** @return {@code [project, bare id]} of a conversation's full name */
+    private static String[] conversation(String chat) {
+        require(chat, "chat");
+        String[] parts = ChatUiActorSystem.splitConversationSquadId(chat.strip());
+        if (parts == null) throw new IllegalArgumentException("not a conversation's full name: " + chat.strip());
+        return parts;
     }
 
     /**
