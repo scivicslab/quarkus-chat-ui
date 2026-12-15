@@ -76,7 +76,7 @@ class PromptListRepositoryTest {
 
         store.resetSession("project1/chat-01");
         assertEquals(1, store.deleteSession(session), "the old session is deleted");
-        store.shutdown();
+        store.close();
 
         try (Stream<Path> files = Files.list(dir)) {
             List<String> dbs = files.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".mv.db")).toList();
