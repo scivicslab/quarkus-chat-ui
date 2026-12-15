@@ -3,7 +3,7 @@ package com.scivicslab.chatui.promptlist;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.scivicslab.chatui.core.actor.WorkflowRow;
+import com.scivicslab.chatui.core.actor.WorkflowStep;
 import io.quarkus.agroal.DataSource;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -19,9 +19,9 @@ import java.util.Optional;
 
 /**
  * Named prompt lists of the Workflow tab, saved per project in the instance's one H2 file through the datasource
- * {@code iolog} (OneH2PerPortAndPromptListSaveLoad_261215_oo01). The column {@code prompts} holds the rows as JSON
- * (WorkflowRowsWithActionsAndSuccessTarget_261215_oo01); a list saved before rows had actions holds strings, which are
- * read as rows that send them. Each call takes a connection of its own from the pool,
+ * {@code iolog} (OneH2PerPortAndPromptListSaveLoad_261215_oo01). The column {@code prompts} holds the steps as JSON
+ * (WorkflowRowsWithActionsAndSuccessTarget_261215_oo01); a list saved before steps had actions holds strings, which are
+ * read as steps that send them. Each call takes a connection of its own from the pool,
  * and a save is one {@code MERGE}, so concurrent callers need nothing more from this class.
  */
 @ApplicationScoped
@@ -35,7 +35,7 @@ public class PromptListRepository {
      * One saved list in the listing.
      *
      * @param name      the list's name
-     * @param count     how many rows it has
+     * @param count     how many steps it has
      * @param updatedAt when it was last saved, in milliseconds since the epoch
      */
     public record Entry(String name, int count, long updatedAt) {
@@ -71,8 +71,8 @@ public class PromptListRepository {
         }
     }
 
-    /** @return the rows of the list, or empty when the project has no list of that name */
-    public Optional<List<WorkflowRow>> read(String project, String name) {
+    /** @return the steps of the list, or empty when the project has no list of that name */
+    public Optional<List<WorkflowStep>> read(String project, String name) {
         try (Connection c = dataSource.getConnection();
              PreparedStatement p = c.prepareStatement(
                      "SELECT prompts FROM prompt_list WHERE project = ? AND name = ?")) {
@@ -81,7 +81,7 @@ public class PromptListRepository {
             try (ResultSet r = p.executeQuery()) {
                 if (!r.next()) return Optional.empty();
                 List<Object> items = JSON.readValue(r.getString(1), ITEMS);
-                List<WorkflowRow> rows = new ArrayList<>();
+                List<WorkflowStep> rows = new ArrayList<>();
                 for (int i = 0; i < items.size(); i++) rows.add(PromptListYaml.rowOf(items.get(i), i + 1));
                 return Optional.of(rows);
             }
@@ -90,14 +90,14 @@ public class PromptListRepository {
         }
     }
 
-    /** Saves the rows under the name, replacing a list of the same name in the project. */
-    public void save(String project, String name, List<WorkflowRow> rows) {
+    /** Saves the steps under the name, replacing a list of the same name in the project. */
+    public void save(String project, String name, List<WorkflowStep> rows) {
         try (Connection c = dataSource.getConnection();
              PreparedStatement p = c.prepareStatement("MERGE INTO prompt_list (project, name, prompts, prompt_count, "
                      + "updated_at) KEY (project, name) VALUES (?, ?, ?, ?, ?)")) {
             p.setString(1, project);
             p.setString(2, name);
-            p.setString(3, JSON.writeValueAsString(rows.stream().map(WorkflowRow::toMap).toList()));
+            p.setString(3, JSON.writeValueAsString(rows.stream().map(WorkflowStep::toMap).toList()));
             p.setInt(4, rows.size());
             p.setLong(5, System.currentTimeMillis());
             p.executeUpdate();

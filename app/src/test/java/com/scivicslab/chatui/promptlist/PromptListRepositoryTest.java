@@ -1,6 +1,6 @@
 package com.scivicslab.chatui.promptlist;
 
-import com.scivicslab.chatui.core.actor.WorkflowRow;
+import com.scivicslab.chatui.core.actor.WorkflowStep;
 import com.scivicslab.chatui.core.iolog.IoLogDbUrl;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.suggestprompt.H2SuggestRepository;
@@ -35,15 +35,15 @@ class PromptListRepositoryTest {
         return ds;
     }
 
-    private static List<WorkflowRow> sends(String... prompts) {
-        return java.util.Arrays.stream(prompts).map(WorkflowRow::send).toList();
+    private static List<WorkflowStep> sends(String... prompts) {
+        return java.util.Arrays.stream(prompts).map(WorkflowStep::send).toList();
     }
 
     @Test
     void savedListsAreListedReadReplacedAndDeletedPerProject() {
         PromptListRepository repo = new PromptListRepository(dataSource(dir.resolve("iolog").toString(), 28098));
-        List<WorkflowRow> plan = List.of(new WorkflowRow("addWorker", "w1", "", "", "", ""),
-                new WorkflowRow("sendTo", "w1", "", "", "計画を立てて", "end"));
+        List<WorkflowStep> plan = List.of(new WorkflowStep("addWorker", "w1", "", "", "", ""),
+                new WorkflowStep("sendTo", "w1", "", "", "計画を立てて", "end"));
         repo.save("project1", "plan", plan);
         repo.save("project1", "review", sends("見直して"));
         repo.save("project2", "plan", sends("other project"));

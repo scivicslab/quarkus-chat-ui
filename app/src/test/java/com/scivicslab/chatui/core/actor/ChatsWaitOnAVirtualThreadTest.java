@@ -156,7 +156,7 @@ class ChatsWaitOnAVirtualThreadTest {
 
     @Test
     void chatsAskAndAskAllAreMarkedSoTheyWaitOnAVirtualThread() throws Exception {
-        for (String name : new String[] {"ask", "askAll", "askWorker", "addWorker", "removeWorker"}) {
+        for (String name : new String[] {"ask", "askAll"}) {
             Action a = ChatsIIAR.class.getMethod(name, String.class).getAnnotation(Action.class);
             assertEquals(name, a.value());
             assertTrue(a.orchestrates(), "chats." + name + " waits for a whole turn; without orchestrates = true it holds a pool real thread");

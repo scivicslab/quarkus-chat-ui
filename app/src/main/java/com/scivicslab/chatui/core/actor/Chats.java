@@ -11,7 +11,7 @@ import com.scivicslab.turingworkflow.workflow.IIActorSystem;
  * conversation is named in full ({@code project1/chat-02}). Holds nothing that changes, so every job uses the one
  * instance, registered as the actor {@code chats}; what a job needs to keep (a reply) it keeps in its own state.
  */
-public final class Chats {
+public final class Chats implements WorkflowActionDispatcher.Conversations {
 
     /**
      * Long: the conversation runs a whole turn
@@ -70,6 +70,7 @@ public final class Chats {
      * @return the reply
      * @throws IllegalStateException when the conversation is not there, or gave no reply
      */
+    @Override
     public String ask(String chat, String prompt, String waiter) {
         require(chat, "chat");
         require(prompt, "prompt");
@@ -88,6 +89,7 @@ public final class Chats {
      * @return the reply
      * @throws IllegalStateException when the worker is not {@code chat}'s, is not there, or gave no reply
      */
+    @Override
     public String askWorker(String chat, String worker, String prompt, String waiter) {
         return ask(workerOf(chat, worker), prompt, waiter);
     }
@@ -100,6 +102,7 @@ public final class Chats {
      * @return the new conversation's full name
      * @throws IllegalStateException with {@code create_chat}'s reason when nothing was made
      */
+    @Override
     public String addWorker(String chat, String provider, String model) {
         String[] me = conversation(chat);
         if (controls == null) throw new IllegalStateException("workers cannot be made here");
@@ -115,6 +118,7 @@ public final class Chats {
      * @param worker the worker: a bare id, {@code chat-<id>} or a full name in {@code chat}'s project
      * @throws IllegalStateException when the worker is not {@code chat}'s, or {@code delete_chat} refused
      */
+    @Override
     public String removeWorker(String chat, String worker) {
         String name = workerOf(chat, worker);
         String[] me = conversation(chat);

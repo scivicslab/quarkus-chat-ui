@@ -571,12 +571,12 @@ public class ChatResource {
     }
 
     /**
-     * Runs the rows lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
+     * Runs the steps lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @param body {@code {"rows": [{actions: [{action, worker, provider, model, prompt}, ...], next}, ...]}}, in order
-     * @return {@code {"running": true, "current": "1"}}; 404 when the conversation does not
-     *         exist, 400 when a row cannot run, 409 when an earlier list is still running
+     * @param body {@code {"steps": [{actions: [{action, worker, provider, model, prompt}, ...], next}, ...]}}, in order
+     * @return {@code {"running": true, "current": "0"}}; 404 when the conversation does not
+     *         exist, 400 when a step cannot run, 409 when an earlier list is still running
      */
     @POST
     @Path("/{projectId}/chats/{chatId}/workflow/run")
@@ -587,14 +587,14 @@ public class ChatResource {
         if (!actorSystem.hasChat(projectId, chatId)) {
             return Response.status(404).entity(Map.of("type", "error", "message", "no such conversation")).build();
         }
-        Object raw = body == null ? null : body.get("rows");
+        Object raw = body == null ? null : body.get("steps");
         if (!(raw instanceof List<?> list) || list.stream().anyMatch(r -> !(r instanceof Map<?, ?>))) {
-            return Response.status(400).entity(Map.of("type", "error", "message", "rows must be a list of objects")).build();
+            return Response.status(400).entity(Map.of("type", "error", "message", "steps must be a list of objects")).build();
         }
-        List<com.scivicslab.chatui.core.actor.WorkflowRow> rows = list.stream()
-                .map(r -> com.scivicslab.chatui.core.actor.WorkflowRow.fromMap((Map<?, ?>) r)).toList();
+        List<com.scivicslab.chatui.core.actor.WorkflowStep> steps = list.stream()
+                .map(r -> com.scivicslab.chatui.core.actor.WorkflowStep.fromMap((Map<?, ?>) r)).toList();
         try {
-            String current = actorSystem.startConversationWorkflow(projectId, chatId, rows);
+            String current = actorSystem.startConversationWorkflow(projectId, chatId, steps);
             return Response.ok(Map.of("running", true, "current", current)).build();
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();
@@ -606,8 +606,8 @@ public class ChatResource {
     /**
      * Where the conversation's latest Workflow run is.
      *
-     * @return {@code {"running": bool, "current": "...", "outcome": "..."}}: current is the row number the run is in,
-     *         {@code end}, or empty (with running false) when nothing has run since start-up
+     * @return {@code {"running": bool, "current": "...", "outcome": "..."}}: current is the step number the run is in ({@code 0}
+     *         before the first), {@code end}, or empty (with running false) when nothing has run since start-up
      */
     @GET
     @Path("/{projectId}/chats/{chatId}/workflow/status")

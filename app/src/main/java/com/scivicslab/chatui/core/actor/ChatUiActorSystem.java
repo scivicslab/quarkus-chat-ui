@@ -396,10 +396,6 @@ public class ChatUiActorSystem implements ConversationControls {
                 new Chats(actorSystem, callWatchdogRef, this::changeProviderForPlan, this), actorSystem);
         adopt(HOUSEKEEPER, chatsActor);
         actorSystem.addIIActor(chatsActor);
-        // Runs the prompts lined up in a conversation's right-pane Workflow (ConversationWorkflowPanel_261215_oo01).
-        conversationWorkflowRef = housekeeperRef.createChild(CONVERSATION_WORKFLOWS, new ConversationWorkflow(actorSystem));
-        ActorRef<ConversationWorkflow> workflowsSelf = conversationWorkflowRef;
-        workflowsSelf.tell(w -> w.setSelf(workflowsSelf));
         // What the plugin code of a job's workflow may do to the project's conversations
         // (TeamBuiltByProjectWorkflow_261108_oo01): a narrow desk, not this whole class. It has no workflow actions, so
         // no workflow calls it; the team builder a job makes with loader.createChild finds it by this name.
@@ -1739,6 +1735,11 @@ public class ChatUiActorSystem implements ConversationControls {
                             Long since = c.runningSinceDirect();
                             return new Timekeeper.TargetState(true, since != null, since == null ? 0 : since);
                         }));
+
+        // The right-pane Workflow's interpreter and the dispatcher that carries out its actions, both children of this
+        // conversation, so each conversation runs its own and they go with it (ConversationWorkflowPanel_261215_oo01).
+        ConversationWorkflow.attach(actorSystem, qualifiedName,
+                new Chats(actorSystem, callWatchdogRef, this::changeProviderForPlan, this));
 
         // Suggest prompt's work frame — a sibling of the timekeeper, which is its clock
         // (SuggestPromptGuidedByWorkFrame_261128_oo01). Absent where there is no repository.
@@ -3128,50 +3129,27 @@ public class ChatUiActorSystem implements ConversationControls {
         return actorSystem.getActor(chatActorName(projectId, chatId) + ".sse");
     }
 
-    /** The actor that runs the prompts lined up in a conversation's right-pane Workflow. */
-    public static final String CONVERSATION_WORKFLOWS = "conversation-workflows";
-
-    /** Runs the prompts lined up in a conversation's right-pane Workflow; made at start-up. */
-    private ActorRef<ConversationWorkflow> conversationWorkflowRef;
-
     /**
-     * Starts running {@code rows} in the conversation ({@code ConversationWorkflowPanel_261215_oo01},
+     * Starts running {@code steps} in the conversation's own {@code .workflowInterpreter}, whose actions its own
+     * {@code .workflowActionDispatcher} carries out ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @return the current state at the start
-     * @throws IllegalArgumentException when the conversation does not exist or a row cannot run
+     * @return the current state at the start: {@code 0} before the first step
+     * @throws IllegalArgumentException when the conversation does not exist or a step cannot run
      * @throws IllegalStateException    when the conversation is still running an earlier list
      */
-    public String startConversationWorkflow(String projectId, String chatId, List<WorkflowRow> rows) {
+    public String startConversationWorkflow(String projectId, String chatId, List<WorkflowStep> steps) {
         if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
         String chat = chatActorName(projectId, chatId);
-        return askWorkflows(w -> {
-            w.start(chat, rows);
-            return w.snapshot(chat).map(ConversationWorkflow.Snapshot::current).orElse("");
-        });
+        ConversationWorkflow.start(actorSystem, chat, steps);
+        return ConversationWorkflow.snapshot(actorSystem, chat).map(ConversationWorkflow.Snapshot::current).orElse("0");
     }
 
     /**
-     * @return the latest Workflow run in the conversation since start-up, if any
+     * @return the latest Workflow run in the conversation since it was opened, if any
      */
     public Optional<ConversationWorkflow.Snapshot> conversationWorkflowRun(String projectId, String chatId) {
-        String chat = chatActorName(projectId, chatId);
-        return askWorkflows(w -> w.snapshot(chat));
-    }
-
-    /** Asks the Workflow actor, handing on what it refused with as the exception it threw. */
-    private <R> R askWorkflows(java.util.function.Function<ConversationWorkflow, R> question) {
-        try {
-            return conversationWorkflowRef.ask(question).get(10, TimeUnit.SECONDS);
-        } catch (java.util.concurrent.ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException r) throw r;
-            throw new IllegalStateException(String.valueOf(e.getCause()), e.getCause());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted", e);
-        } catch (java.util.concurrent.TimeoutException e) {
-            throw new IllegalStateException("the workflow actor did not answer", e);
-        }
+        return ConversationWorkflow.snapshot(actorSystem, chatActorName(projectId, chatId));
     }
 
     /**
