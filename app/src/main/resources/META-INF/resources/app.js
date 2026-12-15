@@ -1090,6 +1090,9 @@
         eventSource = source;
         source.onopen = function () {
             if (connStatus) { connStatus.textContent = "connected"; connStatus.className = "connected"; }
+            // Read whether the conversation is busy now: a server that restarted while a turn ran starts idle and
+            // never sends a status saying so, which left the pane busy (Cancel enabled) with nothing running.
+            refreshBusyStatus();
         };
         source.onerror = function () {
             if (connStatus) { connStatus.textContent = "disconnected"; connStatus.className = "disconnected"; }
