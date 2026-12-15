@@ -1,6 +1,7 @@
 package com.scivicslab.chatui.core.actor;
 
 import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.pojoactor.core.AttributeKey;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 import org.yaml.snakeyaml.DumperOptions;
@@ -9,35 +10,35 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Runs the rows a person lined up in a conversation's right-pane Workflow
+ * Runs the steps a person lined up in a conversation's right-pane Workflow
  * ({@code ConversationWorkflowPanel_261215_oo01}, {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
  *
- * <p>Each row is a state whose step runs one or more actions of {@code chats} in order: {@code send} puts a prompt
- * into the conversation's own prompt queue, the same way {@code ask_chat} does, and waits for the reply of that turn;
- * {@code sendTo} does the same with one of its workers; {@code addWorker} and {@code removeWorker} make and delete a
- * worker. A row whose actions all succeed goes to the row it names (the next one by default); when one fails, by an
- * error or by no reply in time, the rest are not run and the run goes to the next row.</p>
+ * <p>Each conversation has two children for it, made with the conversation and removed with it ({@link #attach}):</p>
+ * <ul>
+ *   <li>{@code <conversation>.workflowInterpreter}, a {@link PlanRunner}, which only moves the workflow from state to
+ *       state. State {@code n} is step {@code n}, so its own current state is the step it is in.</li>
+ *   <li>{@code <conversation>.workflowActionDispatcher}, a {@link WorkflowActionDispatcher}, which does the actions:
+ *       {@code send} puts a prompt into the conversation's own prompt queue, the same way {@code ask_chat} does, and
+ *       waits for the reply of that turn; {@code sendTo} does the same with one of its workers; {@code addWorker} and
+ *       {@code removeWorker} make and delete a worker.</li>
+ * </ul>
  *
- * <p>The workflow runs on a {@link PlanRunner} that is a child of the conversation's own actor,
- * named {@code <conversation>.workflow}; it is made at the first run and reused after that. One
- * conversation runs one list at a time.</p>
- *
- * <p>A plain POJO meant to live in one actor: every method is called on that actor's thread. The
- * runner reports each step and the end of the run back to this actor with {@code tell}, so the
- * current state is only ever touched here, and a run's {@link #start future} completes after its last
- * move has been recorded.</p>
+ * <p>A step whose actions all succeed goes to the step it names (the next one by default); when one fails, by an error
+ * or by no reply in time, the rest are not run and the run goes to the next step. A conversation runs one list at a
+ * time. This class holds nothing: what a run is doing is the interpreter's own state.</p>
  */
 public final class ConversationWorkflow {
 
@@ -46,72 +47,72 @@ public final class ConversationWorkflow {
     /** The current state once the run has reached the end. */
     public static final String END = "end";
 
+    /** What the interpreter's actor name adds to the conversation's name. */
+    public static final String INTERPRETER_SUFFIX = ".workflowInterpreter";
+
+    private ConversationWorkflow() { }
+
     /**
      * What a run looks like at one moment.
      *
      * @param running whether it has not ended yet
-     * @param current the state the run is in: the number of the row (from 1) whose step runs from it, or
-     *                {@link #END}. A run that stopped before the end stays where it stopped.
+     * @param current the interpreter's current state: the number of the step (from 1) it is in, {@code 0} before the
+     *                first, or {@link #END}. A run that stopped before the end stays where it stopped.
      * @param outcome how it ended, empty while it runs
      */
     public record Snapshot(boolean running, String current, String outcome) { }
 
-    /** What the runner's name adds to the conversation's name. */
-    public static final String RUNNER_SUFFIX = ".workflow";
-
-    /** The step listener's line for a transition taken, e.g. {@code step 0 row-1 [0 -> 1] ok}: the group is the to-state. */
-    private static final Pattern TAKEN = Pattern.compile("^step \\d+ \\S+ \\[\\S+ -> (\\S+)\\] ok");
-
-    private final IIActorSystem system;
-    /** This object's own actor, which the runners report back to. */
-    private ActorRef<ConversationWorkflow> self;
-    /** The latest run of each conversation, by the conversation's full name. */
-    private final Map<String, Run> runs = new HashMap<>();
-
-    /** @param system where the conversations, {@code chats} and the runners are */
-    public ConversationWorkflow(IIActorSystem system) {
-        this.system = system;
+    /**
+     * Makes the conversation's {@code workflowInterpreter} and {@code workflowActionDispatcher} as children of its
+     * actor, so they are removed with it.
+     *
+     * @param chat          the conversation's full name, which is its actor's name
+     * @param conversations what the dispatcher does the actions with
+     */
+    public static void attach(IIActorSystem system, String chat, WorkflowActionDispatcher.Conversations conversations) {
+        ActorRef<?> parent = system.getActor(chat);
+        if (parent == null) throw new IllegalStateException("no actor for the conversation " + chat);
+        String interpreterName = chat + INTERPRETER_SUFFIX;
+        String dispatcherName = chat + WorkflowActionDispatcher.SUFFIX;
+        adopt(system, parent, new PlanRunnerIIAR(interpreterName, new PlanRunner(interpreterName, system), system));
+        adopt(system, parent, new WorkflowActionDispatcherIIAR(dispatcherName,
+                new WorkflowActionDispatcher(chat, dispatcherName, conversations), system));
     }
 
-    /** @param self the actor this object lives in */
-    public void setSelf(ActorRef<ConversationWorkflow> self) {
-        this.self = self;
-    }
-
-    /** @return the runner's actor name for {@code chat} */
-    public static String runnerName(String chat) {
-        return chat + RUNNER_SUFFIX;
+    /** Puts a ready-made actor under {@code parent}: its parent's name, its place in the parent's children, the registry. */
+    private static void adopt(IIActorSystem system, ActorRef<?> parent, IIActorRef<?> child) {
+        child.setParentName(parent.getName());
+        parent.getNamesOfChildren().add(child.getName());
+        system.addIIActor(child);
     }
 
     /**
-     * The workflow for {@code rows} ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}). Row {@code n} runs in
-     * state {@code n-1} as two steps: its actions, going to the state of the row it names on success, and then
-     * {@code carryOn}, going to state {@code n}, which the engine takes when an action failed. State {@code N} (the end
-     * of {@code N} rows) goes to {@code end} with {@code finish}.
+     * The workflow for {@code steps} ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}). It leaves state
+     * {@code 0} for step 1; step {@code n} runs from state {@code n} as two transitions: its actions, going to the state
+     * of the step it names on success, and then {@code carryOn}, going to the next step, which the engine takes when an
+     * action failed. After the last step comes {@code end}.
      *
-     * @param chat   the conversation's full name: where {@code send} goes, and whose workers the others touch
-     * @param waiter who waits for each reply: the runner's own name
-     * @param rows   the rows, already {@link WorkflowRow#check checked}
+     * @param dispatcher the conversation's {@code workflowActionDispatcher}, the interpreter's sibling
+     * @param steps      the steps, already {@link WorkflowStep#check checked}
      * @return the workflow as YAML; every value is quoted by the dumper, so a prompt arrives as typed
      */
-    public static String yaml(String chat, String waiter, List<WorkflowRow> rows) {
-        java.util.Set<String> names = WorkflowRow.workerNames(rows);
-        List<Map<String, Object>> steps = new ArrayList<>();
-        int size = rows.size();
+    public static String yaml(String dispatcher, List<WorkflowStep> steps) {
+        Set<String> names = WorkflowStep.workerNames(steps);
+        int size = steps.size();
+        List<Map<String, Object>> transitions = new ArrayList<>();
+        transitions.add(transition("0", "1", "start", List.of(own("carryOn"))));
         for (int n = 1; n <= size; n++) {
-            WorkflowRow row = rows.get(n - 1);
-            String from = String.valueOf(n - 1);
-            String to = String.valueOf(row.onSuccess(n, size) - 1);
+            WorkflowStep step = steps.get(n - 1);
+            String from = String.valueOf(n);
             List<Map<String, Object>> actions = new ArrayList<>();
-            for (WorkflowAction a : row.actions()) actions.addAll(actionsOf(a, chat, waiter, names));
-            steps.add(step(from, to, "row-" + n, actions));
-            steps.add(step(from, String.valueOf(n), "skip-" + n, List.of(own("carryOn"))));
+            for (WorkflowAction a : step.actions()) actions.addAll(actionsOf(a, dispatcher, names));
+            transitions.add(transition(from, state(step.onSuccess(n, size), size), "step-" + n, actions));
+            transitions.add(transition(from, state(n + 1, size), "skip-" + n, List.of(own("carryOn"))));
         }
-        steps.add(step(String.valueOf(size), "end", "finish", List.of(own("finish"))));
 
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("name", "conversation-workflow");
-        doc.put("steps", steps);
+        doc.put("steps", transitions);
         DumperOptions options = new DumperOptions();
         options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
         options.setDefaultScalarStyle(DumperOptions.ScalarStyle.DOUBLE_QUOTED);
@@ -119,41 +120,36 @@ public final class ConversationWorkflow {
         return new Yaml(options).dump(doc);
     }
 
-    /** The workflow actions of one row action; {@code addWorker} also keeps the new worker's full name under its name. */
-    private static List<Map<String, Object>> actionsOf(WorkflowAction row, String chat, String waiter, java.util.Set<String> names) {
+    /** @return the state of step {@code n}, or {@link #END} past the last */
+    private static String state(int n, int size) {
+        return n > size ? END : String.valueOf(n);
+    }
+
+    /** The workflow actions of one step action; {@code addWorker} also keeps the new worker's full name under its name. */
+    private static List<Map<String, Object>> actionsOf(WorkflowAction step, String dispatcher, Set<String> names) {
         Map<String, Object> args = new LinkedHashMap<>();
-        args.put("chat", chat);
-        String method;
-        switch (row.action()) {
-            case WorkflowAction.SEND -> {
-                method = "ask";
-                args.put("prompt", row.prompt());
-                args.put("waiter", waiter);
-            }
+        switch (step.action()) {
+            case WorkflowAction.SEND -> args.put("prompt", step.prompt());
             case WorkflowAction.SEND_TO -> {
-                method = "askWorker";
-                args.put("worker", workerArg(row.worker(), names));
-                args.put("prompt", row.prompt());
-                args.put("waiter", waiter);
+                args.put("worker", workerArg(step.worker(), names));
+                args.put("prompt", step.prompt());
             }
             case WorkflowAction.ADD_WORKER -> {
-                method = "addWorker";
-                args.put("provider", row.provider() == null ? "" : row.provider().strip());
-                args.put("model", row.model() == null ? "" : row.model().strip());
+                args.put("provider", step.provider() == null ? "" : step.provider().strip());
+                args.put("model", step.model() == null ? "" : step.model().strip());
             }
-            case WorkflowAction.REMOVE_WORKER -> {
-                method = "removeWorker";
-                args.put("worker", workerArg(row.worker(), names));
-            }
-            default -> throw new IllegalArgumentException("unknown action " + row.action());
+            case WorkflowAction.REMOVE_WORKER -> args.put("worker", workerArg(step.worker(), names));
+            default -> throw new IllegalArgumentException("unknown action " + step.action());
         }
         Map<String, Object> action = new LinkedHashMap<>();
-        action.put("actor", "chats");
-        action.put("method", method);
+        action.put("actor", "../" + dispatcher);
+        action.put("method", step.action());
         action.put("arguments", args);
-        if (!WorkflowAction.ADD_WORKER.equals(row.action())) return List.of(action);
+        // Direct: the call is made on the interpreter's mailbox virtual thread, which waits there for the dispatcher.
+        action.put("execution", "direct");
+        if (!WorkflowAction.ADD_WORKER.equals(step.action())) return List.of(action);
         Map<String, Object> keep = new LinkedHashMap<>();
-        keep.put("path", workerKey(row.worker().strip()));
+        keep.put("path", workerKey(step.worker().strip()));
         keep.put("value", "jexl:result");
         Map<String, Object> put = new LinkedHashMap<>();
         put.put("actor", "this");
@@ -163,26 +159,26 @@ public final class ConversationWorkflow {
         return List.of(action, put);
     }
 
-    /** A worker an {@code addWorker} row named is read from the runner's state; anything else is a conversation's id. */
-    private static String workerArg(String worker, java.util.Set<String> names) {
+    /** A worker an {@code addWorker} action named is read from the interpreter's state; anything else is a conversation's id. */
+    private static String workerArg(String worker, Set<String> names) {
         String w = worker.strip();
         return names.contains(w) ? "jexl:state.getString(\"" + workerKey(w) + "\")" : w;
     }
 
-    /** @return where the runner's state keeps the full name of the worker an {@code addWorker} row named */
+    /** @return where the interpreter's state keeps the full name of the worker an {@code addWorker} action named */
     static String workerKey(String name) {
         return "worker_" + name;
     }
 
-    private static Map<String, Object> step(String from, String to, String label, List<Map<String, Object>> actions) {
-        Map<String, Object> step = new LinkedHashMap<>();
-        step.put("states", List.of(from, to));
-        step.put("label", label);
-        step.put("actions", actions);
-        return step;
+    private static Map<String, Object> transition(String from, String to, String label, List<Map<String, Object>> actions) {
+        Map<String, Object> t = new LinkedHashMap<>();
+        t.put("states", List.of(from, to));
+        t.put("label", label);
+        t.put("actions", actions);
+        return t;
     }
 
-    /** An action on the runner itself; direct, because the run itself occupies the runner's mailbox. */
+    /** A step of the interpreter itself; direct, because the run itself occupies the interpreter's mailbox. */
     private static Map<String, Object> own(String method) {
         Map<String, Object> action = new LinkedHashMap<>();
         action.put("actor", "this");
@@ -193,116 +189,87 @@ public final class ConversationWorkflow {
     }
 
     /**
-     * Starts running {@code rows} in {@code chat}.
-     *
-     * @param chat the conversation's full name; its actor becomes the runner's parent
-     * @param rows the rows, in order
-     * @return completed with the run's outcome once the run has ended and its current state is final
-     * @throws IllegalArgumentException naming the first row that cannot run
-     * @throws IllegalStateException    when the conversation is still running an earlier list
+     * The latest run of a conversation's interpreter, kept on the interpreter's actor: the future its mailbox completes
+     * with the run's outcome once the run is over.
      */
-    public CompletableFuture<String> start(String chat, List<WorkflowRow> rows) {
-        WorkflowRow.check(rows);
-        Run previous = runs.get(chat);
-        if (previous != null && previous.isRunning()) {
+    private record Run(CompletableFuture<String> outcome) { }
+
+    private static final AttributeKey<Run> RUN = AttributeKey.of("conversationWorkflowRun", Run.class);
+
+    /**
+     * Starts running {@code steps} in the conversation's {@code workflowInterpreter}, as one message of its mailbox.
+     *
+     * @param chat  the conversation's full name
+     * @param steps the steps, in order
+     * @return completed with the run's outcome once the run has ended and its current state is final
+     * @throws IllegalArgumentException naming the first step that cannot run
+     * @throws IllegalStateException    when the conversation has no interpreter, or is still running an earlier list
+     */
+    public static CompletableFuture<String> start(IIActorSystem system, String chat, List<WorkflowStep> steps) {
+        WorkflowStep.check(steps);
+        PlanRunnerIIAR interpreter = interpreterOf(system, chat)
+                .orElseThrow(() -> new IllegalStateException("no workflow interpreter for " + chat));
+        String yaml = yaml(chat + WorkflowActionDispatcher.SUFFIX, steps);
+        // Refused at once rather than queued behind a run that still occupies the mailbox.
+        Run before = interpreter.getAttribute(RUN);
+        if (before != null && !before.outcome().isDone()) {
             throw new IllegalStateException("a workflow is already running in " + chat);
         }
-        Run run = new Run(rows.size());
-        runs.put(chat, run);
-        PlanRunnerIIAR runnerRef = runnerOf(chat);
-        go(self, runnerRef, run, yaml(chat, runnerRef.getName(), rows));
-        return run.done;
+        String name = interpreter.getName();
+        CompletableFuture<String> outcome = interpreter.ask(i -> run(name, (PlanRunner) i, yaml));
+        interpreter.putAttribute(RUN, new Run(outcome));
+        return outcome;
     }
 
-    /** @return the latest run in {@code chat} since start-up, if any */
-    public Optional<Snapshot> snapshot(String chat) {
-        Run run = runs.get(chat);
-        if (run == null) return Optional.empty();
-        return Optional.of(new Snapshot(run.isRunning(), run.current, run.isRunning() ? "" : run.done.getNow("")));
-    }
-
-    /** The conversation's runner, made under the conversation's actor at the first run. */
-    private PlanRunnerIIAR runnerOf(String chat) {
-        String name = runnerName(chat);
-        IIActorRef<?> existing = system.getIIActor(name);
-        if (existing instanceof PlanRunnerIIAR runner) return runner;
-
-        PlanRunner runner = new PlanRunner(name, system);
-        PlanRunnerIIAR runnerRef = new PlanRunnerIIAR(name, runner, system);
-        runnerRef.setParentName(chat);
-        ActorRef<?> parent = system.getActor(chat);
-        if (parent == null) parent = system.getIIActor(chat);
-        if (parent != null) parent.getNamesOfChildren().add(name);
-        system.addIIActor(runnerRef);
-        return runnerRef;
+    /** Puts the interpreter back at state {@code 0}, loads the workflow and runs it to the end, in its mailbox. */
+    private static String run(String name, PlanRunner runner, String yaml) {
+        try {
+            runner.reset();
+            runner.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+            var result = runner.runUntilEnd();
+            return result.isSuccess()
+                    ? (runner.lastResult() != null ? runner.lastResult() : "(workflow finished)")
+                    : "(workflow did not finish: " + result.getResult() + ")";
+        } catch (Throwable t) {
+            LOG.log(Level.WARNING, "workflow " + name + " failed", t);
+            return "(workflow failed: " + t + ")";
+        }
     }
 
     /**
-     * Loads the workflow into the runner and runs it, as one message to the runner (as a project's
-     * job does). Each step and the end are told back to {@code workflow}.
+     * @return the latest run in the conversation since it was opened; empty before the first. Whether it runs is read
+     *         first, so a run that is over shows the state it ended in.
      */
-    private static void go(ActorRef<ConversationWorkflow> workflow, PlanRunnerIIAR runnerRef, Run run, String yaml) {
-        runnerRef.tell(interp -> {
-            PlanRunner runner = (PlanRunner) interp;
-            // The runner's own waiter; the run's future is completed by this actor in ended(), after the last status.
-            runner.setDone(new CompletableFuture<>());
-            runner.setStepListener(line -> workflow.tell(w -> w.stepped(run, line)));
-            String outcome;
-            try {
-                runner.clearStop();
-                runner.reset();
-                runner.readYaml(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
-                workflow.tell(w -> w.began(run));
-                var result = runner.runUntilEnd();
-                outcome = result.isSuccess()
-                        ? (runner.lastResult() != null ? runner.lastResult() : "(workflow finished)")
-                        : "(workflow did not finish: " + result.getResult() + ")";
-            } catch (Throwable t) {
-                LOG.log(Level.WARNING, "workflow " + runnerRef.getName() + " failed", t);
-                outcome = "(workflow failed: " + t + ")";
-            } finally {
-                runner.setStepListener(null);
-            }
-            String ended = outcome;
-            workflow.tell(w -> w.ended(run, ended));
+    public static Optional<Snapshot> snapshot(IIActorSystem system, String chat) {
+        return interpreterOf(system, chat).flatMap(interpreter -> {
+            Run run = interpreter.getAttribute(RUN);
+            if (run == null) return Optional.empty();
+            boolean running = !run.outcome().isDone();
+            String current = now(interpreter, PlanRunner::getCurrentState);
+            return Optional.of(new Snapshot(running, current, running ? "" : run.outcome().getNow("")));
         });
     }
 
-    void began(Run run) {
-        if (run.isRunning() && run.current.isEmpty()) run.current = "1";
+    private static Optional<PlanRunnerIIAR> interpreterOf(IIActorSystem system, String chat) {
+        IIActorRef<?> ref = system.getIIActor(chat + INTERPRETER_SUFFIX);
+        return ref instanceof PlanRunnerIIAR interpreter ? Optional.of(interpreter) : Optional.empty();
     }
 
-    /** Follows one line of the runner's step listener: a transition taken moves the current state to its to-state. */
-    void stepped(Run run, String line) {
-        Matcher m = TAKEN.matcher(line);
-        if (m.find()) run.current = run.rowOf(m.group(1));
-    }
-
-    /** Ends the run; the current state stays where the run was. */
-    void ended(Run run, String outcome) {
-        run.done.complete(outcome);
-    }
-
-    /** One run of a list of rows; touched only on the owning actor's thread. */
-    static final class Run {
-        final int size;
-        /** The current state as {@link Snapshot#current}; empty until the run has begun. */
-        String current = "";
-        final CompletableFuture<String> done = new CompletableFuture<>();
-
-        Run(int size) {
-            this.size = size;
-        }
-
-        /** State {@code k} is row {@code k+1}'s; state {@code size}, past the last row, only leads to the end. */
-        String rowOf(String state) {
-            if (END.equals(state)) return END;
-            int k = Integer.parseInt(state);
-            return k >= size ? END : String.valueOf(k + 1);
-        }
-
-        boolean isRunning() {
-            return !done.isDone();
+    /**
+     * Asks the interpreter at once, outside its mailbox, which a run occupies; only for what the interpreter keeps safe
+     * to read from another thread (its current state).
+     */
+    private static <R> R now(PlanRunnerIIAR interpreter, java.util.function.Function<PlanRunner, R> question) {
+        try {
+            return interpreter.askNow(i -> question.apply((PlanRunner) i)).get(10, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            throw new IllegalStateException(String.valueOf(e.getCause()), e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted", e);
+        } catch (TimeoutException e) {
+            throw new IllegalStateException(interpreter.getName() + " did not answer", e);
         }
     }
 }

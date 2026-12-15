@@ -7,8 +7,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * One action of a Workflow row ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}): what to do, with its
- * arguments. A row runs its actions in order, as one step of a Turing workflow.
+ * One action of a Workflow step ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}): what to do, with its
+ * arguments. A step runs its actions in order, as one state of a Turing workflow.
  *
  * @param action   {@link #SEND}, {@link #SEND_TO}, {@link #ADD_WORKER} or {@link #REMOVE_WORKER}
  * @param worker   for {@code addWorker} the name the later actions call the new worker by; for {@code sendTo} and

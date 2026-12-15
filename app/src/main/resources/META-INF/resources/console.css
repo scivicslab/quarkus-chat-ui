@@ -990,22 +990,23 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 
 /* ── Workflow tab (ConversationWorkflowPanel_261215_oo01) ─────────── */
 #cwf-status { color: var(--text-secondary, #8a8a8a); white-space: nowrap; }
-#cwf-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
+#cwf-steps { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
 .cwf-store { flex-wrap: wrap; gap: 6px; }
 .cwf-store input[type=text] { width: 10em; }
 .cwf-store input[type=text], .cwf-store select { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
-.cwf-row { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 10px; }
-.cwf-row .cwf-no { width: 2em; text-align: right; color: var(--text-secondary, #8a8a8a); font-size: 12px; padding-top: 5px; }
-.cwf-row .cwf-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.cwf-row .cwf-actions { display: flex; gap: 6px; align-items: center; }
-.cwf-row .cwf-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.cwf-row .cwf-field { flex: 1 1 8em; min-width: 6em; }
-.cwf-row select, .cwf-row input[type=text] { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
-.cwf-row textarea { flex: 1 1 auto; min-height: 3.5em; resize: vertical; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
-.cwf-row button { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
-.cwf-row button:disabled, #cwf-run:disabled { opacity: 0.5; cursor: default; }
-.cwf-row .cwf-act { display: flex; flex-direction: column; gap: 4px; padding-left: 6px; border-left: 2px solid var(--border-color, #444); }
-.cwf-row.cwf-current .cwf-no, .cwf-end.cwf-current { color: #e0b050; font-weight: bold; }
-.cwf-row.cwf-current .cwf-act { border-left-color: #e0b050; }
+.cwf-step { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 10px; }
+.cwf-step .cwf-no { width: 2em; text-align: right; color: var(--text-secondary, #8a8a8a); font-size: 12px; padding-top: 5px; }
+.cwf-step .cwf-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cwf-step .cwf-actions { display: flex; gap: 6px; align-items: center; }
+.cwf-step .cwf-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.cwf-step .cwf-field { flex: 1 1 8em; min-width: 6em; }
+.cwf-step select, .cwf-step input[type=text] { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
+.cwf-step textarea { flex: 1 1 auto; min-height: 3.5em; resize: vertical; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
+.cwf-step button { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
+.cwf-step button:disabled, #cwf-run:disabled { opacity: 0.5; cursor: default; }
+.cwf-step .cwf-act { display: flex; flex-direction: column; gap: 4px; padding-left: 6px; border-left: 2px solid var(--border-color, #444); }
+.cwf-step .cwf-step-foot { padding-top: 2px; border-top: 1px dashed var(--border-color, #444); }
+.cwf-step.cwf-current .cwf-no, .cwf-end.cwf-current { color: #e0b050; font-weight: bold; }
+.cwf-step.cwf-current .cwf-act { border-left-color: #e0b050; }
 .cwf-end { font-size: 12px; color: var(--text-secondary, #8a8a8a); margin: 0 0 10px; padding-left: 0.4em; }
-.cwf-row .cwf-no { width: 3em; }
+.cwf-step .cwf-no { width: 3em; }

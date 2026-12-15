@@ -1,0 +1,56 @@
+package com.scivicslab.chatui.core.actor;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Which steps can run ({@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}), and the reason for one that cannot. */
+class WorkflowStepTest {
+
+    private static void refused(String reason, WorkflowStep... steps) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> WorkflowStep.check(List.of(steps)));
+        System.out.println(e.getMessage());
+        assertTrue(e.getMessage().contains(reason), e.getMessage());
+    }
+
+    @Test
+    void stepsThatCanRun() {
+        assertDoesNotThrow(() -> WorkflowStep.check(List.of(
+                new WorkflowStep("addWorker", "w1", "", "", "", ""),
+                new WorkflowStep("sendTo", "w1", "", "", "hi", "3"),
+                new WorkflowStep("sendTo", "52", "", "", "hi", ""),
+                new WorkflowStep("sendTo", "chat-52", "", "", "hi", "end"),
+                new WorkflowStep("removeWorker", "project1/chat-52", "", "", "", "1"),
+                WorkflowStep.send("hello"))));
+    }
+
+    @Test
+    void stepsThatCannotRunSayWhich() {
+        refused("no step", new WorkflowStep[0]);
+        refused("step 1: unknown action 'shout'", new WorkflowStep("shout", "", "", "", "x", ""));
+        refused("step 2: the prompt is empty", WorkflowStep.send("a"), WorkflowStep.send(" "));
+        refused("step 1: the prompt is empty", new WorkflowStep("sendTo", "52", "", "", "", ""));
+        refused("step 1: give the worker a name", new WorkflowStep("addWorker", "1w", "", "", "", ""));
+        refused("step 1: name the worker", new WorkflowStep("removeWorker", "", "", "", "", ""));
+        refused("neither a name an addWorker action gives", new WorkflowStep("sendTo", "w 2", "", "", "x", ""));
+        refused("step 1: next step 3 is not between 1 and 2", new WorkflowStep("send", "", "", "", "x", "3"), WorkflowStep.send("b"));
+        refused("step 1: next is a step number", new WorkflowStep("send", "", "", "", "x", "later"));
+        refused("may not start with 'jexl:'", WorkflowStep.send("jexl:1+1"));
+        refused("may not start with 'jexl:'", new WorkflowStep("addWorker", "w1", "jexl:x", "", "", ""));
+        refused("step 1 has no action", new WorkflowStep(List.of(), ""));
+        refused("step 2, action 2: name the worker", WorkflowStep.send("a"),
+                new WorkflowStep(List.of(WorkflowAction.send("b"), new WorkflowAction("sendTo", "", "", "", "c")), ""));
+    }
+
+    @Test
+    void aWorkerAddedInOneStepCanBeNamedInAnother() {
+        assertDoesNotThrow(() -> WorkflowStep.check(List.of(
+                new WorkflowStep(List.of(new WorkflowAction("addWorker", "w1", "", "", ""),
+                        new WorkflowAction("sendTo", "w1", "", "", "hi")), ""),
+                new WorkflowStep("removeWorker", "w1", "", "", "", ""))));
+    }
+}
