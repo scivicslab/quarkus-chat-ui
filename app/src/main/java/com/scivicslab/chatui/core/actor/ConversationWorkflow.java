@@ -142,7 +142,9 @@ public final class ConversationWorkflow {
             default -> throw new IllegalArgumentException("unknown action " + step.action());
         }
         Map<String, Object> action = new LinkedHashMap<>();
-        action.put("actor", "../" + dispatcher);
+        // By its full name: the conversation's own actor, the parent of both, is a plain actor and not an IIActor,
+        // so a path relative to the interpreter ("../") does not reach it. The full name is unique to the conversation.
+        action.put("actor", dispatcher);
         action.put("method", step.action());
         action.put("arguments", args);
         // Direct: the call is made on the interpreter's mailbox virtual thread, which waits there for the dispatcher.

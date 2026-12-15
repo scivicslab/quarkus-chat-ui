@@ -1,6 +1,5 @@
 package com.scivicslab.chatui.core.actor;
 
-import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -90,16 +89,12 @@ class ConversationWorkflowRunTest {
         }
     }
 
-    /** Stands in for the conversation's own actor, the parent of both. */
-    static final class FakeSquadIIAR extends IIActorRef<Object> {
-        FakeSquadIIAR(String name, IIActorSystem s) { super(name, new Object(), s); }
-    }
-
     private final IIActorSystem system = new IIActorSystem("conversation-workflow-test");
 
     /** A conversation with its two workflow children, as chat-ui builds it. */
     private FakeConversations conversation(String chat) {
-        system.addIIActor(new FakeSquadIIAR(chat, system));
+        // The conversation's own actor is a plain actor, as in chat-ui (a ConversationSquad), not an IIActor.
+        system.actorOf(chat, new Object());
         FakeConversations conversations = new FakeConversations(system, chat);
         ConversationWorkflow.attach(system, chat, conversations);
         return conversations;
@@ -123,7 +118,7 @@ class ConversationWorkflowRunTest {
         FakeConversations c = conversation("p/chat-a");
         assertEquals("p/chat-a", system.getIIActor("p/chat-a.workflowInterpreter").getParentName());
         assertEquals("p/chat-a", system.getIIActor("p/chat-a.workflowActionDispatcher").getParentName());
-        assertTrue(system.getIIActor("p/chat-a").getNamesOfChildren()
+        assertTrue(system.getActor("p/chat-a").getNamesOfChildren()
                 .containsAll(List.of("p/chat-a.workflowInterpreter", "p/chat-a.workflowActionDispatcher")));
         assertTrue(ConversationWorkflow.snapshot(system, "p/chat-a").isEmpty());
 

@@ -12,11 +12,11 @@ import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
 /**
  * The workflow actions of a conversation's {@link WorkflowActionDispatcher}, the actor
- * {@code <conversation>.workflowActionDispatcher}. The conversation's {@code workflowInterpreter} reaches it as its
- * sibling:
+ * {@code <conversation>.workflowActionDispatcher}. The conversation's {@code workflowInterpreter} names it by its full
+ * name (the conversation's own actor is not an IIActor, so a {@code ../} path does not reach it):
  *
  * <pre>{@code
- * - actor: ../project1/chat-07.workflowActionDispatcher
+ * - actor: project1/chat-07.workflowActionDispatcher
  *   method: send
  *   arguments: {prompt: "Summarize the discussion."}
  *   execution: direct
@@ -36,7 +36,7 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      * Sends a prompt to the conversation itself and waits for its reply, which is the message.
      *
      * <pre>{@code
-     * - actor: ../project1/chat-07.workflowActionDispatcher
+     * - actor: project1/chat-07.workflowActionDispatcher
      *   method: send
      *   arguments: {prompt: "Summarize the discussion."}
      * }</pre>
@@ -55,7 +55,7 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      * <p>Fails when the worker does not have this conversation as its superior, is not there, or gave no reply.</p>
      *
      * <pre>{@code
-     * - actor: ../project1/chat-07.workflowActionDispatcher
+     * - actor: project1/chat-07.workflowActionDispatcher
      *   method: sendTo
      *   arguments: {worker: 'jexl:state.getString("worker_w1")', prompt: "Summarize."}
      * }</pre>
@@ -73,7 +73,7 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      * message is the new conversation's full name.
      *
      * <pre>{@code
-     * - actor: ../project1/chat-07.workflowActionDispatcher
+     * - actor: project1/chat-07.workflowActionDispatcher
      *   method: addWorker
      *   arguments: {provider: "", model: ""}
      * }</pre>
@@ -90,7 +90,7 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      * Deletes one of the conversation's workers, with {@code delete_chat}'s refusals.
      *
      * <pre>{@code
-     * - actor: ../project1/chat-07.workflowActionDispatcher
+     * - actor: project1/chat-07.workflowActionDispatcher
      *   method: removeWorker
      *   arguments: {worker: 'jexl:state.getString("worker_w1")'}
      * }</pre>

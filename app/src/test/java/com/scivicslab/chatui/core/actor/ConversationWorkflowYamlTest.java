@@ -72,7 +72,7 @@ class ConversationWorkflowYamlTest {
 
         // addWorker keeps the new worker's name under its name.
         List<Map<String, Object>> add = actions(t.get(1));
-        assertEquals("../" + DISPATCHER, add.get(0).get("actor"));
+        assertEquals(DISPATCHER, add.get(0).get("actor"));
         assertEquals("addWorker", add.get(0).get("method"));
         assertEquals(Map.of("provider", "openai-compat", "model", "gemma"), args(add.get(0)));
         assertEquals("this", add.get(1).get("actor"));
@@ -86,7 +86,7 @@ class ConversationWorkflowYamlTest {
 
         // send goes to the conversation itself, as typed: the dispatcher knows which conversation it serves.
         Map<String, Object> send = actions(t.get(5)).get(0);
-        assertEquals("../" + DISPATCHER, send.get("actor"));
+        assertEquals(DISPATCHER, send.get("actor"));
         assertEquals("send", send.get("method"));
         assertEquals(Map.of("prompt", "jexl-looking: 'quoted' #not a comment"), args(send));
 
