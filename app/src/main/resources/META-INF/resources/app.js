@@ -1041,6 +1041,7 @@
     // a human turns it on or advances the queue.
     function queuePrompt(text) {
         var payload = { text: text, hold: true, images: takePendingImages(), source: "screen", noThink: true };
+        var forChat = PROJECT_ID + "/" + CHAT_ID;
         fetch(apiUrl(chatUrl("/chat")), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1048,6 +1049,12 @@
         }).then(function (r) { return r.json(); })
           .then(function (result) {
               if (result && result.type === "error") { notify(result.message || "queue failed"); return; }
+              if (forChat !== PROJECT_ID + "/" + CHAT_ID) {
+                  // Another conversation is shown now: the queued text is no longer that conversation's draft.
+                  var kept = drafts[forChat];
+                  if (kept && kept.text.trim() === text) delete drafts[forChat];
+                  return;
+              }
               promptInput.value = "";
               if (queueArea) queueArea.dataset.forcedOpen = "1";
               refreshQueue();
@@ -1627,8 +1634,10 @@
     function switchChat(projectId, chatId) {
         if (projectId === PROJECT_ID && chatId === CHAT_ID) return;
         if (eventSource) { eventSource.close(); eventSource = null; }
+        keepDraft();
         PROJECT_ID = projectId;
         CHAT_ID = chatId;
+        restoreDraft();
         localStorage.setItem(PROJECT_ID_KEY, projectId);
         localStorage.setItem(CHAT_ID_KEY, chatId);
         chatArea.textContent = "";
@@ -1648,6 +1657,33 @@
         refreshQueue();
         refreshBusyStatus();
         connectSSE();
+    }
+
+    // ── The prompt being written, one per conversation ────────────────────────
+    // The input box at the bottom of the pane belongs to the conversation shown, like the pane above it: what was
+    // typed (and the images attached) for one conversation stays with it while another is shown, and comes back when
+    // it is shown again. Kept only while the page is open.
+    var drafts = {};   // "project/chat" -> {text, images}
+
+    function keepDraft() {
+        if (!promptInput) return;
+        var key = PROJECT_ID + "/" + CHAT_ID;
+        if (promptInput.value || pendingImages.length) {
+            drafts[key] = { text: promptInput.value, images: pendingImages };
+        } else {
+            delete drafts[key];
+        }
+    }
+
+    function restoreDraft() {
+        if (!promptInput) return;
+        var key = PROJECT_ID + "/" + CHAT_ID;
+        var draft = drafts[key];
+        delete drafts[key];
+        promptInput.value = draft ? draft.text : "";
+        pendingImages = draft ? draft.images : [];
+        renderPendingImages();
+        autoResize();
     }
 
     // Shows the existing "thinking…" activity label for the newly-active tab if it's busy —
