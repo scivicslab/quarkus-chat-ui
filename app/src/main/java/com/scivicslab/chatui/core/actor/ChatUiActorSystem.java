@@ -3138,17 +3138,16 @@ public class ChatUiActorSystem implements ConversationControls {
      * Starts running {@code rows} in the conversation ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @return each row's status at the start
+     * @return the current state at the start
      * @throws IllegalArgumentException when the conversation does not exist or a row cannot run
      * @throws IllegalStateException    when the conversation is still running an earlier list
      */
-    public List<ConversationWorkflow.Status> startConversationWorkflow(String projectId, String chatId,
-                                                                        List<WorkflowRow> rows) {
+    public String startConversationWorkflow(String projectId, String chatId, List<WorkflowRow> rows) {
         if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
         String chat = chatActorName(projectId, chatId);
         return askWorkflows(w -> {
             w.start(chat, rows);
-            return w.snapshot(chat).map(ConversationWorkflow.Snapshot::statuses).orElse(List.of());
+            return w.snapshot(chat).map(ConversationWorkflow.Snapshot::current).orElse("");
         });
     }
 

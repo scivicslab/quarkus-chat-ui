@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.promptlist;
 
+import com.scivicslab.chatui.core.actor.WorkflowAction;
 import com.scivicslab.chatui.core.actor.WorkflowRow;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,8 @@ class PromptListYamlTest {
                 new WorkflowRow("addWorker", "w1", "openai-compat:gemma", "", "", ""),
                 new WorkflowRow("sendTo", "w1", "", "", "Line one\nline two: with a colon\n  indented", "4"),
                 WorkflowRow.send("計画を立てて"),
-                new WorkflowRow("removeWorker", "w1", "", "", "", "end"));
+                new WorkflowRow("removeWorker", "w1", "", "", "", "end"),
+                new WorkflowRow(List.of(WorkflowAction.send("one"), new WorkflowAction("sendTo", "w1", "", "", "two")), "2"));
         String yaml = PromptListYaml.toYaml(rows);
         System.out.println(yaml);
         assertTrue(yaml.startsWith("rows:"), yaml);
@@ -32,6 +34,12 @@ class PromptListYamlTest {
     void aFileOfTheEarlierFormIsReadAsRowsThatSendItsPrompts() {
         assertEquals(List.of(WorkflowRow.send("a"), WorkflowRow.send("b c"), WorkflowRow.send("multi\nline\n")),
                 PromptListYaml.fromYaml("prompts:\n  - a\n  - \"b c\"\n  - |\n    multi\n    line\n"));
+    }
+
+    @Test
+    void aRowSavedWithItsActionInTheRowReadsAsARowOfThatAction() {
+        assertEquals(List.of(new WorkflowRow("sendTo", "w1", "", "", "hi", "end")),
+                PromptListYaml.fromYaml("rows:\n  - action: sendTo\n    worker: w1\n    prompt: hi\n    next: end\n"));
     }
 
     @Test

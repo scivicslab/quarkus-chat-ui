@@ -88,4 +88,17 @@ class ConversationWorkflowYamlTest {
         assertEquals("removeWorker", remove.get("method"));
         assertEquals(Map.of("chat", "p/chat-a", "worker", "52"), args(remove));
     }
+
+    @Test
+    void aRowOfSeveralActionsIsOneStepHoldingThemInOrder() {
+        List<Map<String, Object>> steps = steps(List.of(new WorkflowRow(List.of(
+                new WorkflowAction("addWorker", "w1", "", "", ""),
+                new WorkflowAction("sendTo", "w1", "", "", "hi"),
+                new WorkflowAction("removeWorker", "w1", "", "", "")), "")));
+        assertEquals(3, steps.size());
+        assertEquals(List.of("0", "1"), steps.get(0).get("states"));
+        assertEquals(List.of("addWorker", "putJson", "askWorker", "removeWorker"),
+                actions(steps.get(0)).stream().map(a -> a.get("method")).toList());
+        assertEquals("carryOn", actions(steps.get(1)).get(0).get("method"));
+    }
 }

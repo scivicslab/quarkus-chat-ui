@@ -36,10 +36,21 @@ class WorkflowRowTest {
         refused("row 1: the prompt is empty", new WorkflowRow("sendTo", "52", "", "", "", ""));
         refused("row 1: give the worker a name", new WorkflowRow("addWorker", "1w", "", "", "", ""));
         refused("row 1: name the worker", new WorkflowRow("removeWorker", "", "", "", "", ""));
-        refused("neither a name an addWorker row gives", new WorkflowRow("sendTo", "w 2", "", "", "x", ""));
+        refused("neither a name an addWorker action gives", new WorkflowRow("sendTo", "w 2", "", "", "x", ""));
         refused("row 1: next row 3 is not between 1 and 2", new WorkflowRow("send", "", "", "", "x", "3"), WorkflowRow.send("b"));
         refused("row 1: next is a row number", new WorkflowRow("send", "", "", "", "x", "later"));
         refused("may not start with 'jexl:'", WorkflowRow.send("jexl:1+1"));
         refused("may not start with 'jexl:'", new WorkflowRow("addWorker", "w1", "jexl:x", "", "", ""));
+        refused("row 1 has no action", new WorkflowRow(List.of(), ""));
+        refused("row 2, action 2: name the worker", WorkflowRow.send("a"),
+                new WorkflowRow(List.of(WorkflowAction.send("b"), new WorkflowAction("sendTo", "", "", "", "c")), ""));
+    }
+
+    @Test
+    void aWorkerAddedInOneRowCanBeNamedInAnother() {
+        assertDoesNotThrow(() -> WorkflowRow.check(List.of(
+                new WorkflowRow(List.of(new WorkflowAction("addWorker", "w1", "", "", ""),
+                        new WorkflowAction("sendTo", "w1", "", "", "hi")), ""),
+                new WorkflowRow("removeWorker", "w1", "", "", "", ""))));
     }
 }

@@ -4062,12 +4062,12 @@
 
     // ── Workflow tab (ConversationWorkflowPanel_261215_oo01, WorkflowRowsWithActionsAndSuccessTarget_261215_oo01) ──
     // Rows lined up to run in the conversation; the server runs them as a Turing workflow whose runner is a
-    // child of the conversation's actor. Each row is one action (send, sendTo, addWorker, removeWorker) with its
-    // arguments, and the row to go to when it succeeds; a row that fails goes on to the next row. The list is
-    // kept per conversation in this page only, until it is saved.
-    var cwfLists = {};          // "<projectId>/<chatId>" -> { rows: [..], statuses: [..], running }
+    // child of the conversation's actor. Each row is a state: one or more actions (send, sendTo, addWorker,
+    // removeWorker) run in order, and the row to go to when they all succeed; when one fails the rest are skipped
+    // and the run goes on to the next row. The pane shows which state the run is in, not a status per row. The
+    // list is kept per conversation in this page only, until it is saved.
+    var cwfLists = {};          // "<projectId>/<chatId>" -> { rows: [..], current: "", running }
     var cwfPollTimer = null;
-    var CWF_STATE_LABEL = { WAITING: "waiting", RUNNING: "running", DONE: "done", FAILED: "failed" };
     var CWF_ACTIONS = [
         { value: "send", label: "send (to this conversation)" },
         { value: "sendTo", label: "sendTo (a worker)" },
@@ -4082,22 +4082,32 @@
         removeWorker: ["worker"]
     };
     var CWF_PLACEHOLDER = {
-        sendTo: { worker: "worker: a name an addWorker row gives, or a conversation id" },
-        addWorker: { worker: "name for the later rows (e.g. w1)", provider: "provider (blank: create_chat's default)",
+        sendTo: { worker: "worker: a name an addWorker action gives, or a conversation id" },
+        addWorker: { worker: "name for the later actions (e.g. w1)", provider: "provider (blank: create_chat's default)",
                      model: "model (blank: the provider's default)" },
-        removeWorker: { worker: "worker: a name an addWorker row gives, or a conversation id" }
+        removeWorker: { worker: "worker: a name an addWorker action gives, or a conversation id" }
     };
 
-    function cwfEmptyRow() {
-        return { action: "send", worker: "", provider: "", model: "", prompt: "", next: "" };
+    function cwfEmptyAction() {
+        return { action: "send", worker: "", provider: "", model: "", prompt: "" };
     }
 
-    // A row as the server answers it (fields it does not use are left out) made whole for the page.
+    function cwfEmptyRow() {
+        return { actions: [cwfEmptyAction()], next: "" };
+    }
+
+    // An action as the server answers it (fields it does not use are left out) made whole for the page.
+    function cwfActionOf(a) {
+        var out = cwfEmptyAction();
+        Object.keys(out).forEach(function (k) { if (a && a[k] != null) out[k] = String(a[k]); });
+        if (!out.action) out.action = "send";
+        return out;
+    }
+
+    // A row as the server answers it; a row of the one-action form has its action in the row itself.
     function cwfRowOf(r) {
-        var row = cwfEmptyRow();
-        Object.keys(row).forEach(function (k) { if (r && r[k] != null) row[k] = String(r[k]); });
-        if (!row.action) row.action = "send";
-        return row;
+        var acts = r && Array.isArray(r.actions) ? r.actions.map(cwfActionOf) : [cwfActionOf(r)];
+        return { actions: acts.length ? acts : [cwfEmptyAction()], next: r && r.next != null ? String(r.next) : "" };
     }
 
     function cwfActive() {
@@ -4113,7 +4123,7 @@
     function cwfList() {
         var key = cwfKey();
         if (!key) return null;
-        if (!cwfLists[key]) cwfLists[key] = { rows: [cwfEmptyRow()], statuses: [], running: false };
+        if (!cwfLists[key]) cwfLists[key] = { rows: [cwfEmptyRow()], current: "", running: false };
         return cwfLists[key];
     }
 
@@ -4132,6 +4142,68 @@
         });
     }
 
+    function cwfButton(text, title, disabled, onClick) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.title = title;
+        b.disabled = disabled;
+        b.addEventListener("click", onClick);
+        return b;
+    }
+
+    // One action of a row: its kind and the inputs that kind has, with buttons to add an action below it or remove it.
+    function cwfRenderAction(list, rowData, i, k, changed) {
+        var a = rowData.actions[k];
+        var box = document.createElement("div");
+        box.className = "cwf-act";
+        var head = document.createElement("div");
+        head.className = "cwf-head";
+        var act = document.createElement("select");
+        act.className = "cwf-action";
+        act.disabled = list.running;
+        CWF_ACTIONS.forEach(function (x) {
+            var o = document.createElement("option");
+            o.value = x.value;
+            o.textContent = x.label;
+            act.appendChild(o);
+        });
+        act.value = a.action;
+        act.addEventListener("change", function () { a.action = act.value; changed(); cwfRender(); });
+        head.appendChild(act);
+        box.appendChild(head);
+        (CWF_FIELDS[a.action] || ["prompt"]).forEach(function (f) {
+            var input;
+            if (f === "prompt") {
+                input = document.createElement("textarea");
+                input.placeholder = "Prompt";
+                box.appendChild(input);
+            } else {
+                input = document.createElement("input");
+                input.type = "text";
+                input.className = "cwf-field cwf-" + f;
+                input.placeholder = (CWF_PLACEHOLDER[a.action] || {})[f] || f;
+                head.appendChild(input);
+            }
+            input.value = a[f] || "";
+            input.disabled = list.running;
+            input.addEventListener("input", function () { a[f] = input.value; changed(); });
+        });
+        head.appendChild(cwfButton("+ action", "Put a new action right below this one, in the same row", list.running,
+            function () {
+                rowData.actions.splice(k + 1, 0, cwfEmptyAction());
+                changed();
+                cwfRender();
+            }));
+        head.appendChild(cwfButton("×", "Remove this action", list.running || rowData.actions.length < 2,
+            function () {
+                rowData.actions.splice(k, 1);
+                changed();
+                cwfRender();
+            }));
+        return box;
+    }
+
     function cwfRender() {
         var box = document.getElementById("cwf-rows");
         var list = cwfList();
@@ -4142,58 +4214,26 @@
         if (run) run.disabled = list.running;
         var nw = document.getElementById("cwf-new");
         if (nw) nw.disabled = list.running;
-        var changed = function () { list.statuses = []; };
+        // An edit leaves the rows the last run ran, so its current state no longer points into them.
+        var changed = function () { if (!list.running) list.current = ""; };
         list.rows.forEach(function (rowData, i) {
             var row = document.createElement("div");
-            row.className = "cwf-row";
+            var here = list.current === String(i + 1);
+            row.className = "cwf-row" + (here ? " cwf-current" : "");
             var no = document.createElement("span");
             no.className = "cwf-no";
-            no.textContent = (i + 1) + ".";
+            no.textContent = (here ? "▶ " : "") + (i + 1) + ".";
             var body = document.createElement("div");
             body.className = "cwf-body";
+            rowData.actions.forEach(function (_, k) { body.appendChild(cwfRenderAction(list, rowData, i, k, changed)); });
 
-            // The action, then the inputs it has.
-            var head = document.createElement("div");
-            head.className = "cwf-head";
-            var act = document.createElement("select");
-            act.className = "cwf-action";
-            act.disabled = list.running;
-            CWF_ACTIONS.forEach(function (a) {
-                var o = document.createElement("option");
-                o.value = a.value;
-                o.textContent = a.label;
-                act.appendChild(o);
-            });
-            act.value = rowData.action;
-            act.addEventListener("change", function () { rowData.action = act.value; changed(); cwfRender(); });
-            head.appendChild(act);
-            body.appendChild(head);
-            var fields = CWF_FIELDS[rowData.action] || ["prompt"];
-            fields.forEach(function (f) {
-                var input;
-                if (f === "prompt") {
-                    input = document.createElement("textarea");
-                    input.placeholder = "Prompt " + (i + 1);
-                    body.appendChild(input);
-                } else {
-                    input = document.createElement("input");
-                    input.type = "text";
-                    input.className = "cwf-field cwf-" + f;
-                    input.placeholder = (CWF_PLACEHOLDER[rowData.action] || {})[f] || f;
-                    head.appendChild(input);
-                }
-                input.value = rowData[f] || "";
-                input.disabled = list.running;
-                input.addEventListener("input", function () { rowData[f] = input.value; changed(); });
-            });
-
-            // Where it goes on success; on failure it always goes to the next row.
+            // Where it goes when its actions all succeed; when one fails it goes to the next row.
             var to = document.createElement("select");
             to.className = "cwf-next";
             to.disabled = list.running;
-            to.title = "Where to go when this row succeeds; a row that fails goes to the next row";
+            to.title = "Where to go when this row's actions all succeed; when one fails, the run goes to the next row";
             var opts = [{ v: "", t: "on success: next row" }];
-            for (var k = 1; k <= list.rows.length; k++) opts.push({ v: String(k), t: "on success: row " + k });
+            for (var n = 1; n <= list.rows.length; n++) opts.push({ v: String(n), t: "on success: row " + n });
             opts.push({ v: "end", t: "on success: end" });
             opts.forEach(function (o) {
                 var e = document.createElement("option");
@@ -4204,12 +4244,7 @@
             to.value = rowData.next || "";
             to.addEventListener("change", function () { rowData.next = to.value; changed(); });
 
-            var add = document.createElement("button");
-            add.type = "button";
-            add.textContent = "Add";
-            add.title = "Put a new row right below this one";
-            add.disabled = list.running;
-            add.addEventListener("click", function () {
+            var add = cwfButton("Add row", "Put a new row right below this one", list.running, function () {
                 cwfShiftTargets(list, i + 1, 1);
                 list.rows.splice(i + 1, 0, cwfEmptyRow());
                 changed();
@@ -4218,56 +4253,64 @@
                 var t = next && next.querySelector("textarea");
                 if (t) t.focus();
             });
-            var del = document.createElement("button");
-            del.type = "button";
-            del.textContent = "Delete";
-            del.title = "Remove this row";
-            del.disabled = list.running;
-            del.addEventListener("click", function () {
+            var del = cwfButton("Delete row", "Remove this row", list.running, function () {
                 list.rows.splice(i, 1);
                 cwfShiftTargets(list, i, -1);
                 if (!list.rows.length) list.rows.push(cwfEmptyRow());
                 changed();
                 cwfRender();
             });
-            var st = document.createElement("span");
-            var state = list.statuses[i] || "";
-            st.className = "cwf-state " + state;
-            st.textContent = CWF_STATE_LABEL[state] || "";
-            // The row's inputs on top; its success target, Add, Delete and state underneath.
-            var actions = document.createElement("div");
-            actions.className = "cwf-actions";
-            actions.appendChild(to);
-            actions.appendChild(add);
-            actions.appendChild(del);
-            actions.appendChild(st);
-            body.appendChild(actions);
+            // The row's actions on top; its success target, Add row and Delete row underneath.
+            var foot = document.createElement("div");
+            foot.className = "cwf-actions";
+            foot.appendChild(to);
+            foot.appendChild(add);
+            foot.appendChild(del);
+            body.appendChild(foot);
             row.appendChild(no);
             row.appendChild(body);
             box.appendChild(row);
         });
+        // The end is a state too: the run points at it once it is over.
+        var end = document.createElement("div");
+        end.className = "cwf-end" + (list.current === "end" ? " cwf-current" : "");
+        end.textContent = (list.current === "end" ? "▶ " : "") + "end";
+        box.appendChild(end);
     }
 
     function cwfNew() {
         var key = cwfKey();
         if (!key) return;
         if (cwfLists[key] && cwfLists[key].running) return;
-        cwfLists[key] = { rows: [cwfEmptyRow()], statuses: [], running: false };
+        cwfLists[key] = { rows: [cwfEmptyRow()], current: "", running: false };
         cwfSetStatus("");
         cwfRender();
         var first = document.querySelector("#cwf-rows textarea");
         if (first) first.focus();
     }
 
-    // The rows to send: each with only the values its action uses.
+    // The rows to send: each action with only the values its kind uses.
     function cwfRowsToSend() {
         var list = cwfList();
         if (!list) return [];
         return list.rows.map(function (r) {
-            var out = { action: r.action, next: r.next };
-            (CWF_FIELDS[r.action] || []).forEach(function (f) { out[f] = r[f]; });
-            return out;
+            return {
+                actions: r.actions.map(function (a) {
+                    var out = { action: a.action };
+                    (CWF_FIELDS[a.action] || []).forEach(function (f) { out[f] = a[f]; });
+                    return out;
+                }),
+                next: r.next
+            };
         });
+    }
+
+    // The status line: where the run is now, and how it ended when it stopped short of the end.
+    function cwfShowState(list, outcome) {
+        if (!list.current) { cwfSetStatus(list.running ? "starting…" : ""); return; }
+        var where = list.current === "end" ? "end" : "row " + list.current;
+        if (list.running || list.current === "end") cwfSetStatus("current state: " + where);
+        else cwfSetStatus("stopped at " + where + (outcome ? ": " + outcome : ""));
     }
 
     function cwfRun() {
@@ -4286,8 +4329,8 @@
             })
             .then(function (d) {
                 list.running = true;
-                list.statuses = d.statuses || [];
-                cwfSetStatus("running");
+                list.current = d.current || "";
+                cwfShowState(list, "");
                 cwfRender();
                 cwfSchedulePoll();
             })
@@ -4311,19 +4354,9 @@
                 if (cwfKey() !== key) return;
                 var list = cwfList();
                 if (!list) return;
-                if (d.statuses && d.statuses.length) {
-                    // A run the page did not start (or started before a reload) still shows its states.
-                    if (list.rows.length !== d.statuses.length && d.running) {
-                        while (list.rows.length < d.statuses.length) list.rows.push(cwfEmptyRow());
-                    }
-                    list.statuses = d.statuses;
-                }
+                if (d.current) list.current = d.current;
                 list.running = !!d.running;
-                if (d.running) cwfSetStatus("running");
-                else if (d.statuses && d.statuses.length) {
-                    var failed = d.statuses.filter(function (x) { return x === "FAILED"; }).length;
-                    cwfSetStatus(failed ? "finished, " + failed + " row(s) failed" : "finished");
-                }
+                cwfShowState(list, d.outcome);
                 cwfRender();
                 if (d.running && cwfActive()) cwfSchedulePoll();
             })
@@ -4365,7 +4398,7 @@
         var list = cwfList();
         if (!list || list.running) return false;
         list.rows = rows.length ? rows.map(cwfRowOf) : [cwfEmptyRow()];
-        list.statuses = [];
+        list.current = "";
         cwfRender();
         return true;
     }

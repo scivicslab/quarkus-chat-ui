@@ -574,8 +574,8 @@ public class ChatResource {
      * Runs the rows lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @param body {@code {"rows": [{action, worker, provider, model, prompt, next}, ...]}}, in order
-     * @return {@code {"running": true, "statuses": [...]}}; 404 when the conversation does not
+     * @param body {@code {"rows": [{actions: [{action, worker, provider, model, prompt}, ...], next}, ...]}}, in order
+     * @return {@code {"running": true, "current": "1"}}; 404 when the conversation does not
      *         exist, 400 when a row cannot run, 409 when an earlier list is still running
      */
     @POST
@@ -594,8 +594,8 @@ public class ChatResource {
         List<com.scivicslab.chatui.core.actor.WorkflowRow> rows = list.stream()
                 .map(r -> com.scivicslab.chatui.core.actor.WorkflowRow.fromMap((Map<?, ?>) r)).toList();
         try {
-            var statuses = actorSystem.startConversationWorkflow(projectId, chatId, rows);
-            return Response.ok(Map.of("running", true, "statuses", statuses)).build();
+            String current = actorSystem.startConversationWorkflow(projectId, chatId, rows);
+            return Response.ok(Map.of("running", true, "current", current)).build();
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();
         } catch (IllegalStateException e) {
@@ -606,8 +606,8 @@ public class ChatResource {
     /**
      * Where the conversation's latest Workflow run is.
      *
-     * @return {@code {"running": bool, "statuses": [...], "outcome": "..."}}; statuses is empty and
-     *         running false when nothing has run since start-up
+     * @return {@code {"running": bool, "current": "...", "outcome": "..."}}: current is the row number the run is in,
+     *         {@code end}, or empty (with running false) when nothing has run since start-up
      */
     @GET
     @Path("/{projectId}/chats/{chatId}/workflow/status")
@@ -620,9 +620,9 @@ public class ChatResource {
         return actorSystem.conversationWorkflowRun(projectId, chatId)
                 .map(run -> Response.ok(Map.of(
                         "running", run.running(),
-                        "statuses", run.statuses(),
+                        "current", run.current(),
                         "outcome", run.outcome())))
-                .orElseGet(() -> Response.ok(Map.of("running", false, "statuses", List.of(), "outcome", "")))
+                .orElseGet(() -> Response.ok(Map.of("running", false, "current", "", "outcome", "")))
                 .build();
     }
 
