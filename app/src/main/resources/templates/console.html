@@ -375,6 +375,17 @@
                         <button id="cwf-run" type="button" title="Send the prompts to this conversation, each after the previous one's reply">Run</button>
                         <span id="cwf-status"></span>
                     </div>
+                    <!-- Saved lists live in the instance's H2 file, per project; Export and Import go through a
+                         YAML file (OneH2PerPortAndPromptListSaveLoad_261215_oo01). -->
+                    <div class="tab-toolbar cwf-store">
+                        <input id="cwf-name" type="text" placeholder="name" title="The name to save this list under (letters, digits, . _ -)">
+                        <button id="cwf-save" type="button" title="Save this list under the name, for every conversation of this project">Save</button>
+                        <select id="cwf-load" title="Load a saved list"><option value="">Load…</option></select>
+                        <button id="cwf-remove" type="button" title="Delete the saved list of this name">Delete</button>
+                        <button id="cwf-export" type="button" title="Download this list as a YAML file">Export</button>
+                        <button id="cwf-import" type="button" title="Read a list from a YAML file (not saved until Save)">Import</button>
+                        <input id="cwf-import-file" type="file" accept=".yaml,.yml,text/yaml" hidden>
+                    </div>
                     <div id="cwf-rows"></div>
                 </section>
 

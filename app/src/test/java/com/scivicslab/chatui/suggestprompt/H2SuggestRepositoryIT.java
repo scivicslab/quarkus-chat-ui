@@ -35,7 +35,7 @@ class H2SuggestRepositoryIT {
     private AgroalDataSource open() throws Exception {
         return AgroalDataSource.from(new AgroalDataSourceConfigurationSupplier().connectionPoolConfiguration(
                 p -> p.maxSize(3).connectionFactoryConfiguration(
-                        f -> f.jdbcUrl(SuggestDatasourceUrl.of(dir.resolve("chat-ui-iolog").toString(), 28030))
+                        f -> f.jdbcUrl(com.scivicslab.chatui.core.iolog.IoLogDbUrl.forPort(dir.resolve("chat-ui-iolog").toString(), 28030, true))
                                 .connectionProviderClass(org.h2.Driver.class))));
     }
 
@@ -140,8 +140,8 @@ class H2SuggestRepositoryIT {
         assertEquals(frame(2, 1), repository.loadCurrent(SQUAD).orElseThrow());
         assertEquals(2, repository.maxEpoch(SQUAD));
         assertEquals(SuggestFixtures.questions(), repository.questions());
-        assertTrue(dir.resolve("suggest-prompt-28030.mv.db").toFile().isFile(), "the file named by the rule");
-        assertFalse(dir.resolve("chat-ui-iolog-28030.mv.db").toFile().exists(), "the I/O log's file is not this one");
+        assertTrue(dir.resolve("chat-ui-iolog-28030.mv.db").toFile().isFile(), "the I/O log's file holds the tables");
+        assertFalse(dir.resolve("suggest-prompt-28030.mv.db").toFile().exists(), "no file of its own");
     }
 
     @Test

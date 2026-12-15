@@ -18,13 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The datasource {@code suggest} as the application configures it: the named datasource exists, its URL is made from
- * {@code chat-ui.iolog.db-path} and the HTTP port, and the repository bean works on it. {@code @QuarkusTest}, so this is
+ * The datasource {@code iolog} as the application configures it: the named datasource exists, its URL is the I/O log
+ * DB's ({@code chat-ui.iolog.db-path} with the HTTP port), and the Suggest prompt repository bean works on it. {@code @QuarkusTest}, so this is
  * an integration test that runs with the production configuration (only the DB directory is a temporary one).
  */
 @QuarkusTest
-@TestProfile(SuggestDatasourceIT.Profile.class)
-class SuggestDatasourceIT {
+@TestProfile(IoLogDatasourceIT.Profile.class)
+class IoLogDatasourceIT {
 
     static final Path DIR = tempDir();
 
@@ -44,19 +44,19 @@ class SuggestDatasourceIT {
     }
 
     @Inject
-    @DataSource("suggest")
-    AgroalDataSource suggest;
+    @DataSource("iolog")
+    AgroalDataSource iolog;
 
     @Inject
     SuggestRepository repository;
 
     @Test
-    void theNamedDatasourceOpensTheFileBesideTheIoLogDbWithThePortInItsName() throws Exception {
-        String url = suggest.getConfiguration().connectionPoolConfiguration().connectionFactoryConfiguration().jdbcUrl();
+    void theNamedDatasourceOpensTheIoLogDb() throws Exception {
+        String url = iolog.getConfiguration().connectionPoolConfiguration().connectionFactoryConfiguration().jdbcUrl();
         System.out.println(url);
-        assertTrue(url.startsWith("jdbc:h2:file:" + DIR + "/suggest-prompt-"), url);
-        try (Connection c = suggest.getConnection()) {
-            assertTrue(c.getMetaData().getURL().contains("suggest-prompt-"));
+        assertTrue(url.startsWith("jdbc:h2:" + DIR + "/chat-ui-iolog-"), url);
+        try (Connection c = iolog.getConnection()) {
+            assertTrue(c.getMetaData().getURL().contains("chat-ui-iolog-"));
         }
     }
 

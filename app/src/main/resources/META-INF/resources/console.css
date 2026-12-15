@@ -991,12 +991,17 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 /* ── Workflow tab (ConversationWorkflowPanel_261215_oo01) ─────────── */
 #cwf-status { color: var(--text-secondary, #8a8a8a); white-space: nowrap; }
 #cwf-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
-.cwf-row { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 8px; }
+.cwf-store { flex-wrap: wrap; gap: 6px; }
+.cwf-store input[type=text] { width: 10em; }
+.cwf-store input[type=text], .cwf-store select { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
+.cwf-row { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 10px; }
 .cwf-row .cwf-no { width: 2em; text-align: right; color: var(--text-secondary, #8a8a8a); font-size: 12px; padding-top: 5px; }
+.cwf-row .cwf-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cwf-row .cwf-actions { display: flex; gap: 6px; align-items: center; }
 .cwf-row textarea { flex: 1 1 auto; min-height: 3.5em; resize: vertical; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; }
 .cwf-row button { background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; }
 .cwf-row button:disabled, #cwf-run:disabled { opacity: 0.5; cursor: default; }
-.cwf-row .cwf-state { width: 5.5em; font-size: 12px; padding-top: 5px; color: var(--text-secondary, #8a8a8a); }
+.cwf-row .cwf-state { font-size: 12px; color: var(--text-secondary, #8a8a8a); }
 .cwf-row .cwf-state.RUNNING { color: #e0b050; }
 .cwf-row .cwf-state.DONE { color: #6cbf6c; }
 .cwf-row .cwf-state.FAILED { color: #e06c6c; }
