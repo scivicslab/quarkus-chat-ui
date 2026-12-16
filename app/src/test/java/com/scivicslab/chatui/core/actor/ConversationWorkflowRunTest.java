@@ -32,6 +32,8 @@ class ConversationWorkflowRunTest {
         /** The current step the run showed at each send. */
         final List<String> seen = new CopyOnWriteArrayList<>();
         String failOn;
+        /** What to reply to a prompt; a prompt not here gets "reply to " and itself. */
+        final java.util.Map<String, java.util.Deque<String>> replies = new java.util.concurrent.ConcurrentHashMap<>();
         /** Fails the ask of {@link #failRepeated} from this try on; 0 for never. */
         int failAfter;
         String failRepeated;
@@ -66,6 +68,8 @@ class ConversationWorkflowRunTest {
             events.add("end " + to + " " + prompt);
             if (prompt.equals(failOn)) throw new IllegalStateException("no reply");
             if (prompt.equals(failRepeated) && failAfter > 0 && ++asked >= failAfter) throw new IllegalStateException("no reply");
+            java.util.Deque<String> scripted = replies.get(prompt);
+            if (scripted != null && !scripted.isEmpty()) return scripted.size() > 1 ? scripted.poll() : scripted.peek();
             return "reply to " + prompt;
         }
 
@@ -254,6 +258,105 @@ class ConversationWorkflowRunTest {
                 "start p/chat-a two", "end p/chat-a two"), c.events);
         assertEquals(List.of("1", "1", "2"), c.seen);
         assertEquals("end", current("p/chat-a"));
+    }
+
+    // ── WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01 ──
+
+    private static java.util.Deque<String> script(String... replies) {
+        return new java.util.ArrayDeque<>(List.of(replies));
+    }
+
+    /** The files actor of chat-ui, reading inside {@code root}. */
+    private void files(java.nio.file.Path root) {
+        system.addIIActor(new ScopedFilesIIAR(ConversationWorkflow.FILES,
+                new ScopedFiles(new com.scivicslab.chatui.agent.FileAccessScope(root, List.of())), system));
+    }
+
+    @Test
+    void aFailedStepGoesWhereItsOnFailureSays() throws Exception {
+        FakeConversations c = conversation("p/chat-a");
+        c.failOn = "one";
+        ConversationWorkflow.start(system, "p/chat-a", List.of(
+                new WorkflowStep(List.of(WorkflowAction.send("one")), "", "3"),
+                WorkflowStep.send("skipped"),
+                new WorkflowStep(List.of(WorkflowAction.send("three")), "", "end"),
+                WorkflowStep.send("four"))).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("start p/chat-a one", "end p/chat-a one", "start p/chat-a three", "end p/chat-a three",
+                "start p/chat-a four", "end p/chat-a four"), c.events);
+        assertEquals("end", current("p/chat-a"));
+    }
+
+    @Test
+    void checkSendsTheRunOneWayOrTheOtherByTheFirstWordOfTheReply() throws Exception {
+        FakeConversations c = conversation("p/chat-a");
+        c.sendMillis = 10;
+        // The judge says INCOMPLETE twice, then COMPLETE (in another case, with space before it).
+        c.replies.put("judge", script("INCOMPLETE: (2) is empty", "incomplete", "  complete\nall four are filled"));
+        ConversationWorkflow.start(system, "p/chat-a", List.of(
+                WorkflowStep.send("collect"),
+                WorkflowStep.send("judge"),
+                new WorkflowStep(List.of(WorkflowAction.check("COMPLETE")), "", "1"),
+                WorkflowStep.send("explain"))).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("collect", "judge", "collect", "judge", "collect", "judge", "explain"),
+                c.events.stream().filter(e -> e.startsWith("start ")).map(e -> e.substring("start p/chat-a ".length())).toList());
+        assertEquals("end", current("p/chat-a"));
+    }
+
+    @Test
+    void readListNextItemAndSendRunOncePerLineThenLeaveByOnFailure(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        java.nio.file.Files.writeString(dir.resolve("refs.txt"), "https://example.org/README\n/data/ref \"x\".fa\nthird\n");
+        files(dir);
+        FakeConversations c = conversation("p/chat-a");
+        c.sendMillis = 10;
+        ConversationWorkflow.start(system, "p/chat-a", List.of(
+                new WorkflowStep(List.of(WorkflowAction.readList("{{dir}}/refs.txt")), ""),
+                new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "4"),
+                new WorkflowStep(List.of(WorkflowAction.send("Summarize {{item}} for {{target}} into {{dir}}/summaries/")), "2"),
+                WorkflowStep.send("Integrate {{dir}}/summaries/ ({{target}})")),
+                java.util.Map.of("dir", dir.toString(), "target", "GRCh38's \"FASTA\"\n(2 lines)")).get(10, TimeUnit.SECONDS);
+
+        String target = "GRCh38's \"FASTA\"\n(2 lines)";
+        assertEquals(List.of(
+                "Summarize https://example.org/README for " + target + " into " + dir + "/summaries/",
+                "Summarize /data/ref \"x\".fa for " + target + " into " + dir + "/summaries/",
+                "Summarize third for " + target + " into " + dir + "/summaries/",
+                "Integrate " + dir + "/summaries/ (" + target + ")"),
+                c.events.stream().filter(e -> e.startsWith("start ")).map(e -> e.substring("start p/chat-a ".length())).toList());
+        assertEquals(List.of("3", "3", "3", "4"), c.seen);
+        assertEquals("end", current("p/chat-a"));
+    }
+
+    @Test
+    void aFileThatCannotBeReadFailsTheStepAndAnEmptyListLeavesAtOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        files(dir);
+        FakeConversations c = conversation("p/chat-a");
+        c.sendMillis = 10;
+        ConversationWorkflow.start(system, "p/chat-a", List.of(
+                new WorkflowStep(List.of(WorkflowAction.readList(dir.resolve("none.txt").toString())), "", "end"),
+                WorkflowStep.send("never"))).get(10, TimeUnit.SECONDS);
+        assertEquals(List.of(), c.events);
+
+        java.nio.file.Files.writeString(dir.resolve("empty.txt"), "");
+        ConversationWorkflow.start(system, "p/chat-a", List.of(
+                new WorkflowStep(List.of(WorkflowAction.readList(dir.resolve("empty.txt").toString())), ""),
+                new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "4"),
+                new WorkflowStep(List.of(WorkflowAction.send("item {{item}}")), "2"),
+                WorkflowStep.send("after"))).get(10, TimeUnit.SECONDS);
+        assertEquals(List.of("start p/chat-a after", "end p/chat-a after"), c.events);
+    }
+
+    @Test
+    void aValueThatWouldBeAnExpressionIsRefused() {
+        conversation("p/chat-a");
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> ConversationWorkflow.start(system,
+                "p/chat-a", List.of(WorkflowStep.send("{{x}}")), java.util.Map.of("x", "jexl:1+1")));
+        assertTrue(e.getMessage().contains("may not start with 'jexl:'"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> ConversationWorkflow.start(system,
+                "p/chat-a", List.of(WorkflowStep.send("x")), java.util.Map.of("item", "v")));
     }
 
     @Test

@@ -42,6 +42,14 @@ class WorkflowStepTest {
         refused("may not start with 'jexl:'", WorkflowStep.send("jexl:1+1"));
         refused("may not start with 'jexl:'", new WorkflowStep("addWorker", "w1", "jexl:x", "", "", ""));
         refused("step 1 has no action", new WorkflowStep(List.of(), ""));
+        // WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01
+        refused("step 1: say what the reply must begin with", new WorkflowStep(List.of(WorkflowAction.check(" ")), ""));
+        refused("step 1: give the path of the file to read", new WorkflowStep(List.of(WorkflowAction.readList("")), ""));
+        refused("step 1: onFailure step 3 is not between 1 and 2",
+                new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "3"), WorkflowStep.send("b"));
+        refused("step 1: onFailure is a step number", new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "out"));
+        refused("step 1: {{dir}} is neither a parameter of the list nor {{item}}", WorkflowStep.send("put it in {{dir}}"));
+        refused("may not start with 'jexl:'", new WorkflowStep(List.of(WorkflowAction.check("jexl:x")), ""));
         refused("step 2, action 2: name the worker", WorkflowStep.send("a"),
                 new WorkflowStep(List.of(WorkflowAction.send("b"), new WorkflowAction("sendTo", "", "", "", "c")), ""));
     }
@@ -52,5 +60,15 @@ class WorkflowStepTest {
                 new WorkflowStep(List.of(new WorkflowAction("addWorker", "w1", "", "", ""),
                         new WorkflowAction("sendTo", "w1", "", "", "hi")), ""),
                 new WorkflowStep("removeWorker", "w1", "", "", "", ""))));
+    }
+
+    /** WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01. */
+    @Test
+    void theNewActionsAndNamesGivenAtTheStartCanRun() {
+        assertDoesNotThrow(() -> WorkflowStep.check(List.of(
+                new WorkflowStep(List.of(WorkflowAction.readList("{{dir}}/refs.txt")), ""),
+                new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "end"),
+                new WorkflowStep(List.of(WorkflowAction.send("read {{item}} for {{target}}; {{ not a name }} {x}")), "2"),
+                new WorkflowStep(List.of(WorkflowAction.check("COMPLETE")), "end", "1")), java.util.Set.of("dir", "target")));
     }
 }

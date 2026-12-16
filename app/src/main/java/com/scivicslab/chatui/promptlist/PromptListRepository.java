@@ -1,8 +1,8 @@
 package com.scivicslab.chatui.promptlist;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.scivicslab.chatui.core.actor.WorkflowList;
 import com.scivicslab.chatui.core.actor.WorkflowStep;
 import io.quarkus.agroal.DataSource;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -28,9 +28,6 @@ import java.util.Optional;
 public class PromptListRepository {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final TypeReference<List<Object>> ITEMS = new TypeReference<>() {
-    };
-
     /**
      * One saved list in the listing.
      *
@@ -73,6 +70,15 @@ public class PromptListRepository {
 
     /** @return the steps of the list, or empty when the project has no list of that name */
     public Optional<List<WorkflowStep>> read(String project, String name) {
+        return readList(project, name).map(WorkflowList::steps);
+    }
+
+    /**
+     * @return the list, or empty when the project has no list of that name. A list saved with the values it asks for
+     *         is kept as an object of {@code params} and {@code steps}; one without, as the steps alone
+     *         (WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01).
+     */
+    public Optional<WorkflowList> readList(String project, String name) {
         try (Connection c = dataSource.getConnection();
              PreparedStatement p = c.prepareStatement(
                      "SELECT prompts FROM prompt_list WHERE project = ? AND name = ?")) {
@@ -80,10 +86,12 @@ public class PromptListRepository {
             p.setString(2, name);
             try (ResultSet r = p.executeQuery()) {
                 if (!r.next()) return Optional.empty();
-                List<Object> items = JSON.readValue(r.getString(1), ITEMS);
+                Object kept = JSON.readValue(r.getString(1), Object.class);
+                Object params = kept instanceof java.util.Map<?, ?> m ? m.get("params") : null;
+                List<?> items = kept instanceof java.util.Map<?, ?> m ? (List<?>) m.get("steps") : (List<?>) kept;
                 List<WorkflowStep> rows = new ArrayList<>();
                 for (int i = 0; i < items.size(); i++) rows.add(PromptListYaml.rowOf(items.get(i), i + 1));
-                return Optional.of(rows);
+                return Optional.of(new WorkflowList(WorkflowList.paramsOf(params), rows));
             }
         } catch (SQLException | JsonProcessingException e) {
             throw new IllegalStateException(e);
@@ -92,12 +100,19 @@ public class PromptListRepository {
 
     /** Saves the steps under the name, replacing a list of the same name in the project. */
     public void save(String project, String name, List<WorkflowStep> rows) {
+        saveList(project, name, WorkflowList.of(rows));
+    }
+
+    /** Saves the list under the name, replacing a list of the same name in the project. */
+    public void saveList(String project, String name, WorkflowList list) {
+        List<WorkflowStep> rows = list.steps();
         try (Connection c = dataSource.getConnection();
              PreparedStatement p = c.prepareStatement("MERGE INTO prompt_list (project, name, prompts, prompt_count, "
                      + "updated_at) KEY (project, name) VALUES (?, ?, ?, ?, ?)")) {
             p.setString(1, project);
             p.setString(2, name);
-            p.setString(3, JSON.writeValueAsString(rows.stream().map(WorkflowStep::toMap).toList()));
+            p.setString(3, JSON.writeValueAsString(list.params().isEmpty()
+                    ? rows.stream().map(WorkflowStep::toMap).toList() : list.toMap()));
             p.setInt(4, rows.size());
             p.setLong(5, System.currentTimeMillis());
             p.executeUpdate();

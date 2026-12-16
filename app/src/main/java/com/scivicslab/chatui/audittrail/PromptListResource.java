@@ -1,6 +1,7 @@
 package com.scivicslab.chatui.audittrail;
 
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
+import com.scivicslab.chatui.core.actor.WorkflowList;
 import com.scivicslab.chatui.core.actor.WorkflowStep;
 import com.scivicslab.chatui.promptlist.PromptListRepository;
 import com.scivicslab.chatui.promptlist.PromptListYaml;
@@ -32,15 +33,18 @@ public class PromptListResource {
 
     /**
      * The body of a save and of an export, and the answer of a read and of an import: each step as an object of
-     * {@code action, worker, provider, model, prompt, next}.
+     * {@code actions, next, onFailure}; and, for a list that asks for values when it is run, {@code params}, a mapping
+     * from each name to its {@code description} and {@code default}
+     * (WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01).
      */
-    public record Steps(List<Map<String, Object>> steps) {
-        static Steps of(List<WorkflowStep> steps) {
-            return new Steps(steps.stream().map(WorkflowStep::toMap).toList());
+    public record Steps(Map<String, Object> params, List<Map<String, Object>> steps) {
+        static Steps of(WorkflowList list) {
+            return new Steps(list.paramsMap(), list.steps().stream().map(WorkflowStep::toMap).toList());
         }
 
-        List<WorkflowStep> toSteps() {
-            return steps.stream().map(WorkflowStep::fromMap).toList();
+        /** @throws IllegalArgumentException when a parameter's name cannot name one */
+        WorkflowList toList() {
+            return new WorkflowList(WorkflowList.paramsOf(params), steps.stream().map(WorkflowStep::fromMap).toList());
         }
     }
 
@@ -63,8 +67,8 @@ public class PromptListResource {
     public Response read(@PathParam("projectId") String projectId, @PathParam("name") String name) {
         Response refused = refuse(projectId, name);
         if (refused != null) return refused;
-        return repository.read(projectId, name)
-                .map(steps -> Response.ok(Steps.of(steps)).build())
+        return repository.readList(projectId, name)
+                .map(list -> Response.ok(Steps.of(list)).build())
                 .orElseGet(() -> error(404, "no prompt list named " + name));
     }
 
@@ -77,7 +81,11 @@ public class PromptListResource {
         if (refused != null) return refused;
         String why = invalid(body);
         if (why != null) return error(400, why);
-        repository.save(projectId, name, body.toSteps());
+        try {
+            repository.saveList(projectId, name, body.toList());
+        } catch (IllegalArgumentException e) {
+            return error(400, e.getMessage());
+        }
         return Response.ok(Map.of("name", name, "count", body.steps().size())).build();
     }
 
@@ -100,7 +108,11 @@ public class PromptListResource {
     public Response export(Steps body) {
         String why = invalid(body);
         if (why != null) return Response.status(400).type(MediaType.TEXT_PLAIN).entity(why).build();
-        return Response.ok(PromptListYaml.toYaml(body.toSteps())).build();
+        try {
+            return Response.ok(PromptListYaml.toYaml(body.toList())).build();
+        } catch (IllegalArgumentException e) {
+            return Response.status(400).type(MediaType.TEXT_PLAIN).entity(e.getMessage()).build();
+        }
     }
 
     /** @return {@code {steps}} read from the YAML text, or 400 with {@code error} saying why it is not a list */
@@ -109,7 +121,7 @@ public class PromptListResource {
     @Consumes(MediaType.TEXT_PLAIN)
     public Response importYaml(String yaml) {
         try {
-            return Response.ok(Steps.of(PromptListYaml.fromYaml(yaml))).build();
+            return Response.ok(Steps.of(PromptListYaml.listFromYaml(yaml))).build();
         } catch (IllegalArgumentException e) {
             return error(400, e.getMessage());
         }

@@ -1010,3 +1010,10 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 .cwf-step.cwf-current .cwf-act { border-left-color: #e0b050; }
 .cwf-end { font-size: 12px; color: var(--text-secondary, #8a8a8a); margin: 0 0 10px; padding-left: 0.4em; }
 .cwf-step .cwf-no { width: 3em; }
+/* The values a list asks for when it is run (WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01). */
+#cwf-params { padding: 6px 12px 0; display: flex; flex-direction: column; gap: 4px; }
+#cwf-params[hidden] { display: none; }
+.cwf-param { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.cwf-param .cwf-param-name { flex: 0 0 6em; color: var(--text-secondary, #8a8a8a); overflow: hidden; text-overflow: ellipsis; }
+.cwf-param input[type=text] { flex: 1 1 auto; min-width: 0; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
+.cwf-step .cwf-step-foot { flex-wrap: wrap; }

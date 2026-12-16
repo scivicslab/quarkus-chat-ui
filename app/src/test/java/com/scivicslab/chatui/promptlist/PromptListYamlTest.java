@@ -1,6 +1,8 @@
 package com.scivicslab.chatui.promptlist;
 
 import com.scivicslab.chatui.core.actor.WorkflowAction;
+import com.scivicslab.chatui.core.actor.WorkflowList;
+import com.scivicslab.chatui.core.actor.WorkflowParam;
 import com.scivicslab.chatui.core.actor.WorkflowStep;
 import org.junit.jupiter.api.Test;
 
@@ -53,5 +55,53 @@ class PromptListYamlTest {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> PromptListYaml.fromYaml(bad));
             System.out.println(bad.replace('\n', '/') + " -> " + e.getMessage());
         }
+    }
+
+    /** WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01. */
+    @Test
+    void aListWithParamsAndFailureTargetsComesBackUnchangedThroughYaml() {
+        WorkflowList list = new WorkflowList(
+                List.of(new WorkflowParam("target", "調べるデータファイル", ""), new WorkflowParam("dir", "where: to put it", "/tmp/x")),
+                List.of(new WorkflowStep(List.of(WorkflowAction.readList("{{dir}}/refs.txt")), ""),
+                        new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "4"),
+                        new WorkflowStep(List.of(WorkflowAction.send("{{item}} を読み、\n{{target}} を要約")), "2"),
+                        new WorkflowStep(List.of(WorkflowAction.check("COMPLETE")), "end", "1")));
+        String yaml = PromptListYaml.toYaml(list);
+        System.out.println(yaml);
+        assertTrue(yaml.startsWith("params:"), yaml);
+        assertTrue(yaml.contains("onFailure: '4'") || yaml.contains("onFailure: \"4\""), yaml);
+        assertEquals(list, PromptListYaml.listFromYaml(yaml));
+    }
+
+    /** The form the file of a list is written in by hand. */
+    @Test
+    void aHandWrittenFileWithParamsReads() {
+        WorkflowList list = PromptListYaml.listFromYaml("""
+                params:
+                  target: {description: "what to survey"}
+                  dir:    {description: "where", default: /tmp/x}
+                  bare:
+                steps:
+                  - actions: [{action: readList, path: "{{dir}}/refs.txt"}]
+                  - actions: [{action: nextItem}]
+                    onFailure: "4"
+                  - actions:
+                      - action: send
+                        prompt: |
+                          Read {{item}}.
+                    next: "2"
+                  - actions: [{action: check, expect: COMPLETE}]
+                    onFailure: 1
+                """);
+        assertEquals(List.of(new WorkflowParam("target", "what to survey", ""), new WorkflowParam("dir", "where", "/tmp/x"),
+                new WorkflowParam("bare", "", "")), list.params());
+        assertEquals(List.of(new WorkflowStep(List.of(WorkflowAction.readList("{{dir}}/refs.txt")), ""),
+                new WorkflowStep(List.of(WorkflowAction.nextItem()), "", "4"),
+                new WorkflowStep(List.of(WorkflowAction.send("Read {{item}}.\n")), "2"),
+                new WorkflowStep(List.of(WorkflowAction.check("COMPLETE")), "", "1")), list.steps());
+        // A list without params has none, and params that are not a mapping of names are refused.
+        assertEquals(List.of(), PromptListYaml.listFromYaml("steps:\n  - prompt: hi\n").params());
+        assertThrows(IllegalArgumentException.class, () -> PromptListYaml.listFromYaml("params: [a]\nsteps:\n  - prompt: hi\n"));
+        assertThrows(IllegalArgumentException.class, () -> PromptListYaml.listFromYaml("params: {item: {}}\nsteps:\n  - prompt: hi\n"));
     }
 }

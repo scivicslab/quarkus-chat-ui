@@ -574,7 +574,9 @@ public class ChatResource {
      * Runs the steps lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @param body {@code {"steps": [{actions: [{action, worker, provider, model, prompt}, ...], next}, ...]}}, in order
+     * @param body {@code {"steps": [{actions: [{action, worker, provider, model, prompt, expect, path}, ...], next,
+     *             onFailure}, ...], "params": {name: value, ...}}}: the steps in order, and the values the list asks
+     *             for ({@code WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01}); {@code params} may be left out
      * @return {@code {"running": true, "current": "0"}}; 404 when the conversation does not
      *         exist, 400 when a step cannot run, 409 when an earlier list is still running
      */
@@ -593,8 +595,15 @@ public class ChatResource {
         }
         List<com.scivicslab.chatui.core.actor.WorkflowStep> steps = list.stream()
                 .map(r -> com.scivicslab.chatui.core.actor.WorkflowStep.fromMap((Map<?, ?>) r)).toList();
+        Map<String, String> values = new java.util.LinkedHashMap<>();
+        Object params = body.get("params");
+        if (params instanceof Map<?, ?> given) {
+            given.forEach((name, value) -> values.put(String.valueOf(name), value == null ? "" : String.valueOf(value)));
+        } else if (params != null) {
+            return Response.status(400).entity(Map.of("type", "error", "message", "params must be an object of values")).build();
+        }
         try {
-            String current = actorSystem.startConversationWorkflow(projectId, chatId, steps);
+            String current = actorSystem.startConversationWorkflow(projectId, chatId, steps, values);
             return Response.ok(Map.of("running", true, "current", current)).build();
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();

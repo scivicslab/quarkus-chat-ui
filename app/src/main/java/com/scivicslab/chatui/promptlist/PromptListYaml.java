@@ -6,10 +6,10 @@ import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.error.YAMLException;
 
+import com.scivicslab.chatui.core.actor.WorkflowList;
 import com.scivicslab.chatui.core.actor.WorkflowStep;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -17,7 +17,9 @@ import java.util.Map;
  * The file form of a list of Workflow steps, for Export and Import in the Workflow tab: a YAML mapping with one key,
  * {@code steps}, whose value is a list of mappings holding each step's values
  * (OneH2PerPortAndPromptListSaveLoad_261215_oo01, WorkflowRowsWithActionsAndSuccessTarget_261215_oo01). A file of the
- * earlier form, {@code prompts} with a list of strings, is read as steps that send those prompts.
+ * earlier form, {@code prompts} with a list of strings, is read as steps that send those prompts. A list that asks for
+ * values when it is run has a second key before it, {@code params}, a mapping from each name to its
+ * {@code description} and {@code default} (WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01).
  */
 public final class PromptListYaml {
 
@@ -26,6 +28,11 @@ public final class PromptListYaml {
 
     /** @return the YAML of the steps; a prompt of several lines is written as a block scalar */
     public static String toYaml(List<WorkflowStep> rows) {
+        return toYaml(WorkflowList.of(rows));
+    }
+
+    /** @return the YAML of the list: its {@code params} when it has any, then its {@code steps} */
+    public static String toYaml(WorkflowList list) {
         DumperOptions o = new DumperOptions();
         o.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
         o.setDefaultScalarStyle(DumperOptions.ScalarStyle.PLAIN);
@@ -33,9 +40,7 @@ public final class PromptListYaml {
         o.setWidth(Integer.MAX_VALUE);
         o.setIndicatorIndent(2);
         o.setIndentWithIndicator(true);
-        Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("steps", rows.stream().map(WorkflowStep::toMap).toList());
-        return new Yaml(o).dump(doc);
+        return new Yaml(o).dump(list.toMap());
     }
 
     /**
@@ -44,6 +49,14 @@ public final class PromptListYaml {
      *                                  mappings or whose {@code prompts} is a list of strings; the message says which
      */
     public static List<WorkflowStep> fromYaml(String text) {
+        return listFromYaml(text).steps();
+    }
+
+    /**
+     * @return the list of the file: its steps, and the values it asks for when it has {@code params}
+     * @throws IllegalArgumentException as {@link #fromYaml}, and when {@code params} is not a mapping of names
+     */
+    public static WorkflowList listFromYaml(String text) {
         Object doc;
         try {
             doc = new Yaml(new SafeConstructor(new LoaderOptions())).load(text == null ? "" : text);
@@ -62,7 +75,7 @@ public final class PromptListYaml {
         for (int i = 0; i < items.size(); i++) {
             out.add(rowOf(items.get(i), i + 1));
         }
-        return out;
+        return new WorkflowList(WorkflowList.paramsOf(map.get("params")), out);
     }
 
     /**

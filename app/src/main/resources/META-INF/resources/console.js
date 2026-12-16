@@ -4067,34 +4067,45 @@
     // when one fails the rest are skipped and the run goes on to the next step. The pane shows which state the run is
     // in (0 before step 1, then a step number, then end), not a status per step. The list is kept per conversation in
     // this page only, until it is saved.
-    var cwfLists = {};          // "<projectId>/<chatId>" -> { steps: [..], current: "", running }
+    // WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01: three more actions (check, readList, nextItem), where a
+    // failed step goes, and the values a list asks for when it is run (params), which a prompt or a path holds as
+    // {{name}}; {{item}} is the line nextItem took.
+    var cwfLists = {};          // "<projectId>/<chatId>" -> { steps: [..], params: {name: {description, default}}, values: {name: text}, current: "", running }
     var cwfPollTimer = null;
     var CWF_ACTIONS = [
         { value: "send", label: "send (to this conversation)" },
         { value: "sendTo", label: "sendTo (a worker)" },
         { value: "addWorker", label: "addWorker" },
-        { value: "removeWorker", label: "removeWorker" }
+        { value: "removeWorker", label: "removeWorker" },
+        { value: "check", label: "check (the latest reply begins with)" },
+        { value: "readList", label: "readList (a file's lines)" },
+        { value: "nextItem", label: "nextItem (as {{item}})" }
     ];
     // Which inputs each action has.
     var CWF_FIELDS = {
         send: ["prompt"],
         sendTo: ["worker", "prompt"],
         addWorker: ["worker", "provider", "model"],
-        removeWorker: ["worker"]
+        removeWorker: ["worker"],
+        check: ["expect"],
+        readList: ["path"],
+        nextItem: []
     };
     var CWF_PLACEHOLDER = {
         sendTo: { worker: "worker: a name an addWorker action gives, or a conversation id" },
         addWorker: { worker: "name for the later actions (e.g. w1)", provider: "provider (blank: create_chat's default)",
                      model: "model (blank: the provider's default)" },
-        removeWorker: { worker: "worker: a name an addWorker action gives, or a conversation id" }
+        removeWorker: { worker: "worker: a name an addWorker action gives, or a conversation id" },
+        check: { expect: "the word the latest reply must begin with (e.g. COMPLETE)" },
+        readList: { path: "path of a file with one item a line" }
     };
 
     function cwfEmptyAction() {
-        return { action: "send", worker: "", provider: "", model: "", prompt: "" };
+        return { action: "send", worker: "", provider: "", model: "", prompt: "", expect: "", path: "" };
     }
 
     function cwfEmptyStep() {
-        return { actions: [cwfEmptyAction()], next: "" };
+        return { actions: [cwfEmptyAction()], next: "", onFailure: "" };
     }
 
     // An action as the server answers it (fields it does not use are left out) made whole for the page.
@@ -4108,7 +4119,8 @@
     // A step as the server answers it; a step of the one-action form has its action in the step itself.
     function cwfStepOf(r) {
         var acts = r && Array.isArray(r.actions) ? r.actions.map(cwfActionOf) : [cwfActionOf(r)];
-        return { actions: acts.length ? acts : [cwfEmptyAction()], next: r && r.next != null ? String(r.next) : "" };
+        return { actions: acts.length ? acts : [cwfEmptyAction()], next: r && r.next != null ? String(r.next) : "",
+                 onFailure: r && r.onFailure != null ? String(r.onFailure) : "" };
     }
 
     function cwfActive() {
@@ -4124,7 +4136,7 @@
     function cwfList() {
         var key = cwfKey();
         if (!key) return null;
-        if (!cwfLists[key]) cwfLists[key] = { steps: [cwfEmptyStep()], current: "", running: false };
+        if (!cwfLists[key]) cwfLists[key] = { steps: [cwfEmptyStep()], params: {}, values: {}, current: "", running: false };
         return cwfLists[key];
     }
 
@@ -4133,14 +4145,76 @@
         if (s) s.textContent = text || "";
     }
 
-    // Keeps each step's success target on the same step when a step is put in at, or taken out of, position i (0-based).
+    // Keeps each step's success and failure targets on the same step when a step is put in at, or taken out of,
+    // position i (0-based).
     function cwfShiftTargets(list, i, delta) {
         list.steps.forEach(function (r) {
-            var k = parseInt(r.next, 10);
-            if (isNaN(k)) return;
-            if (delta < 0 && k === i + 1) r.next = "";
-            else if (k > i + (delta > 0 ? 0 : 1)) r.next = String(k + delta);
+            ["next", "onFailure"].forEach(function (f) {
+                var k = parseInt(r[f], 10);
+                if (isNaN(k)) return;
+                if (delta < 0 && k === i + 1) r[f] = "";
+                else if (k > i + (delta > 0 ? 0 : 1)) r[f] = String(k + delta);
+            });
         });
+    }
+
+    // A select of where a step goes: the next step, a step by number, or the end.
+    function cwfTargetSelect(list, step, field, word, title, changed) {
+        var to = document.createElement("select");
+        to.className = "cwf-next cwf-" + field;
+        to.disabled = list.running;
+        to.title = title;
+        var opts = [{ v: "", t: word + ": next step" }];
+        for (var n = 1; n <= list.steps.length; n++) opts.push({ v: String(n), t: word + ": step " + n });
+        opts.push({ v: "end", t: word + ": end" });
+        opts.forEach(function (o) {
+            var e = document.createElement("option");
+            e.value = o.v;
+            e.textContent = o.t;
+            to.appendChild(e);
+        });
+        to.value = step[field] || "";
+        to.addEventListener("change", function () { step[field] = to.value; changed(); });
+        return to;
+    }
+
+    // The values the list asks for when it is run: one input a name, above the steps.
+    function cwfRenderParams(list) {
+        var box = document.getElementById("cwf-params");
+        if (!box) return;
+        box.textContent = "";
+        var names = Object.keys(list.params || {});
+        box.hidden = !names.length;
+        names.forEach(function (name) {
+            var meta = list.params[name] || {};
+            var row = document.createElement("label");
+            row.className = "cwf-param";
+            var label = document.createElement("span");
+            label.className = "cwf-param-name";
+            label.textContent = name;
+            var input = document.createElement("input");
+            input.type = "text";
+            input.className = "cwf-param-value";
+            input.dataset.param = name;
+            input.placeholder = meta.description || name;
+            input.title = (meta.description ? meta.description + " — " : "") + "used as {{" + name + "}}";
+            input.value = list.values[name] != null ? list.values[name] : (meta["default"] || "");
+            input.disabled = list.running;
+            input.addEventListener("input", function () { list.values[name] = input.value; });
+            row.appendChild(label);
+            row.appendChild(input);
+            box.appendChild(row);
+        });
+    }
+
+    // The value of each parameter as entered, or its default.
+    function cwfValuesToSend(list) {
+        var out = {};
+        Object.keys(list.params || {}).forEach(function (name) {
+            var meta = list.params[name] || {};
+            out[name] = list.values[name] != null ? list.values[name] : (meta["default"] || "");
+        });
+        return out;
     }
 
     function cwfButton(text, title, disabled, onClick) {
@@ -4218,6 +4292,7 @@
         if (run) run.disabled = list.running;
         var nw = document.getElementById("cwf-new");
         if (nw) nw.disabled = list.running;
+        cwfRenderParams(list);
         // An edit leaves the steps the last run ran, so its current state no longer points into them.
         var changed = function () { if (!list.running) list.current = ""; };
         list.steps.forEach(function (step, i) {
@@ -4232,21 +4307,11 @@
             step.actions.forEach(function (_, k) { body.appendChild(cwfRenderAction(list, step, k, changed)); });
 
             // Where it goes when its actions all succeed; when one fails it goes to the next step.
-            var to = document.createElement("select");
-            to.className = "cwf-next";
-            to.disabled = list.running;
-            to.title = "Where to go when this step's actions all succeed; when one fails, the run goes to the next step";
-            var opts = [{ v: "", t: "on success: next step" }];
-            for (var n = 1; n <= list.steps.length; n++) opts.push({ v: String(n), t: "on success: step " + n });
-            opts.push({ v: "end", t: "on success: end" });
-            opts.forEach(function (o) {
-                var e = document.createElement("option");
-                e.value = o.v;
-                e.textContent = o.t;
-                to.appendChild(e);
-            });
-            to.value = step.next || "";
-            to.addEventListener("change", function () { step.next = to.value; changed(); });
+            var to = cwfTargetSelect(list, step, "next", "on success",
+                "Where to go when this step's actions all succeed", changed);
+            // Where it goes when one of its actions fails: an error, no reply, a check that does not hold, no item left.
+            var fail = cwfTargetSelect(list, step, "onFailure", "on failure",
+                "Where to go when one of this step's actions fails; the rest of its actions are not run", changed);
 
             var add = cwfButton("Add step", "Put a new step right below this one", list.running, function () {
                 cwfShiftTargets(list, i + 1, 1);
@@ -4268,6 +4333,7 @@
             var foot = document.createElement("div");
             foot.className = "cwf-actions cwf-step-foot";
             foot.appendChild(to);
+            foot.appendChild(fail);
             foot.appendChild(add);
             foot.appendChild(del);
             body.appendChild(foot);
@@ -4286,7 +4352,7 @@
         var key = cwfKey();
         if (!key) return;
         if (cwfLists[key] && cwfLists[key].running) return;
-        cwfLists[key] = { steps: [cwfEmptyStep()], current: "", running: false };
+        cwfLists[key] = { steps: [cwfEmptyStep()], params: {}, values: {}, current: "", running: false };
         cwfSetStatus("");
         cwfRender();
         var first = document.querySelector("#cwf-steps textarea");
@@ -4304,9 +4370,16 @@
                     (CWF_FIELDS[a.action] || []).forEach(function (f) { out[f] = a[f]; });
                     return out;
                 }),
-                next: r.next
+                next: r.next,
+                onFailure: r.onFailure
             };
         });
+    }
+
+    // What Save and Export send: the steps, and the values the list asks for.
+    function cwfListToSend() {
+        var list = cwfList();
+        return { params: list ? list.params || {} : {}, steps: cwfStepsToSend() };
     }
 
     // The status line: where the run is now, and how it ended when it stopped short of the end.
@@ -4325,7 +4398,7 @@
         var steps = cwfStepsToSend();
         cwfSetStatus("starting…");
         fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ steps: steps }) })
+                     body: JSON.stringify({ steps: steps, params: cwfValuesToSend(list) }) })
             .then(function (r) {
                 return r.json().then(function (d) {
                     if (!r.ok) throw new Error(d && d.message ? d.message : "HTTP " + r.status);
@@ -4399,10 +4472,12 @@
         return input ? input.value.trim() : "";
     }
 
-    function cwfShowSteps(steps) {
+    function cwfShowSteps(steps, params) {
         var list = cwfList();
         if (!list || list.running) return false;
         list.steps = steps.length ? steps.map(cwfStepOf) : [cwfEmptyStep()];
+        list.params = params && typeof params === "object" ? params : {};
+        list.values = {};
         list.current = "";
         cwfRender();
         return true;
@@ -4435,7 +4510,7 @@
         if (!name) { cwfSetStatus("give the list a name"); return; }
         if (!url) return;
         fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ steps: cwfStepsToSend() }) })
+                     body: JSON.stringify(cwfListToSend()) })
             .then(cwfJson)
             .then(function () { cwfSetStatus("saved " + name); return cwfRefreshSaved(); })
             .catch(function (e) { cwfSetStatus("not saved: " + e.message); });
@@ -4447,7 +4522,7 @@
         var url = name ? cwfListsUrl("/" + encodeURIComponent(name)) : null;
         if (!url) return;
         fetch(url).then(cwfJson).then(function (d) {
-            if (cwfShowSteps(d.steps || [])) {
+            if (cwfShowSteps(d.steps || [], d.params)) {
                 document.getElementById("cwf-name").value = name;
                 cwfSetStatus("loaded " + name);
             }
@@ -4469,7 +4544,7 @@
         var url = cwfListsUrl("/export");
         if (!url) return;
         fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ steps: cwfStepsToSend() }) })
+                     body: JSON.stringify(cwfListToSend()) })
             .then(function (r) {
                 return r.text().then(function (t) { if (!r.ok) throw new Error(t || "HTTP " + r.status); return t; });
             })
@@ -4491,7 +4566,7 @@
         file.text().then(function (text) {
             return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
         }).then(cwfJson).then(function (d) {
-            if (cwfShowSteps(d.steps || [])) {
+            if (cwfShowSteps(d.steps || [], d.params)) {
                 document.getElementById("cwf-name").value = file.name.replace(/\.ya?ml$/i, "");
                 cwfSetStatus("imported " + file.name + " (not saved)");
             }

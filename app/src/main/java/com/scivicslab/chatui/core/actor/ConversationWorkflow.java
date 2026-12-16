@@ -97,17 +97,39 @@ public final class ConversationWorkflow {
      * @return the workflow as YAML; every value is quoted by the dumper, so a prompt arrives as typed
      */
     public static String yaml(String dispatcher, List<WorkflowStep> steps) {
+        return yaml(dispatcher, steps, Map.of());
+    }
+
+    /**
+     * The workflow for {@code steps}, run with {@code values}
+     * ({@code WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01}). Besides what {@link #yaml(String, List)} says:
+     * the first transition puts each value into the interpreter's state; a step's second transition goes to the step
+     * its {@code onFailure} names; {@code send} and {@code sendTo} keep the reply as {@link #LAST_REPLY}, which
+     * {@code check} reads; {@code readList} keeps a file's lines as {@link #LIST}, from which {@code nextItem} takes
+     * one as {@link WorkflowAction#ITEM}; and a prompt or path holding {@code {{name}}} is kept as typed in the state
+     * and filled in from the state when its action runs, so no typed text becomes part of an expression.
+     *
+     * @param values the values given at the start, by name
+     */
+    public static String yaml(String dispatcher, List<WorkflowStep> steps, Map<String, String> values) {
         Set<String> names = WorkflowStep.workerNames(steps);
         int size = steps.size();
         List<Map<String, Object>> transitions = new ArrayList<>();
-        transitions.add(transition("0", "1", "start", List.of(own("carryOn"))));
+        List<Map<String, Object>> start = new ArrayList<>();
+        start.add(own("carryOn"));
+        // Every key a later action reads is there from the start, so reading one never fails for being absent.
+        start.add(put(LAST_REPLY, ""));
+        start.add(put(LIST, ""));
+        start.add(put(WorkflowAction.ITEM, ""));
+        values.forEach((name, value) -> start.add(put(paramKey(name), value == null ? "" : value)));
+        transitions.add(transition("0", "1", "start", start));
         for (int n = 1; n <= size; n++) {
             WorkflowStep step = steps.get(n - 1);
             String from = String.valueOf(n);
             List<Map<String, Object>> actions = new ArrayList<>();
             for (WorkflowAction a : step.actions()) actions.addAll(actionsOf(a, dispatcher, names));
             transitions.add(transition(from, state(step.onSuccess(n, size), size), "step-" + n, actions));
-            transitions.add(transition(from, state(n + 1, size), "skip-" + n, List.of(own("carryOn"))));
+            transitions.add(transition(from, state(step.onFailure(n, size), size), "skip-" + n, List.of(own("carryOn"))));
         }
 
         Map<String, Object> doc = new LinkedHashMap<>();
@@ -127,12 +149,42 @@ public final class ConversationWorkflow {
 
     /** The workflow actions of one step action; {@code addWorker} also keeps the new worker's full name under its name. */
     private static List<Map<String, Object>> actionsOf(WorkflowAction step, String dispatcher, Set<String> names) {
-        Map<String, Object> args = new LinkedHashMap<>();
         switch (step.action()) {
-            case WorkflowAction.SEND -> args.put("prompt", step.prompt());
+            case WorkflowAction.CHECK -> {
+                return List.of(own("checkState", List.of(LAST_REPLY, step.expect().strip())));
+            }
+            case WorkflowAction.NEXT_ITEM -> {
+                return List.of(own("takeNext", List.of(LIST, WorkflowAction.ITEM)));
+            }
+            default -> { }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        // A text with {{name}} is kept as typed, then read back with each name replaced by its value in the state.
+        String text = step.template();
+        List<String> holes = WorkflowAction.placeholders(text);
+        Object filled = text;
+        if (!holes.isEmpty()) {
+            out.add(put(TEMPLATE, text));
+            StringBuilder expr = new StringBuilder("jexl:state.getString(\"" + TEMPLATE + "\")");
+            for (String name : holes) {
+                String key = WorkflowAction.ITEM.equals(name) ? WorkflowAction.ITEM : paramKey(name);
+                expr.append(".replace(\"{{").append(name).append("}}\", state.getString(\"").append(key).append("\"))");
+            }
+            filled = expr.toString();
+        }
+        Map<String, Object> args = new LinkedHashMap<>();
+        String actor = dispatcher;
+        String method = step.action();
+        switch (step.action()) {
+            case WorkflowAction.SEND -> args.put("prompt", filled);
             case WorkflowAction.SEND_TO -> {
                 args.put("worker", workerArg(step.worker(), names));
-                args.put("prompt", step.prompt());
+                args.put("prompt", filled);
+            }
+            case WorkflowAction.READ_LIST -> {
+                actor = FILES;
+                method = "read";
+                args.put("path", filled);
             }
             case WorkflowAction.ADD_WORKER -> {
                 args.put("provider", step.provider() == null ? "" : step.provider().strip());
@@ -144,21 +196,42 @@ public final class ConversationWorkflow {
         Map<String, Object> action = new LinkedHashMap<>();
         // By its full name: the conversation's own actor, the parent of both, is a plain actor and not an IIActor,
         // so a path relative to the interpreter ("../") does not reach it. The full name is unique to the conversation.
-        action.put("actor", dispatcher);
-        action.put("method", step.action());
+        action.put("actor", actor);
+        action.put("method", method);
         action.put("arguments", args);
         // Direct: the call is made on the interpreter's mailbox virtual thread, which waits there for the dispatcher.
         action.put("execution", "direct");
-        if (!WorkflowAction.ADD_WORKER.equals(step.action())) return List.of(action);
+        out.add(action);
+        // What the action answered is kept where the later actions look for it.
+        switch (step.action()) {
+            case WorkflowAction.ADD_WORKER -> out.add(put(workerKey(step.worker().strip()), "jexl:result"));
+            case WorkflowAction.SEND, WorkflowAction.SEND_TO -> out.add(put(LAST_REPLY, "jexl:result"));
+            case WorkflowAction.READ_LIST -> out.add(put(LIST, "jexl:result"));
+            default -> { }
+        }
+        return out;
+    }
+
+    /** Where the interpreter's state keeps the reply of the latest {@code send} or {@code sendTo}. */
+    static final String LAST_REPLY = "lastReply";
+    /** Where it keeps the lines {@code readList} read that {@code nextItem} has not taken yet. */
+    static final String LIST = "list";
+    /** Where it keeps, as typed, the prompt or path being filled in. */
+    static final String TEMPLATE = "template";
+    /** The actor a workflow reads files through, inside the instance's readable range. */
+    static final String FILES = com.scivicslab.turingworkflow.plugins.rstframe.FileGate.ACTOR;
+
+    /** @return where the interpreter's state keeps the value given at the start under {@code name} */
+    static String paramKey(String name) {
+        return "param_" + name;
+    }
+
+    /** An action of the interpreter itself that puts {@code value} into its state at {@code key}. */
+    private static Map<String, Object> put(String key, String value) {
         Map<String, Object> keep = new LinkedHashMap<>();
-        keep.put("path", workerKey(step.worker().strip()));
-        keep.put("value", "jexl:result");
-        Map<String, Object> put = new LinkedHashMap<>();
-        put.put("actor", "this");
-        put.put("method", "putJson");
-        put.put("arguments", keep);
-        put.put("execution", "direct");
-        return List.of(action, put);
+        keep.put("path", key);
+        keep.put("value", value);
+        return own("putJson", keep);
     }
 
     /** A worker an {@code addWorker} action named is read from the interpreter's state; anything else is a conversation's id. */
@@ -182,10 +255,14 @@ public final class ConversationWorkflow {
 
     /** A step of the interpreter itself; direct, because the run itself occupies the interpreter's mailbox. */
     private static Map<String, Object> own(String method) {
+        return own(method, List.of());
+    }
+
+    private static Map<String, Object> own(String method, Object arguments) {
         Map<String, Object> action = new LinkedHashMap<>();
         action.put("actor", "this");
         action.put("method", method);
-        action.put("arguments", List.of());
+        action.put("arguments", arguments);
         action.put("execution", "direct");
         return action;
     }
@@ -208,10 +285,29 @@ public final class ConversationWorkflow {
      * @throws IllegalStateException    when the conversation has no interpreter, or is still running an earlier list
      */
     public static CompletableFuture<String> start(IIActorSystem system, String chat, List<WorkflowStep> steps) {
-        WorkflowStep.check(steps);
+        return start(system, chat, steps, Map.of());
+    }
+
+    /**
+     * Starts running {@code steps} with the values given for the list's parameters.
+     *
+     * @param values the values, by name; a prompt or a path holds one as {@code {{name}}}
+     * @throws IllegalArgumentException naming the first step that cannot run, or the value that may not be given
+     * @throws IllegalStateException    when the conversation has no interpreter, or is still running an earlier list
+     */
+    public static CompletableFuture<String> start(IIActorSystem system, String chat, List<WorkflowStep> steps,
+                                                  Map<String, String> values) {
+        values.forEach((name, value) -> {
+            String why = WorkflowParam.nameProblem(name);
+            if (why != null) throw new IllegalArgumentException(why);
+            if (value != null && value.startsWith("jexl:")) {
+                throw new IllegalArgumentException("the value of " + name + " may not start with 'jexl:'");
+            }
+        });
+        WorkflowStep.check(steps, values.keySet());
         PlanRunnerIIAR interpreter = interpreterOf(system, chat)
                 .orElseThrow(() -> new IllegalStateException("no workflow interpreter for " + chat));
-        String yaml = yaml(chat + WorkflowActionDispatcher.SUFFIX, steps);
+        String yaml = yaml(chat + WorkflowActionDispatcher.SUFFIX, steps, values);
         // Refused at once rather than queued behind a run that still occupies the mailbox.
         Run before = interpreter.getAttribute(RUN);
         if (before != null && !before.outcome().isDone()) {

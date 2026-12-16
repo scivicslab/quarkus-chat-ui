@@ -3139,9 +3139,20 @@ public class ChatUiActorSystem implements ConversationControls {
      * @throws IllegalStateException    when the conversation is still running an earlier list
      */
     public String startConversationWorkflow(String projectId, String chatId, List<WorkflowStep> steps) {
+        return startConversationWorkflow(projectId, chatId, steps, Map.of());
+    }
+
+    /**
+     * Starts running {@code steps} with the values given for the list's parameters
+     * ({@code WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01}).
+     *
+     * @param values the values by name; a prompt or a path holds one as {@code {{name}}}
+     */
+    public String startConversationWorkflow(String projectId, String chatId, List<WorkflowStep> steps,
+                                            Map<String, String> values) {
         if (!hasChat(projectId, chatId)) throw new IllegalArgumentException("no such conversation");
         String chat = chatActorName(projectId, chatId);
-        ConversationWorkflow.start(actorSystem, chat, steps);
+        ConversationWorkflow.start(actorSystem, chat, steps, values);
         return ConversationWorkflow.snapshot(actorSystem, chat).map(ConversationWorkflow.Snapshot::current).orElse("0");
     }
 

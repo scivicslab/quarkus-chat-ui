@@ -39,6 +39,23 @@ class PromptListRepositoryTest {
         return java.util.Arrays.stream(prompts).map(WorkflowStep::send).toList();
     }
 
+    /** WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01. */
+    @Test
+    void aListIsSavedWithTheValuesItAsksForAndItsFailureTargets() {
+        PromptListRepository repo = new PromptListRepository(dataSource(dir.resolve("iolog").toString(), 28098));
+        com.scivicslab.chatui.core.actor.WorkflowList list = new com.scivicslab.chatui.core.actor.WorkflowList(
+                List.of(new com.scivicslab.chatui.core.actor.WorkflowParam("target", "調べる物", ""),
+                        new com.scivicslab.chatui.core.actor.WorkflowParam("dir", "", "/tmp/x")),
+                List.of(new WorkflowStep(List.of(com.scivicslab.chatui.core.actor.WorkflowAction.nextItem()), "", "end"),
+                        WorkflowStep.send("{{item}} / {{target}}")));
+        repo.saveList("project1", "survey", list);
+        assertEquals(Optional.of(list), repo.readList("project1", "survey"));
+        assertEquals(2, repo.list("project1").get(0).count());
+        // A list saved without params reads as one that asks for nothing.
+        repo.save("project1", "plain", sends("a"));
+        assertEquals(List.of(), repo.readList("project1", "plain").orElseThrow().params());
+    }
+
     @Test
     void savedListsAreListedReadReplacedAndDeletedPerProject() {
         PromptListRepository repo = new PromptListRepository(dataSource(dir.resolve("iolog").toString(), 28098));

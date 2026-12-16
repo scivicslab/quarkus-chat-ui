@@ -12,16 +12,27 @@ import java.util.Set;
  * state of the workflow, with the actions it runs in order and the step to go to when they all succeed. When one
  * action fails the rest are not run, and the run goes on to the next step.
  *
- * @param actions what the step does, in order; at least one
- * @param next    where to go on success: blank for the next step, {@code end}, or a step number from 1
+ * <p>Where a failed step goes can be chosen too ({@code WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01}), so
+ * a step whose action is a question ({@code check}, {@code nextItem}) has two ways out.</p>
+ *
+ * @param actions   what the step does, in order; at least one
+ * @param next      where to go on success: blank for the next step, {@code end}, or a step number from 1
+ * @param onFailure where to go when an action fails, written the same way; blank for the next step
  */
-public record WorkflowStep(List<WorkflowAction> actions, String next) {
+public record WorkflowStep(List<WorkflowAction> actions, String next, String onFailure) {
 
     /** The value of {@code next} that ends the run. */
     public static final String END = "end";
 
     public WorkflowStep {
         actions = actions == null ? List.of() : List.copyOf(actions);
+        next = next == null ? "" : next;
+        onFailure = onFailure == null ? "" : onFailure;
+    }
+
+    /** A step that goes to the next step when an action fails. */
+    public WorkflowStep(List<WorkflowAction> actions, String next) {
+        this(actions, next, "");
     }
 
     /** A step of one action. */
@@ -47,7 +58,7 @@ public record WorkflowStep(List<WorkflowAction> actions, String next) {
         } else {
             actions.add(WorkflowAction.fromMap(m));
         }
-        return new WorkflowStep(actions, WorkflowAction.text(m.get("next")));
+        return new WorkflowStep(actions, WorkflowAction.text(m.get("next")), WorkflowAction.text(m.get("onFailure")));
     }
 
     /** @return the step as a map, in a fixed order, for YAML */
@@ -55,6 +66,7 @@ public record WorkflowStep(List<WorkflowAction> actions, String next) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("actions", actions.stream().map(WorkflowAction::toMap).toList());
         if (!WorkflowAction.blank(next)) m.put("next", next);
+        if (!WorkflowAction.blank(onFailure)) m.put("onFailure", onFailure);
         return m;
     }
 
@@ -64,33 +76,44 @@ public record WorkflowStep(List<WorkflowAction> actions, String next) {
      * @throws IllegalArgumentException naming the first step (and action) that cannot, and why
      */
     public static void check(List<WorkflowStep> steps) {
+        check(steps, Set.of());
+    }
+
+    /**
+     * Checks that every step can run with the values given at the start.
+     *
+     * @param params the names of those values, which a prompt or a path may hold as {@code {{name}}}
+     * @throws IllegalArgumentException naming the first step (and action) that cannot, and why
+     */
+    public static void check(List<WorkflowStep> steps, Set<String> params) {
         if (steps == null || steps.isEmpty()) throw new IllegalArgumentException("no step to run");
         Set<String> names = workerNames(steps);
         for (int n = 1; n <= steps.size(); n++) {
             WorkflowStep r = steps.get(n - 1);
             if (r == null || r.actions.isEmpty()) throw new IllegalArgumentException("step " + n + " has no action");
             for (int k = 1; k <= r.actions.size(); k++) {
-                String why = r.actions.get(k - 1).problem(names);
+                String why = r.actions.get(k - 1).problem(names, params);
                 if (why != null) {
                     String where = r.actions.size() > 1 ? "step " + n + ", action " + k : "step " + n;
                     throw new IllegalArgumentException(where + ": " + why);
                 }
             }
-            String why = r.nextProblem(steps.size());
+            String why = targetProblem("next", r.next, steps.size());
+            if (why == null) why = targetProblem("onFailure", r.onFailure, steps.size());
             if (why != null) throw new IllegalArgumentException("step " + n + ": " + why);
         }
     }
 
-    private String nextProblem(int rows) {
-        if (!WorkflowAction.blank(next) && next.startsWith("jexl:")) return "a value may not start with 'jexl:'";
-        if (WorkflowAction.blank(next) || END.equals(next.strip())) return null;
+    private static String targetProblem(String what, String target, int rows) {
+        if (!WorkflowAction.blank(target) && target.startsWith("jexl:")) return "a value may not start with 'jexl:'";
+        if (WorkflowAction.blank(target) || END.equals(target.strip())) return null;
         int k;
         try {
-            k = Integer.parseInt(next.strip());
+            k = Integer.parseInt(target.strip());
         } catch (NumberFormatException e) {
-            return "next is a step number, 'end' or blank, not '" + next + "'";
+            return what + " is a step number, 'end' or blank, not '" + target + "'";
         }
-        if (k < 1 || k > rows) return "next step " + k + " is not between 1 and " + rows;
+        if (k < 1 || k > rows) return what + " step " + k + " is not between 1 and " + rows;
         return null;
     }
 
@@ -112,8 +135,17 @@ public record WorkflowStep(List<WorkflowAction> actions, String next) {
      * @return the step number to go to on success, from 1; {@code rows + 1} for the end
      */
     int onSuccess(int n, int rows) {
-        if (WorkflowAction.blank(next)) return n + 1;
-        if (END.equals(next.strip())) return rows + 1;
-        return Integer.parseInt(next.strip());
+        return target(next, n, rows);
+    }
+
+    /** @return the step number to go to when an action fails, from 1; {@code rows + 1} for the end */
+    int onFailure(int n, int rows) {
+        return target(onFailure, n, rows);
+    }
+
+    private static int target(String target, int n, int rows) {
+        if (WorkflowAction.blank(target)) return n + 1;
+        if (END.equals(target.strip())) return rows + 1;
+        return Integer.parseInt(target.strip());
     }
 }
