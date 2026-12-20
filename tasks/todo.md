@@ -1820,3 +1820,14 @@ Review
 - t1398 fix 2: `ScopeKeyInterceptor` returns to the Vert.x context with `Future.fromCompletionStage(stage, context)` (Vert.x's own hand-over, as `RelayProxy` does); no executor.
 - t1398 fix 3: tests use `Waits` (pause / join / await / until: scheduler message completes a future the test joins). `Process.waitFor` in main became `Process.onExit().get(...)` (a future the JDK completes, joined on the spot).
 - Scanner test data (`ConcurrencyPrimitiveRatchetTest` text blocks) names the primitives as strings to detect; it is not a use.
+
+## TurnNarration_261221_oo01: explain the running turn on a button press (branch `turn-narration`)
+
+Plan (approved 2026-12-21, doc 440_TurnNarration_261221_oo01)
+- [ ] 1. `TurnNarrationPromptTest` first (red), then `TurnNarrationPrompt` (green)
+- [ ] `ChatUiActorSystem.narrate`, `ChatResource` `narrate/stream`, right-pane `Narrate turn` view
+- [ ] 2. Full `mvn install` on W206 pod `mvn-chatui-440`
+- [ ] 3. e2e `TurnNarrationCheck` with `ScriptedModelServer` `SCENARIO-N` on W206
+- [ ] 4. Place jars under new names, relink, `restart-all`
+- [ ] 5. Real-model check on a throwaway 28012 conversation (GLM-5.3)
+- [ ] 6. Clean up, write results into doc 440, commit (no push)
