@@ -1017,3 +1017,10 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 .cwf-param .cwf-param-name { flex: 0 0 6em; color: var(--text-secondary, #8a8a8a); overflow: hidden; text-overflow: ellipsis; }
 .cwf-param input[type=text] { flex: 1 1 auto; min-width: 0; background: var(--bg-secondary, #2a2a2a); color: var(--text-primary, #e6e6e6); border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
 .cwf-step .cwf-step-foot { flex-wrap: wrap; }
+
+/* Narrate turn tab (TurnNarration_261221_oo01) */
+#narrate-list { padding: 6px 8px; overflow-y: auto; }
+.narrate-item { border-bottom: 1px solid rgba(128,128,128,0.3); padding: 6px 0; }
+.narrate-head { font-size: 0.85em; opacity: 0.7; margin-bottom: 3px; }
+.narrate-body { white-space: pre-wrap; line-height: 1.5; }
+.narrate-error .narrate-body { color: #d66; }

@@ -456,6 +456,34 @@ public class ChatResource {
     }
 
     /**
+     * Says in words what this conversation's latest turn is doing ({@code TurnNarration_261221_oo01}), sending the
+     * explanation as the model writes it. Each element is a JSON object: {@code {"type":"delta","content"}} for a
+     * piece, then one {@code {"type":"done","narration","model","turn","modelSteps","toolCalls"}}, or one
+     * {@code {"type":"error","kind","message"}} whose {@code kind} is {@code UNKNOWN_CHAT}, {@code NO_STEPS} or
+     * {@code NO_ANSWER}. Nothing is added to the conversation.
+     */
+    @POST
+    @Path("/{projectId}/chats/{chatId}/narrate/stream")
+    @Produces(MediaType.SERVER_SENT_EVENTS)
+    @RestSseElementType(MediaType.TEXT_PLAIN)
+    public Multi<String> narrateStream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId) {
+        // Blocks on the model like translateStream, so it runs the same way.
+        return PooledStream.of(send -> {
+            ChatUiActorSystem.Narration n = actorSystem.narrate(projectId, chatId,
+                    piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
+            if (n.kind() == ChatUiActorSystem.Narration.Kind.DONE) {
+                send.accept(translationEvent(Map.of("type", "done", "narration", n.text(),
+                        "model", n.model() == null ? "" : n.model(), "turn", n.turn(),
+                        "modelSteps", n.modelSteps(), "toolCalls", n.toolCalls())));
+            } else {
+                send.accept(translationEvent(Map.of("type", "error", "kind", n.kind().name(),
+                        "message", n.reason())));
+            }
+        }, failure -> translationEvent(Map.of("type", "error", "kind", "NO_ANSWER",
+                "message", String.valueOf(failure.getMessage()))));
+    }
+
+    /**
      * Sets the name a person reads for a project ({@code ProjectProperty_260929_oo01}).
      *
      * @param projectId the project to name

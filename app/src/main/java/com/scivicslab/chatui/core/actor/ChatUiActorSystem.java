@@ -1064,6 +1064,73 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     /**
+     * What {@link #narrate} gave back: the explanation, the model that wrote it and the turn it read, or why there is
+     * none.
+     */
+    public record Narration(Kind kind, String text, String model, int turn, int modelSteps, int toolCalls,
+                            String reason) {
+        /** {@code DONE}, or why nothing was explained. */
+        public enum Kind { DONE, UNKNOWN_CHAT, NO_STEPS, NO_ANSWER }
+
+        static Narration refused(Kind kind, String reason) {
+            return new Narration(kind, null, null, 0, 0, 0, reason);
+        }
+    }
+
+    /**
+     * Says in words what a conversation's latest turn is doing, from the steps it has recorded so far
+     * ({@code TurnNarration_261221_oo01}).
+     *
+     * <p>Through the provider kept for translating, for the reasons {@link #translate} gives: the conversation's own
+     * provider is busy answering the turn being explained, and a Claude Code or Codex conversation has none to ask. The
+     * steps are read from the I/O log, where the agent loop and the CLI harnesses record them as they happen. The
+     * explanation is not added to the conversation; what was sent and what came back are recorded in its session
+     * under the label {@code narration}.</p>
+     *
+     * @param onDelta receives each piece of the explanation, in order, on the translator's own thread; it must not
+     *                block
+     */
+    public Narration narrate(String projectId, String chatId, java.util.function.Consumer<String> onDelta) {
+        String conversation = chatActorName(projectId, chatId);
+        if (!chats.containsKey(conversation)) {
+            return Narration.refused(Narration.Kind.UNKNOWN_CHAT, "no such conversation: " + conversation);
+        }
+        if (ioLogStore == null || ioLogView == null) {
+            return Narration.refused(Narration.Kind.NO_STEPS, "this instance keeps no I/O log");
+        }
+        long session = ioLogStore.ensureSession(conversation);
+        int turnNo = ioLogView.lastTurnNumber(session);
+        ChatSessionIIAR chat = chatSessions.get(conversation);
+        Long runningSince = chat == null ? null : chat.runningSinceDirect();
+        var material = com.scivicslab.chatui.narration.TurnNarrationPrompt.material(
+                turnNo <= 0 ? null : ioLogView.traceTurn(session, turnNo), runningSince, System.currentTimeMillis());
+        if (material == null) {
+            return Narration.refused(Narration.Kind.NO_STEPS, "this turn has no step recorded yet");
+        }
+        String prompt = com.scivicslab.chatui.narration.TurnNarrationPrompt.of(material.text());
+        String[] answer;
+        try {
+            answer = translator().ask(p -> {
+                OpenAiCompatProvider local = (OpenAiCompatProvider) p;
+                return new String[] { local.completeOutsideConversationStreaming(prompt, onDelta),
+                        local.getCurrentModel() };
+            }).get(5, TimeUnit.MINUTES);
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "Narration of " + conversation + " failed", e);
+            answer = new String[] { null, null };
+        }
+        String text = answer[0] == null ? null : answer[0].strip();
+        ioLogStore.record(session, conversation, "narration",
+                "TURN: " + material.turn() + "\nMODEL: " + answer[1]
+                        + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n" + (text == null ? "(no answer)" : text));
+        if (text == null || text.isEmpty()) {
+            return Narration.refused(Narration.Kind.NO_ANSWER, "the model gave no explanation");
+        }
+        return new Narration(Narration.Kind.DONE, text, answer[1], material.turn(), material.modelSteps(),
+                material.toolCalls(), "");
+    }
+
+    /**
      * What {@link #suggestQuestion} or {@link #suggestFollowups} gave back: the question and its
      * choices, or the follow-up prompts, with the model that answered; or why there is nothing.
      */

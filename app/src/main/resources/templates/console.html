@@ -267,6 +267,7 @@
                     <option value="agentloop" data-perspective="chat">Agent Loop</option>
                     <option value="logsearch" data-perspective="chat">Log Search</option>
                     <option value="tokens" data-perspective="chat">Tokens</option>
+                    <option value="narrate" data-perspective="chat">Narrate turn</option>
                     <option value="suggest" data-perspective="chat">Suggest prompt</option>
                     <option value="convworkflow" data-perspective="chat">Workflow</option>
                     <option value="projectprop" data-perspective="project" data-default>Project Property</option>
@@ -426,6 +427,13 @@
                     </div>
                     <div id="suggest-picture-reason" hidden></div>
                     <div id="suggest-body"></div>
+                </section>
+                <section id="tab-narrate" class="rtab-content" data-perspective="chat">
+                    <div class="tab-toolbar">
+                        <button id="narrate-btn" type="button">Explain now</button>
+                        <span id="narrate-status"></span>
+                    </div>
+                    <div id="narrate-list"></div>
                 </section>
                 <section id="tab-tokens" class="rtab-content" data-perspective="chat">
                     <div class="tab-toolbar">

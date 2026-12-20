@@ -31,6 +31,7 @@
         agentloop: "This conversation runs each of its turns by the agent loop shown here; choose another one to change how it works.",
         convworkflow: "Line up steps and press Run. Each step runs its actions in order: send a prompt to this conversation or to a worker, add or remove a worker. A step whose actions all succeed goes where it says; one whose action fails (an error or no reply in time) goes to the next step.",
         suggest: "When you cannot decide what to say next, get long instructions suggested from the conversation's overall picture and the assistant's last message, and put one in the input box; nothing is sent.",
+        narrate: "When this conversation keeps calling tools and no answer comes back, press Explain now to have the Local LLM read the steps of its current turn and say in words what it is doing; nothing is added to the conversation.",
         tokens: "When this conversation's window fills up, see here which part of its first request takes the tokens and who can cut it; nothing here cuts anything.",
         logsearch: "When you remember what was said but not which conversation said it, search here: it covers every conversation this instance recorded.",
         actions: "A workflow step names an actor and one of its actions, so while writing a workflow, look up here which actors exist and what each action takes.",
@@ -75,6 +76,7 @@
         if (tab === "agentloop") wfOnShow();
         if (tab === "logsearch") lsearchOnShow();
         if (tab === "tokens") tokensLoad();
+        if (tab === "narrate") narrOnShow();
         if (tab === "suggest") suggestOnShow();
         if (tab === "jobrun") jobRunOnShow();
         if (tab === "jobs") jobsOnShow();
@@ -2072,6 +2074,9 @@
         if (document.getElementById("tab-agentloop") && document.getElementById("tab-agentloop").classList.contains("active")) {
             wfOnShow();
         }
+        if (document.getElementById("tab-narrate") && document.getElementById("tab-narrate").classList.contains("active")) {
+            narrOnShow();
+        }
         if (document.getElementById("tab-tokens") && document.getElementById("tab-tokens").classList.contains("active")) {
             tokensLoad();
         }
@@ -3943,6 +3948,120 @@
         if (refresh) refresh.addEventListener("click", tokensLoad);
     }
 
+    // ── Narrate turn tab (TurnNarration_261221_oo01) ─────────────────────────
+    // One press asks the server to have the Local LLM read the steps the conversation's latest turn has recorded and
+    // say what it is doing. The explanations are kept per conversation while the page is open, newest first; the
+    // record of each stays in the I/O log under the label "narration".
+    var narrEntries = {};   // "projectId/chatId" -> [{at, state, text, turn, modelSteps, toolCalls, model, message}]
+    var narrBusy = {};      // "projectId/chatId" -> true while an explanation is being written
+
+    function narrKey() {
+        var c = (typeof window.chatUiGetActiveChat === "function") ? window.chatUiGetActiveChat() : null;
+        return c ? c.projectId + "/" + c.chatId : null;
+    }
+
+    function narrDraw() {
+        var key = narrKey();
+        var list = document.getElementById("narrate-list");
+        var btn = document.getElementById("narrate-btn");
+        var status = document.getElementById("narrate-status");
+        if (!list || !btn) return;
+        btn.disabled = !key || !!narrBusy[key];
+        if (status) status.textContent = key && narrBusy[key] ? "writing…" : "";
+        list.textContent = "";
+        (narrEntries[key] || []).forEach(function (e) {
+            var item = document.createElement("div");
+            item.className = "narrate-item" + (e.state === "error" ? " narrate-error" : "");
+            var head = document.createElement("div");
+            head.className = "narrate-head";
+            var parts = [e.at.toLocaleTimeString()];
+            if (e.turn) parts.push("turn " + e.turn);
+            if (e.state === "done") parts.push(e.modelSteps + " model steps, " + e.toolCalls + " tool calls");
+            if (e.model) parts.push(e.model);
+            head.textContent = parts.join(" · ");
+            var body = document.createElement("div");
+            body.className = "narrate-body";
+            body.textContent = e.state === "error" ? (e.message || "no explanation")
+                    : (e.text || (e.state === "pending" ? "reading the steps…" : ""));
+            item.appendChild(head);
+            item.appendChild(body);
+            list.appendChild(item);
+        });
+    }
+
+    function narrOnShow() { narrDraw(); }
+
+    function narrExplain() {
+        var key = narrKey();
+        var url = activeChatUrl("/narrate/stream");
+        if (!key || !url || narrBusy[key]) return;
+        var entry = { at: new Date(), state: "pending", text: "" };
+        (narrEntries[key] = narrEntries[key] || []).unshift(entry);
+        narrBusy[key] = true;
+        narrDraw();
+        function handle(ev) {
+            if (ev.type === "delta") {
+                entry.state = "streaming";
+                entry.text += ev.content;
+            } else if (ev.type === "done") {
+                entry.state = "done";
+                entry.text = ev.narration;
+                entry.model = ev.model;
+                entry.turn = ev.turn;
+                entry.modelSteps = ev.modelSteps;
+                entry.toolCalls = ev.toolCalls;
+            } else if (ev.type === "error") {
+                entry.state = "error";
+                entry.message = ev.kind === "NO_STEPS"
+                        ? "This turn has no step recorded yet, so there is nothing to explain."
+                        : (ev.message || "no explanation");
+            }
+            narrDraw();
+        }
+        fetch(url, { method: "POST" })
+            .then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                var reader = r.body.getReader();
+                var decoder = new TextDecoder();
+                var buffer = "";
+                function pump() {
+                    return reader.read().then(function (chunk) {
+                        if (chunk.done) return;
+                        buffer += decoder.decode(chunk.value, { stream: true });
+                        var end;
+                        while ((end = buffer.search(/\r?\n\r?\n/)) >= 0) {
+                            var raw = buffer.slice(0, end);
+                            buffer = buffer.slice(end).replace(/^\r?\n\r?\n/, "");
+                            var data = raw.split(/\r?\n/)
+                                .filter(function (l) { return l.indexOf("data:") === 0; })
+                                .map(function (l) { return l.slice(5).replace(/^ /, ""); })
+                                .join("\n");
+                            if (data) handle(JSON.parse(data));
+                        }
+                        return pump();
+                    });
+                }
+                return pump();
+            })
+            .then(function () {
+                // A stream that ended without a "done" or an "error" element was cut short.
+                if (entry.state === "pending" || entry.state === "streaming") {
+                    entry.state = "error";
+                    entry.message = "the explanation stopped before it was complete";
+                }
+            })
+            .catch(function (e) { entry.state = "error"; entry.message = e.message; })
+            .then(function () {
+                delete narrBusy[key];
+                narrDraw();
+            });
+    }
+
+    function initNarrate() {
+        var btn = document.getElementById("narrate-btn");
+        if (btn) btn.addEventListener("click", narrExplain);
+    }
+
     // ── Log Search tab (CrossConversationLogSearch_260913_oo01) ──────────────
     // The Sessions tab answers about the conversation that is open. This one asks the whole I/O
     // log database at once, so a conversation whose actor was removed (loader.removeChild leaves
@@ -4764,6 +4883,7 @@
         initLsearch();
         initCwf();
         initTokens();
+        initNarrate();
         initSuggest();
         initExtensions();
         initProjectWorkflows();

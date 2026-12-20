@@ -47,6 +47,11 @@ import java.util.regex.Pattern;
  * <li>A prediction request from the Suggest prompt button: six prompts {@code PREDICT-ONE} to {@code PREDICT-SIX} in a
  * fenced JSON array, or a sentence that is no list when the conversation holds {@code PREDICT-BAD} (SuggestPromptCheck).</li>
  * <li>A work frame update request from the keeper (\"You keep a work frame ...\"): a patch with two open topics, the first with two steps.</li>
+ * <li>{@code SCENARIO-N}: {@code read} three files one after another, then wait 30 seconds before the answer
+ * {@code N-DONE}, so the turn is still running when the check asks for an explanation. An explanation request from the
+ * Narrate turn view ("Below is the record of an AI agent's current turn") is answered with {@code NARRATION-OK} and
+ * what its record holds: the tools named, the model step and tool call counts, and whether the turn had ended
+ * (TurnNarrationCheck, TurnNarration_261221_oo01).</li>
  * <li>Anything else: "OK. I will report back in 12 minutes."</li>
  * </ul>
  * When the request carries {@code tools}, as the openai-compat provider sends them, a scripted call is sent as
@@ -56,6 +61,12 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public class ScriptedModelServer {
+
+    /** The {@code read} calls SCENARIO-N has made in its current turn. */
+    static final java.util.concurrent.atomic.AtomicInteger narrationReads = new java.util.concurrent.atomic.AtomicInteger();
+
+    static final Pattern NARRATION_COUNTS = Pattern.compile("So far it has made (\\d+) model steps and (\\d+) tool calls");
+    static final Pattern NARRATION_TOOL = Pattern.compile(", tool (\\S+):");
 
     /** Set once the first update of a conversation holding REREAD-ONCE has been answered with {}. */
     static volatile boolean rereadAnswered;
@@ -228,6 +239,13 @@ public class ScriptedModelServer {
             </invoke>
             </function_calls>""";
 
+    static final String READ_N = """
+            <function_calls>
+            <invoke name="read">
+            <parameter name="path">narration-e2e-%d.txt</parameter>
+            </invoke>
+            </function_calls>""";
+
     static final Pattern INVOKE = Pattern.compile("<invoke name=\"([^\"]+)\">(.*?)</invoke>", Pattern.DOTALL);
     static final Pattern PARAMETER = Pattern.compile("<parameter name=\"([^\"]+)\">(.*?)</parameter>", Pattern.DOTALL);
 
@@ -272,6 +290,17 @@ public class ScriptedModelServer {
 
     /** What the script answers to a call whose last message is {@code last}; {@code whole} is every message. */
     static String answer(String last, String whole) throws Exception {
+        // The Narrate turn view: say back what the record holds, so the check can see what the material was made from.
+        // First, because the record quotes other requests (the end-of-turn reminder check is one of its steps).
+        if (last.startsWith("Below is the record of an AI agent's current turn")) {
+            Matcher counts = NARRATION_COUNTS.matcher(last);
+            java.util.Set<String> tools = new java.util.TreeSet<>();
+            Matcher tool = NARRATION_TOOL.matcher(last);
+            while (tool.find()) tools.add(tool.group(1));
+            return "NARRATION-OK tools=" + String.join(",", tools)
+                    + (counts.find() ? " modelSteps=" + counts.group(1) + " toolCalls=" + counts.group(2) : " no-counts")
+                    + (last.contains("has not ended") ? " running" : " ended");
+        }
         // Pictures an answer refers to (LocalImageCheck): the files are made by that check under /tmp/imgcheck.
         if (last.contains("IMG-SHOW")) {
             return "A abs inside:\n\n![inside](/tmp/imgcheck/home/works/in.png)\n\nB outside:\n\n![outside](/tmp/imgcheck/outside/o.png)\n\n"
@@ -282,6 +311,16 @@ public class ScriptedModelServer {
         }
         if (last.contains("bookkeeping check")) {
             return last.contains("I will report back") ? "REGISTER 12 | \"I will report back\"" : "NONE | nothing promised";
+        }
+        if (last.contains("SCENARIO-N")) {
+            narrationReads.set(1);
+            return READ_N.formatted(1);
+        }
+        if (last.contains("Tool result (read)") && whole.contains("SCENARIO-N")) {
+            int n = narrationReads.incrementAndGet();
+            if (n <= 3) return READ_N.formatted(n);
+            Thread.sleep(30_000);   // the turn stays running while the check asks for an explanation
+            return "N-DONE";
         }
         if (last.contains("TASK-WORK")) {
             Thread.sleep(3_600_000);   // the long turn
