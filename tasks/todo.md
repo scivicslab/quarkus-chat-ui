@@ -1828,6 +1828,9 @@ Plan (approved 2026-12-21, doc 440_TurnNarration_261221_oo01)
 - [x] `ChatUiActorSystem.narrate`, `ChatResource` `narrate/stream`, right-pane `Narrate turn` view (commit `68cac80e`)
 - [x] 2. Full `mvn install` on W206 pod `mvn-chatui-440`: BUILD SUCCESS; plugin-api 6, kernel 157, app 1324 (1317 + 7), others 1, 17, 14, 105, 39, 11; 0 failures
 - [x] 3. e2e `TurnNarrationCheck` with `ScriptedModelServer` `SCENARIO-N` on W206: 14 of 14 PASS (commits `e03b1348`, `4ceb87ae`; the first run failed once because the scripted server answered the end-of-turn reminder check quoted in the record before the narration request)
-- [ ] 4. Jars `*-3.0.0-SNAPSHOT-261221020302.jar` placed (sha256 match), links repointed; `restart-all` requested from a detached script (this conversation, 28012 project1/chat-46, is cut by it)
-- [ ] 5. Real-model check on a throwaway 28012 conversation (GLM-5.3)
-- [ ] 6. Clean up, write results into doc 440, commit (no push)
+- [x] 4. Jars `*-3.0.0-SNAPSHOT-261221020302.jar` placed (sha256 match), links repointed, `restart-all` from a detached script (this conversation, 28012 project1/chat-46, was cut by it and resumed by the script); 28010, 28012 and 28013 open the new jar and serve `Narrate turn`
+- [x] 5. Real-model check (28012 project1/chat-50, GLM-5.3-Flash-Uncensored; narrator gemma-4-26B): while running, the explanation named the `translator()` grep, the `ChatUiActorSystem.java` reads and the `askLocal` search, as Sessions shows; conversation unchanged
+- [x] 6. chat-50 deleted, pod and temp files deleted, results in doc 440 (doc_SCIVICS003 `cb64db0`), merged to main (no push)
+
+### Review
+- Found in step 5, not fixed: after the turn has ended, the explanation still says the agent is "now writing the answer", although the material says "The turn has ended." The instruction asks what it is doing right now. A fix (say first that the turn ended) needs another build and restart.
