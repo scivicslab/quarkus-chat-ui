@@ -106,8 +106,9 @@ public class TurnNarrationCheck {
             String requestBefore = get(CHAT + "/request-messages");
             String[] ended = explain(page, 2);
             page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("/tmp/uitest/narrate-2-ended.png")));
-            check(ended[1].contains("modelSteps=4 toolCalls=3") && ended[1].contains(" ended"),
-                    "after the end the explanation has one more model step and says the turn ended: " + ended[1]);
+            // The end-of-turn reminder check is recorded as a tool step of the turn (reminder_decision), as Sessions shows it.
+            check(ended[1].contains("tools=read,reminder_decision modelSteps=4 toolCalls=4") && ended[1].contains(" ended"),
+                    "after the end the explanation is made from more steps and says the turn ended: " + ended[1]);
             check(page.locator("#narrate-list .narrate-item").count() == 3, "the three explanations are listed, newest first");
             check(get(CHAT + "/conversation").equals(conversation), "the conversation is unchanged by the press");
             check(get(CHAT + "/request-messages").equals(requestBefore), "the request messages are unchanged by the press");
