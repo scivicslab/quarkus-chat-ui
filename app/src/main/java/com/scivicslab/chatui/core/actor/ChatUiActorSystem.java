@@ -1070,7 +1070,7 @@ public class ChatUiActorSystem implements ConversationControls {
     public record Narration(Kind kind, String text, String model, int turn, int modelSteps, int toolCalls,
                             String reason) {
         /** {@code DONE}, or why nothing was explained. */
-        public enum Kind { DONE, UNKNOWN_CHAT, NO_STEPS, NO_ANSWER }
+        public enum Kind { DONE, UNKNOWN_LANGUAGE, UNKNOWN_CHAT, NO_STEPS, NO_ANSWER }
 
         static Narration refused(Kind kind, String reason) {
             return new Narration(kind, null, null, 0, 0, 0, reason);
@@ -1087,10 +1087,17 @@ public class ChatUiActorSystem implements ConversationControls {
      * explanation is not added to the conversation; what was sent and what came back are recorded in its session
      * under the label {@code narration}.</p>
      *
-     * @param onDelta receives each piece of the explanation, in order, on the translator's own thread; it must not
-     *                block
+     * @param languageCode the language to explain in, a code from {@link TranslationLanguages#ALL}
+     *                     ({@code NarrationLanguage_261221_oo01})
+     * @param onDelta      receives each piece of the explanation, in order, on the translator's own thread; it must
+     *                     not block
      */
-    public Narration narrate(String projectId, String chatId, java.util.function.Consumer<String> onDelta) {
+    public Narration narrate(String projectId, String chatId, String languageCode,
+                             java.util.function.Consumer<String> onDelta) {
+        var language = TranslationLanguages.find(languageCode);
+        if (language.isEmpty()) {
+            return Narration.refused(Narration.Kind.UNKNOWN_LANGUAGE, "unknown language: " + languageCode);
+        }
         String conversation = chatActorName(projectId, chatId);
         if (!chats.containsKey(conversation)) {
             return Narration.refused(Narration.Kind.UNKNOWN_CHAT, "no such conversation: " + conversation);
@@ -1107,7 +1114,8 @@ public class ChatUiActorSystem implements ConversationControls {
         if (material == null) {
             return Narration.refused(Narration.Kind.NO_STEPS, "this turn has no step recorded yet");
         }
-        String prompt = com.scivicslab.chatui.narration.TurnNarrationPrompt.of(material.text());
+        String prompt = com.scivicslab.chatui.narration.TurnNarrationPrompt.of(material.text(),
+                language.get().name());
         String[] answer;
         try {
             answer = translator().ask(p -> {

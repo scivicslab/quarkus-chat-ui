@@ -104,16 +104,17 @@ public final class TurnNarrationPrompt {
     /**
      * The instruction the material is sent under.
      *
-     * @param material what {@link #material} built
+     * @param material     what {@link #material} built
+     * @param languageName the language the person reads, as {@code TranslationLanguages} names it
      * @return the whole prompt, ending with the material unchanged
      */
-    public static String of(String material) {
+    public static String of(String material, String languageName) {
         return """
                 Below is the record of an AI agent's current turn: what the person asked, and the steps the agent \
                 has taken, each a model step (what it said and the tools it decided to call, with the reason it gave) \
                 or a tool call (its input and the start of its result).
 
-                The record says whether the turn has ended or is still running. Answer the person in Japanese.
+                The record says whether the turn has ended or is still running. Answer the person in %s.
 
                 If the turn has ended, your first sentence says that the turn has ended. Then explain what the agent \
                 did in the turn: the files, programs or documents it read or changed, and which part of the \
@@ -129,7 +130,7 @@ public final class TurnNarrationPrompt {
                 Write three to five sentences of plain prose. Use only what the record shows; do not guess at \
                 anything it does not contain. No preamble, no headings.
 
-                Record:""" + "\n\n" + material;
+                Record:""".formatted(languageName) + "\n\n" + material;
     }
 
     /** @return the calls of a model step, one per line of its recorded {@code TOOL_CALLS} */

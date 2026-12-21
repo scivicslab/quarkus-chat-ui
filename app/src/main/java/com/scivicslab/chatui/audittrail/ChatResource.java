@@ -459,17 +459,22 @@ public class ChatResource {
      * Says in words what this conversation's latest turn is doing ({@code TurnNarration_261221_oo01}), sending the
      * explanation as the model writes it. Each element is a JSON object: {@code {"type":"delta","content"}} for a
      * piece, then one {@code {"type":"done","narration","model","turn","modelSteps","toolCalls"}}, or one
-     * {@code {"type":"error","kind","message"}} whose {@code kind} is {@code UNKNOWN_CHAT}, {@code NO_STEPS} or
-     * {@code NO_ANSWER}. Nothing is added to the conversation.
+     * {@code {"type":"error","kind","message"}} whose {@code kind} is {@code UNKNOWN_LANGUAGE}, {@code UNKNOWN_CHAT},
+     * {@code NO_STEPS} or {@code NO_ANSWER}. Nothing is added to the conversation.
+     *
+     * @param lang the language to explain in, a code from {@code TranslationLanguages}; Japanese when absent
+     *             ({@code NarrationLanguage_261221_oo01})
      */
     @POST
     @Path("/{projectId}/chats/{chatId}/narrate/stream")
     @Produces(MediaType.SERVER_SENT_EVENTS)
     @RestSseElementType(MediaType.TEXT_PLAIN)
-    public Multi<String> narrateStream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId) {
+    public Multi<String> narrateStream(@PathParam("projectId") String projectId, @PathParam("chatId") String chatId,
+                                       @QueryParam("lang") String lang) {
+        String language = lang == null || lang.isBlank() ? "ja" : lang;
         // Blocks on the model like translateStream, so it runs the same way.
         return PooledStream.of(send -> {
-            ChatUiActorSystem.Narration n = actorSystem.narrate(projectId, chatId,
+            ChatUiActorSystem.Narration n = actorSystem.narrate(projectId, chatId, language,
                     piece -> send.accept(translationEvent(Map.of("type", "delta", "content", piece))));
             if (n.kind() == ChatUiActorSystem.Narration.Kind.DONE) {
                 send.accept(translationEvent(Map.of("type", "done", "narration", n.text(),

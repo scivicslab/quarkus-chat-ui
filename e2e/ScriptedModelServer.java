@@ -50,8 +50,9 @@ import java.util.regex.Pattern;
  * <li>{@code SCENARIO-N}: {@code read} three files one after another, then wait 30 seconds before the answer
  * {@code N-DONE}, so the turn is still running when the check asks for an explanation. An explanation request from the
  * Narrate turn view ("Below is the record of an AI agent's current turn") is answered with {@code NARRATION-OK} and
- * what its record holds: the tools named, the model step and tool call counts, and whether the turn had ended
- * (TurnNarrationCheck, TurnNarration_261221_oo01).</li>
+ * what its record holds: the tools named, the model step and tool call counts, whether the turn had ended, and the
+ * language the answer is asked in as {@code lang=} (TurnNarrationCheck, TurnNarration_261221_oo01,
+ * NarrationLanguage_261221_oo01).</li>
  * <li>Anything else: "OK. I will report back in 12 minutes."</li>
  * </ul>
  * When the request carries {@code tools}, as the openai-compat provider sends them, a scripted call is sent as
@@ -67,6 +68,7 @@ public class ScriptedModelServer {
 
     static final Pattern NARRATION_COUNTS = Pattern.compile("So far it has made (\\d+) model steps and (\\d+) tool calls");
     static final Pattern NARRATION_TOOL = Pattern.compile(", tool (\\S+):");
+    static final Pattern NARRATION_LANGUAGE = Pattern.compile("Answer the person in ([^.]+)\\.");
 
     /** Set once the first update of a conversation holding REREAD-ONCE has been answered with {}. */
     static volatile boolean rereadAnswered;
@@ -294,12 +296,14 @@ public class ScriptedModelServer {
         // First, because the record quotes other requests (the end-of-turn reminder check is one of its steps).
         if (last.startsWith("Below is the record of an AI agent's current turn")) {
             Matcher counts = NARRATION_COUNTS.matcher(last);
+            Matcher language = NARRATION_LANGUAGE.matcher(last);
             java.util.Set<String> tools = new java.util.TreeSet<>();
             Matcher tool = NARRATION_TOOL.matcher(last);
             while (tool.find()) tools.add(tool.group(1));
             return "NARRATION-OK tools=" + String.join(",", tools)
                     + (counts.find() ? " modelSteps=" + counts.group(1) + " toolCalls=" + counts.group(2) : " no-counts")
-                    + (last.contains("has not ended") ? " running" : " ended");
+                    + (last.contains("has not ended") ? " running" : " ended")
+                    + (language.find() ? " lang=" + language.group(1) : " no-lang");
         }
         // Pictures an answer refers to (LocalImageCheck): the files are made by that check under /tmp/imgcheck.
         if (last.contains("IMG-SHOW")) {
