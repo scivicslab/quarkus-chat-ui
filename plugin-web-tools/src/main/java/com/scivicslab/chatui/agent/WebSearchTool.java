@@ -154,19 +154,28 @@ public final class WebSearchTool {
     /** Runs the DuckDuckGo query and parses the organic results (up to {@code maxResults}). */
     static List<Result> searchResults(String query, int maxResults) throws Exception {
         LOG.info("web_search: " + query);
+        HttpResponse<String> response = HTTP.send(searchRequest(query), HttpResponse.BodyHandlers.ofString());
+        return readResponse(response.statusCode(), response.body(), maxResults);
+    }
+
+    /** The request sent to DuckDuckGo's HTML endpoint for {@code query}. */
+    static HttpRequest searchRequest(String query) {
         String encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8);
-        HttpRequest request = HttpRequest.newBuilder()
+        return HttpRequest.newBuilder()
                 .uri(URI.create("https://html.duckduckgo.com/html/?q=" + encoded))
                 .timeout(Duration.ofSeconds(15))
                 .header("User-Agent", "Mozilla/5.0 (compatible; chat-ui3/1.0)")
                 .header("Accept-Language", "ja,en;q=0.9")
                 .GET()
                 .build();
-        HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() >= 400) {
-            throw new RuntimeException("HTTP " + response.statusCode());
+    }
+
+    /** Reads DuckDuckGo's answer: the organic results, or an exception when it is not a result page. */
+    static List<Result> readResponse(int status, String html, int maxResults) {
+        if (status >= 400) {
+            throw new RuntimeException("HTTP " + status);
         }
-        return parseResults(response.body(), maxResults);
+        return parseResults(html, maxResults);
     }
 
     private static List<Result> parseResults(String html, int maxResults) {
