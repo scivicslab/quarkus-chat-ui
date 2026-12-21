@@ -1855,3 +1855,11 @@ Branch `turn-log-lines`, impl commit `c1027a7c`. Pod `mvn-chatui-450` (sources i
 - [x] 5. Merged `1e39948e`; jars `261221093927` sha256 ok; links repointed; restart-all job done, 28010/28012/28013 new pids open the new jar.
 - [x] 6. Real check on chat-52 (GLM): en narration in English, ja narration in Japanese, both start by saying the turn ended.
 - [x] 7. chat-52 deleted, pod and temp files deleted, branch deleted, doc 460 結果 written.
+
+## WebSearchByPost_261221_oo01 (doc 470, approved 2026-12-21 "はい、いいですよ")
+- [x] 1. Red at `edf9c0c5` (GET kept): `WebSearchToolRequestTest` POST, 202 bot check and 200 bot check failed; result page passed.
+- [x] 2. Implemented (`b57d7886`): POST `q=` to `https://html.duckduckgo.com/html/`; HTTP 202 or the bot-check page (`form#challenge-form`, `anomaly.js`) is an error instead of "No results found."; plugin-web-tools 21 tests green.
+- [x] 3. Full `mvn install` on pod `mvn-chatui-470` (`/build/c2`): BUILD SUCCESS, 0 failures.
+- [x] 4. Merged `85abb36e`; jars `261221111108` sha256 ok; links repointed; restart-all done, 28010/28012/28013 new pids open the new jar.
+- [x] 5. Real check from chat-46: `web_search "Quarkus 3 release notes"` returned 10 numbered results with `URL:` lines.
+- [x] 6. Pod, temp files and branch deleted; doc 470 結果 written.
