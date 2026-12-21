@@ -131,4 +131,14 @@ class TurnNarrationPromptTest {
         assertTrue(prompt.contains("If the turn is still running, explain what the agent is doing right now:"), prompt);
         assertTrue(prompt.startsWith("Below is the record of an AI agent's current turn"), prompt);
     }
+
+    @Test
+    @Tag("NarrationLanguage_261221_oo01")
+    @DisplayName("指示文は、選んだ言語で答えるよう求める")
+    void promptAsksForTheChosenLanguage() {
+        String prompt = TurnNarrationPrompt.of("The person asked (turn 7):\nX", "English");
+        assertTrue(prompt.contains("Answer the person in English."), prompt);
+        assertFalse(prompt.contains("Japanese"), prompt);
+        assertTrue(prompt.startsWith("Below is the record of an AI agent's current turn"), prompt);
+    }
 }

@@ -107,6 +107,10 @@ public final class TurnNarrationPrompt {
      * @param material what {@link #material} built
      * @return the whole prompt, ending with the material unchanged
      */
+    public static String of(String material, String languageName) {
+        return of(material);
+    }
+
     public static String of(String material) {
         return """
                 Below is the record of an AI agent's current turn: what the person asked, and the steps the agent \
