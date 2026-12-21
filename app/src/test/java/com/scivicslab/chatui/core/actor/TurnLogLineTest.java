@@ -43,7 +43,7 @@ class TurnLogLineTest {
     @Test
     @DisplayName("モデルの文の行は 300 文字で切り、空の文では行を作らない")
     void saidLine() {
-        assertEquals("turn4/step2/llm said: 次に ChatUiActorSystem を読みます",
+        assertEquals("turn4/step2/llm said: 次に ChatUiActorSystem を 読みます",
                 TurnLogLine.said("turn4/step2", "\n次に ChatUiActorSystem を\n読みます\n"));
         assertEquals(300 + 1, TurnLogLine.said("t/s", "b".repeat(400)).substring("t/s/llm said: ".length()).length());
         assertNull(TurnLogLine.said("t/s", "  \n "));
