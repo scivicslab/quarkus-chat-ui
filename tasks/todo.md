@@ -1846,3 +1846,12 @@ Branch `turn-log-lines`, impl commit `c1027a7c`. Pod `mvn-chatui-450` (sources i
 - [x] 6. Real check (on `261221091939` after the person's rebuild and restart-all at 09:19; my 09:09 restart-all failed at 28012 and never restarted 28013): chat-46 shows start/result/said lines; chat-51 (GLM) shows them for every step; ended-turn narration starts 「ターンは終了しました。」. chat-46 System Log has `tool start: Bash {...}` / `tool result: Bash`; a throwaway GLM chat's log has start/result/said lines; its ended-turn narration says the turn ended first.
 - [x] 7. Cleanup done (chat-51 deleted, pod and temp files deleted, doc 450 結果 written): `delete_chat` the throwaway chat, delete the pod and temp files, write 結果 in doc 450.
 - [x] web_search check (parallel with 3): from W206, `html.duckduckgo.com` (20.43.161.105) connects in 0.07 s, HTTP 202; Google 200. From 5.12 the TCP connect never completes.
+
+## NarrationLanguage_261221_oo01 (doc 460, approved 2026-12-21 "はい、どんどん行こう")
+- [x] 1. Red at `167d29d9` (stub overload): `promptAsksForTheChosenLanguage` failed, the other 8 passed.
+- [x] 2. Implemented (`363455fb`): `#narrate-lang` select from `/api/translation-languages` (default ja, kept in localStorage), `?lang=` on narrate/stream, `narrate(..., languageCode, ...)` refuses unknown codes with `UNKNOWN_LANGUAGE`, `TurnNarrationPrompt.of(material, languageName)`.
+- [x] 3. Full `mvn install` on pod `mvn-chatui-460`: BUILD SUCCESS, 0 failures (app 1330).
+- [x] 4. e2e `TurnNarrationCheck` 22/22 PASS (13 options starting on Japanese, default lang=Japanese, English picked gives lang=English, `?lang=xx` gives `UNKNOWN_LANGUAGE`).
+- [x] 5. Merged `1e39948e`; jars `261221093927` sha256 ok; links repointed; restart-all job done, 28010/28012/28013 new pids open the new jar.
+- [x] 6. Real check on chat-52 (GLM): en narration in English, ja narration in Japanese, both start by saying the turn ended.
+- [x] 7. chat-52 deleted, pod and temp files deleted, branch deleted, doc 460 結果 written.
