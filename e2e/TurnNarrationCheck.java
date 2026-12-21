@@ -102,6 +102,21 @@ public class TurnNarrationCheck {
             check(conversation.contains("N-DONE"), "the turn ended with its own answer");
             check(!conversation.contains("NARRATION-OK"), "the explanation is not in the conversation");
 
+            // 3b. The System Log holds each call with its arguments before its result, and the model's text
+            //     without call markup (TurnStepsInSystemLog_261221_oo01).
+            String log = get(CHAT + "/log");
+            boolean ascending = log.indexOf("turn1/step1/llm start") < log.indexOf("turn1/step2/llm start");
+            for (int n = 1; n <= 3; n++) {
+                String start = "turn1/step" + n + "/tool start: read {\\\"path\\\":\\\"narration-e2e-" + n + ".txt\\\"}";
+                String result = "turn1/step" + n + "/tool result: read";
+                int s = log.indexOf(start), r = log.indexOf(result);
+                check(s >= 0 && r >= 0 && (ascending ? s < r : s > r),
+                        "the System Log shows step " + n + "'s call with its arguments before its result");
+            }
+            check(log.contains("/llm said: N-DONE"), "the System Log shows the model's final text");
+            check(!log.contains("said: <function_calls>") && !log.contains("/tool: read"),
+                    "no call markup in a said line, and the old name-only tool line is gone");
+
             // 4. After the end: a second press is made from more steps, and adds nothing to the conversation.
             String requestBefore = get(CHAT + "/request-messages");
             String[] ended = explain(page, 2);

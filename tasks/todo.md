@@ -1834,3 +1834,15 @@ Plan (approved 2026-12-21, doc 440_TurnNarration_261221_oo01)
 
 ### Review
 - Found in step 5, not fixed: after the turn has ended, the explanation still says the agent is "now writing the answer", although the material says "The turn has ended." The instruction asks what it is doing right now. A fix (say first that the turn ended) needs another build and restart.
+
+## TurnStepsInSystemLog_261221_oo01 (doc 450, approved 2026-12-21 "どんどんやれ")
+
+Branch `turn-log-lines`, impl commit `c1027a7c`. Pod `mvn-chatui-450` (sources in `/build/c2`).
+
+- [x] 1. Red: `TurnLogLineTest` 4/4 and `TurnNarrationPromptTest.anEndedTurnIsSaidToHaveEndedFirst` fail on stubs (12 run, 4 failures, 1 error).
+- [x] 2./3. Green and full `mvn -B install -Dgpg.skip=true` on W206 (`/build/c3`, `59edaccd`): BUILD SUCCESS, 0 failures; app 1329 (1324 + 5). First run failed 1: my test expected a newline to vanish; spec says it becomes a space; fixed the test.
+- [x] 4. e2e `TurnNarrationCheck` 19/19 PASS on 28979; log shows `turn1/stepN/tool start: read {"path":"narration-e2e-N.txt"}` before `tool result: read error: ...` (WARNING), and `turn1/step4/llm said: N-DONE`.
+- [ ] 5. Merge, pull 4 jars, repoint links, detached `/tmp/tsl-restart.sh <stamp>` (rolls back to 261221020302 if 28012 is not back in 5 min).
+- [ ] 6. Real check: chat-46 System Log has `tool start: Bash {...}` / `tool result: Bash`; a throwaway GLM chat's log has start/result/said lines; its ended-turn narration says the turn ended first.
+- [ ] 7. Cleanup: `delete_chat` the throwaway chat, delete the pod and temp files, write 結果 in doc 450.
+- [x] web_search check (parallel with 3): from W206, `html.duckduckgo.com` (20.43.161.105) connects in 0.07 s, HTTP 202; Google 200. From 5.12 the TCP connect never completes.

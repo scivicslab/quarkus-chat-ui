@@ -757,6 +757,23 @@ public class ChatSession extends Interpreter {
      * ({@code 150_TabScopedLogging_260826_oo01} "既存のLOG.xxx()を置き換えず"). Silently no-ops if
      * the actor system or ConversationSquad id isn't wired yet, or the ConversationSquad log actor isn't found.
      */
+    /**
+     * Writes the model's text streamed since the last call of this method in the step to the System Log
+     * as one {@code llm said} line, without the tool-call markup a text-calling model writes, and moves the boundary to the end of what has streamed
+     * (TurnStepsInSystemLog_261221_oo01). A withdrawn response can make the text shorter than the
+     * boundary; then nothing is written and the boundary moves back.
+     *
+     * @param assistantBuf the step's streamed text
+     * @param saidUpTo     the step's boundary in {@code assistantBuf}
+     */
+    private void logSaidSince(StringBuilder assistantBuf, int[] saidUpTo) {
+        int end = assistantBuf.length();
+        String line = TurnLogLine.said("turn" + ioTurnNo + "/step" + stepCount,
+                TextToolCallParser.stripToolCallBlocks(assistantBuf.substring(Math.min(saidUpTo[0], end))));
+        if (line != null) logToConversationSquad("INFO", line);
+        saidUpTo[0] = end;
+    }
+
     private void logToConversationSquad(String type, String message) {
         if (system == null || chatId == null) return;
         try {
@@ -1797,6 +1814,8 @@ public class ChatSession extends Interpreter {
             pendingCalls = outcome.calls();
             for (ToolCall tc : outcome.calls()) {
                 turnEmitter.accept(ChatEvent.thinking("\n→ " + tc.name() + "(" + tc.argumentsJson() + ")\n"));
+                logToConversationSquad("INFO", TurnLogLine.toolStart(
+                        "turn" + ioTurnNo + "/step" + stepCount, tc.name(), tc.argumentsJson()));
             }
             return new ActionResult(true, "action");
         }
@@ -1938,6 +1957,8 @@ public class ChatSession extends Interpreter {
         // to answer again (a "retraction") withdraws the text from here on, and only the answer to the
         // retry is parsed for tool calls (CliHarnessProvider_260912_oo01).
         int[] responseStart = {0};
+        // How much of assistantBuf the System Log has already shown as the model's text (TurnStepsInSystemLog_261221_oo01).
+        int[] saidUpTo = {0};
         // The tokens the provider reported for this step's request, or null when it reports none.
         TokenUsage[] stepUsage = {null};
         ModelUsage[] stepModelUsage = {null};
@@ -1985,6 +2006,9 @@ public class ChatSession extends Interpreter {
                     // the same shape runTool writes for this conversation's own tools.
                     harnessToolUses.put(event.toolUseId(), event);
                     noteStreamProgress(stepLabel, streamedChars, progressLoggedAt, event.content());
+                    logSaidSince(assistantBuf, saidUpTo);
+                    logToConversationSquad("INFO", TurnLogLine.toolStart(
+                            "turn" + ioTurnNo + "/step" + stepCount, event.toolName(), event.content()));
                     turnEmitter.accept(ChatEvent.thinking(
                             "\n→ " + event.toolName() + "(" + event.content() + ")\n"));
                 } else if ("error".equals(event.type())) {
@@ -2013,6 +2037,8 @@ public class ChatSession extends Interpreter {
                             : (event.content() == null ? "" : event.content());
                     recordHarnessToolIo(use, observation);
                     String toolName = use == null ? "tool" : use.toolName();
+                    logToConversationSquad(TurnLogLine.resultType(observation), TurnLogLine.toolResult(
+                            "turn" + ioTurnNo + "/step" + stepCount, toolName, observation));
                     turnEmitter.accept(ChatEvent.thinking("Observation (" + toolName + "): "
                             + observation.substring(0, Math.min(200, observation.length())) + "\n"));
                 } else {
@@ -2057,6 +2083,7 @@ public class ChatSession extends Interpreter {
         // model's plan is not what it meant to send.
         List<ToolCall> calls = analysis.broken() ? List.of() : analysis.calls();
         answerStream.finish(cutOff[0] || failed || !calls.isEmpty() || analysis.broken());
+        logSaidSince(assistantBuf, saidUpTo);
         recordStepIo(promptToSend, sentBody[0], text, thinkingBuf.toString(), calls, stepUsage[0]);
         recordModelLimits(stepModelUsage[0], provider.getEffort());
         turnTranscript.append("You wrote:\n").append(text).append("\n\n");
@@ -2703,6 +2730,8 @@ public class ChatSession extends Interpreter {
             // After the truncation, so that the line can never be cut off.
             if (provider.takesStepBudget()) forModel = forModel + timeLine(clock.getAsLong() - turnStartedAt, getTimeLimitMinutes());
             if (recordHere) recordToolIo(tc, fullObservation);
+            logToConversationSquad(TurnLogLine.resultType(fullObservation), TurnLogLine.toolResult(
+                    "turn" + ioTurnNo + "/step" + stepCount, tc.name(), fullObservation));
             results.add(new LlmProvider.ToolCallResult(tc.id(), tc.name(), forModel));
             turnEmitter.accept(ChatEvent.thinking("Observation (" + tc.name() + "): "
                     + forModel.substring(0, Math.min(200, forModel.length())) + "\n"));
@@ -2794,7 +2823,6 @@ public class ChatSession extends Interpreter {
             String m = "TOOL: " + tc.name() + "\nINPUT:\n" + tc.argumentsJson()
                     + "\nOBSERVATION:\n" + fullObservation;
             ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/tool", m);
-            logToConversationSquad("INFO", "turn" + ioTurnNo + "/step" + stepCount + "/tool: " + tc.name());
         } catch (Exception e) {
             logger.log(Level.WARNING, "I/O log tool record failed", e);
         }
@@ -2838,7 +2866,6 @@ public class ChatSession extends Interpreter {
         try {
             String m = "TOOL: " + toolName + "\nINPUT:\n" + input + "\nOBSERVATION:\n" + observation;
             ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/tool", m);
-            logToConversationSquad("INFO", "turn" + ioTurnNo + "/step" + stepCount + "/tool (harness): " + toolName);
         } catch (Exception e) {
             logger.log(Level.WARNING, "I/O log harness tool record failed", e);
         }

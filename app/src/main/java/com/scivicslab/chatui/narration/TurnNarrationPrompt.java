@@ -113,7 +113,13 @@ public final class TurnNarrationPrompt {
                 has taken, each a model step (what it said and the tools it decided to call, with the reason it gave) \
                 or a tool call (its input and the start of its result).
 
-                Explain to the person, in Japanese, what the agent is doing right now:
+                The record says whether the turn has ended or is still running. Answer the person in Japanese.
+
+                If the turn has ended, your first sentence says that the turn has ended. Then explain what the agent \
+                did in the turn: the files, programs or documents it read or changed, and which part of the \
+                person's request it answered. Do not write that it is still working.
+
+                If the turn is still running, explain what the agent is doing right now:
                 - what it is working on, naming the files, programs or documents it is reading or changing;
                 - which part of the person's request that work serves;
                 - how far it has got;
