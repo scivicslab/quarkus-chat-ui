@@ -156,8 +156,8 @@ public class ChatUiActorSystem implements ConversationControls {
     /** Name of the system-wide log multiplexer actor — fixed, per {@code MultiplexerLogHandler}'s
      *  hardcoded lookup name. */
     static final String SYSTEM_LOG_ACTOR = "outputMultiplexer";
-    private static final int SYSTEM_LOG_CAPACITY = 500;
-    private static final int TAB_LOG_CAPACITY = 200;
+    private static final int SYSTEM_LOG_CAPACITY = 2000;
+    private static final int TAB_LOG_CAPACITY = 1000;
 
     /**
      * Name of the log multiplexer actor for calls relayed through {@code POST /v1/chat/completions}
