@@ -158,24 +158,42 @@ public final class WebSearchTool {
         return readResponse(response.statusCode(), response.body(), maxResults);
     }
 
-    /** The request sent to DuckDuckGo's HTML endpoint for {@code query}. */
+    /**
+     * The request sent to DuckDuckGo's HTML endpoint for {@code query}: a form POST, as the endpoint's own search
+     * form sends it. A GET with the query in the URL is answered with the bot check
+     * ({@code WebSearchByPost_261221_oo01}).
+     */
     static HttpRequest searchRequest(String query) {
-        String encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8);
+        String form = "q=" + URLEncoder.encode(query.trim(), StandardCharsets.UTF_8);
         return HttpRequest.newBuilder()
-                .uri(URI.create("https://html.duckduckgo.com/html/?q=" + encoded))
+                .uri(URI.create("https://html.duckduckgo.com/html/"))
                 .timeout(Duration.ofSeconds(15))
                 .header("User-Agent", "Mozilla/5.0 (compatible; chat-ui3/1.0)")
                 .header("Accept-Language", "ja,en;q=0.9")
-                .GET()
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8))
                 .build();
     }
 
-    /** Reads DuckDuckGo's answer: the organic results, or an exception when it is not a result page. */
+    /**
+     * Reads DuckDuckGo's answer: the organic results, or an exception when it is not a result page. Its bot check
+     * (HTTP 202, or a form posted to {@code anomaly.js}) has no results in it, and reading it as a result page made
+     * the tool say "No results found." for every query.
+     */
     static List<Result> readResponse(int status, String html, int maxResults) {
         if (status >= 400) {
             throw new RuntimeException("HTTP " + status);
         }
+        if (status == 202 || isBotCheck(html)) {
+            throw new RuntimeException("DuckDuckGo answered with its bot check (HTTP " + status + ") instead of results");
+        }
         return parseResults(html, maxResults);
+    }
+
+    /** @return whether {@code html} is DuckDuckGo's bot check page rather than a result page */
+    private static boolean isBotCheck(String html) {
+        Document doc = Jsoup.parse(html == null ? "" : html);
+        return doc.selectFirst("form#challenge-form") != null || doc.selectFirst("form[action*=anomaly.js]") != null;
     }
 
     private static List<Result> parseResults(String html, int maxResults) {
