@@ -4018,6 +4018,8 @@
             }
             narrDraw();
         }
+        var lang = document.getElementById("narrate-lang");
+        if (lang && lang.value) url += "?lang=" + encodeURIComponent(lang.value);
         fetch(url, { method: "POST" })
             .then(function (r) {
                 if (!r.ok) throw new Error("HTTP " + r.status);
@@ -4057,9 +4059,34 @@
             });
     }
 
+    // The language of the explanation (NarrationLanguage_261221_oo01): the same list Translate offers,
+    // Japanese until the person picks another, and the pick is kept in this browser.
+    var NARR_LANG_KEY = "chatui.narrate.lang";
+
+    function narrLoadLanguages() {
+        var sel = document.getElementById("narrate-lang");
+        if (!sel) return;
+        sel.addEventListener("change", function () { localStorage.setItem(NARR_LANG_KEY, sel.value); });
+        fetch("api/translation-languages")
+            .then(function (r) { return r.ok ? r.json() : []; })
+            .then(function (langs) {
+                var chosen = localStorage.getItem(NARR_LANG_KEY) || "ja";
+                langs.forEach(function (l) {
+                    var o = document.createElement("option");
+                    o.value = l.code;
+                    o.textContent = l.name;
+                    sel.appendChild(o);
+                });
+                sel.value = chosen;
+                if (sel.value !== chosen) sel.value = "ja";
+            })
+            .catch(function () { /* without the list the server explains in Japanese */ });
+    }
+
     function initNarrate() {
         var btn = document.getElementById("narrate-btn");
         if (btn) btn.addEventListener("click", narrExplain);
+        narrLoadLanguages();
     }
 
     // ── Log Search tab (CrossConversationLogSearch_260913_oo01) ──────────────

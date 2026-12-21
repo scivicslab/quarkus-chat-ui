@@ -117,7 +117,7 @@ class TurnNarrationPromptTest {
     @DisplayName("指示文は日本語の答えを求め、材料がそのまま最後に付く")
     void promptAsksForJapaneseAndEndsWithTheMaterial() {
         String material = "The person asked (turn 7):\nX";
-        String prompt = TurnNarrationPrompt.of(material);
+        String prompt = TurnNarrationPrompt.of(material, "Japanese");
         assertTrue(prompt.contains("in Japanese"), prompt);
         assertTrue(prompt.endsWith("\n\n" + material), prompt);
     }
@@ -125,7 +125,7 @@ class TurnNarrationPromptTest {
     @Test
     @DisplayName("指示文は、ターンが終わっていれば最初の文で終わったことを書かせ、作業中とは書かせない")
     void anEndedTurnIsSaidToHaveEndedFirst() {
-        String prompt = TurnNarrationPrompt.of("The person asked (turn 7):\nX\nThe turn has ended.");
+        String prompt = TurnNarrationPrompt.of("The person asked (turn 7):\nX\nThe turn has ended.", "Japanese");
         assertTrue(prompt.contains("If the turn has ended, your first sentence says that the turn has ended."), prompt);
         assertTrue(prompt.contains("Do not write that it is still working."), prompt);
         assertTrue(prompt.contains("If the turn is still running, explain what the agent is doing right now:"), prompt);

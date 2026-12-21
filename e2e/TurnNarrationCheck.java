@@ -76,6 +76,9 @@ public class TurnNarrationCheck {
             page.selectOption("#right-tab-select", "narrate");
             page.waitForSelector("#tab-narrate.active");
             check(page.isVisible("#narrate-btn") && !page.isDisabled("#narrate-btn"), "the view shows an enabled Explain now");
+            page.waitForFunction("() => document.querySelectorAll('#narrate-lang option').length > 0");
+            check(page.locator("#narrate-lang option").count() == 13 && "ja".equals(page.inputValue("#narrate-lang")),
+                    "the language list beside Explain now has the 13 Translate languages and starts on Japanese");
 
             // 1. A conversation with no turn: the view says no step is recorded.
             String[] none = explain(page, 0);
@@ -122,11 +125,21 @@ public class TurnNarrationCheck {
             String[] ended = explain(page, 2);
             page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("/tmp/uitest/narrate-2-ended.png")));
             // The end-of-turn reminder check is recorded as a tool step of the turn (reminder_decision), as Sessions shows it.
-            check(ended[1].contains("tools=read,reminder_decision modelSteps=4 toolCalls=4") && ended[1].contains(" ended"),
+            check(ended[1].contains("tools=read,reminder_decision modelSteps=4 toolCalls=4") && ended[1].contains(" ended")
+                    && ended[1].contains("lang=Japanese"),
                     "after the end the explanation is made from more steps and says the turn ended: " + ended[1]);
             check(page.locator("#narrate-list .narrate-item").count() == 3, "the three explanations are listed, newest first");
             check(get(CHAT + "/conversation").equals(conversation), "the conversation is unchanged by the press");
             check(get(CHAT + "/request-messages").equals(requestBefore), "the request messages are unchanged by the press");
+
+            // 5. The language picked beside Explain now is the language the explanation is asked in.
+            page.selectOption("#narrate-lang", "en");
+            String[] english = explain(page, 3);
+            check(english[1].contains("lang=English"), "with English picked the explanation is asked in English: " + english[1]);
+            String unknown = http.send(HttpRequest.newBuilder(URI.create(base + CHAT + "/narrate/stream?lang=xx"))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).body();
+            check(unknown.contains("UNKNOWN_LANGUAGE") && !unknown.contains("NARRATION-OK"),
+                    "an unknown language is refused without asking the model: " + unknown);
 
             check(errors.isEmpty(), "no page errors: " + errors);
             browser.close();
