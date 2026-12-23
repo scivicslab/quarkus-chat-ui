@@ -85,7 +85,7 @@ public class FakeComfyUiServer {
                 out.flush();
                 String clientId = param(query, "clientId");
                 sockets.put(clientId, out);
-                send(out, 0x1, "{\"type\": \"status\", \"data\": {\"sid\": \"" + clientId + "\"}}".getBytes(StandardCharsets.UTF_8));
+                send(out, 0x1, ("{\"type\": \"status\", \"data\": {\"sid\": \"" + clientId + "\"}}").getBytes(StandardCharsets.UTF_8));
                 // Read until the client goes; its frames are not needed.
                 while (in.read() >= 0) { }
                 sockets.remove(clientId);
