@@ -29,6 +29,7 @@ final class PluginBook {
     private final Map<String, LlmProviderFactory> factories = new LinkedHashMap<>();
     private final Map<String, ConversationTool> tools = new LinkedHashMap<>();
     private final List<PluginRegistry.LoadedPlugin> plugins = new ArrayList<>();
+    private final List<com.scivicslab.chatui.plugin.ImageBackend> imageBackends = new ArrayList<>();
 
     /** Registers one provider kind. A later registration of the same kind replaces the earlier. */
     void register(LlmProviderFactory factory) {
@@ -57,6 +58,7 @@ final class PluginBook {
             register(t);
             names.add(t.name());
         }
+        imageBackends.addAll(plugin.imageBackends());
         plugins.add(new PluginRegistry.LoadedPlugin(plugin.id(), source, kinds, names));
         LOG.info("Plugin " + plugin.id() + " from " + source + ": providers " + kinds + ", tools " + names);
     }
@@ -113,6 +115,11 @@ final class PluginBook {
     /** @return the registered tools, in registration order */
     List<ConversationTool> tools() {
         return List.copyOf(tools.values());
+    }
+
+    /** @return the image backends the plugins added, in load order ({@code ImageBackendComfyUi_261223_oo01}) */
+    List<com.scivicslab.chatui.plugin.ImageBackend> imageBackends() {
+        return List.copyOf(imageBackends);
     }
 
     /** @return the loaded plugins, in load order */

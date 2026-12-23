@@ -209,6 +209,31 @@ public record ChatEvent(
     }
 
     /**
+     * The progress of an image a Workflow step is making ({@code ImageBackendComfyUi_261223_oo01}). The page keeps one
+     * bubble per job and replaces its content with each of these.
+     *
+     * @param jobId       the job, the same in every event of one image
+     * @param step        the steps done
+     * @param steps       the steps in all
+     * @param previewPath the absolute path of the latest preview, or {@code null}
+     */
+    public static ChatEvent imageProgress(String jobId, int step, int steps, String previewPath) {
+        return new ChatEvent("image_progress", step + "/" + steps, null, null, null, null, null, null, null, null, null,
+                null, null, previewPath == null ? null : List.of(previewPath), null, jobId, null, null);
+    }
+
+    /**
+     * The image a Workflow step made, as Markdown that shows it; it takes the place of the job's progress bubble.
+     *
+     * @param jobId    the job its {@link #imageProgress} events named
+     * @param markdown {@code ![<graph>](<absolute path>)}
+     */
+    public static ChatEvent image(String jobId, String markdown) {
+        return new ChatEvent("image", markdown, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, jobId, null, null);
+    }
+
+    /**
      * Creates a user message event, displayed in the chat area as a user prompt.
      *
      * @param content the user's prompt text

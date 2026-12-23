@@ -97,6 +97,11 @@ public class PluginRegistry {
         return ask(PluginBook::tools);
     }
 
+    /** @return the image backends the plugins added, in load order ({@code ImageBackendComfyUi_261223_oo01}) */
+    public List<com.scivicslab.chatui.plugin.ImageBackend> imageBackends() {
+        return ask(PluginBook::imageBackends);
+    }
+
     /** @return the loaded plugins, in load order */
     public List<LoadedPlugin> plugins() {
         return ask(PluginBook::plugins);

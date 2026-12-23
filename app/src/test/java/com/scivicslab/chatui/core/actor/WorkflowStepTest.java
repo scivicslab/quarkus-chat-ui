@@ -71,4 +71,17 @@ class WorkflowStepTest {
                 new WorkflowStep(List.of(WorkflowAction.send("read {{item}} for {{target}}; {{ not a name }} {x}")), "2"),
                 new WorkflowStep(List.of(WorkflowAction.check("COMPLETE")), "end", "1")), java.util.Set.of("dir", "target")));
     }
+
+    /** ImageBackendComfyUi_261223_oo01: an image's path is kept under its {@code into} name, which later steps may hold. */
+    @Test
+    void anImageKeptIntoANameCanBeUsedByALaterStep() {
+        assertDoesNotThrow(() -> WorkflowStep.check(List.of(
+                new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "a red bicycle", "", "a")), ""),
+                new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "a blue car", "", "b")), ""),
+                new WorkflowStep(List.of(WorkflowAction.image("img2img-flux-schnell", "{{b}} next to {{a}}", "{{a}}", "c")), ""),
+                WorkflowStep.send("look at {{c}}"))));
+        refused("give the graph", new WorkflowStep(List.of(WorkflowAction.image("", "x", "", "a")), ""));
+        refused("name the variable", new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "x", "", "")), ""));
+        refused("{{z}}", new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "x", "{{z}}", "a")), ""));
+    }
 }

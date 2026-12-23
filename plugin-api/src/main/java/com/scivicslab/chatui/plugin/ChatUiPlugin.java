@@ -25,4 +25,12 @@ public interface ChatUiPlugin {
     default List<ConversationTool> tools() {
         return List.of();
     }
+
+    /**
+     * @return the image backends this plugin adds; empty if none, or when it is not configured
+     *         ({@code ImageBackendComfyUi_261223_oo01})
+     */
+    default List<ImageBackend> imageBackends() {
+        return List.of();
+    }
 }

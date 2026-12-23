@@ -181,4 +181,30 @@ class ConversationWorkflowYamlTest {
         assertEquals(List.of("1", "end"), t.get(2).get("states"));
         assertEquals("carryOn", actions(t.get(2)).get(0).get("method"));
     }
+
+    /**
+     * ImageBackendComfyUi_261223_oo01: an image row asks the dispatcher for an image of the graph, with its prompt and
+     * input image filled in from the state, and keeps the path it answers under the row's {@code into} name.
+     */
+    @Test
+    void anImageRowKeepsThePathItAnswersUnderItsName() {
+        List<Map<String, Object>> t = transitions(List.of(
+                new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "a red bicycle", "", "a")), ""),
+                new WorkflowStep(List.of(WorkflowAction.image("img2img-flux-schnell", "paint {{a}} blue", "{{a}}", "b")), "")));
+        List<Map<String, Object>> start = actions(t.get(0));
+        assertEquals(1, start.stream().filter(a -> Map.of("path", "param_a", "value", "").equals(args(a))).count(),
+                "the name is there from the start");
+        List<Map<String, Object>> first = actions(t.get(1));
+        assertEquals(List.of("image", "putJson"), first.stream().map(a -> a.get("method")).toList());
+        assertEquals(DISPATCHER, first.get(0).get("actor"));
+        assertEquals(Map.of("graph", "flux-schnell", "prompt", "a red bicycle", "image", ""), args(first.get(0)));
+        assertEquals(Map.of("path", "param_a", "value", "jexl:result"), args(first.get(1)));
+        List<Map<String, Object>> second = actions(t.get(3));
+        assertEquals(List.of("putJson", "putJson", "image", "putJson"), second.stream().map(a -> a.get("method")).toList());
+        assertEquals(Map.of("graph", "img2img-flux-schnell",
+                "prompt", "jexl:state.getString(\"template\").replace(\"{{a}}\", state.getString(\"param_a\"))",
+                "image", "jexl:state.getString(\"template_image\").replace(\"{{a}}\", state.getString(\"param_a\"))"),
+                args(second.get(2)));
+        assertEquals(Map.of("path", "param_b", "value", "jexl:result"), args(second.get(3)));
+    }
 }

@@ -73,6 +73,11 @@ public record WorkflowAction(String action, String worker, String provider, Stri
         return new WorkflowAction(NEXT_ITEM, "", "", "", "", "", "");
     }
 
+    /** Stub (red run of ImageBackendComfyUi_261223_oo01). */
+    public static WorkflowAction image(String graph, String prompt, String image, String into) {
+        throw new UnsupportedOperationException("not yet");
+    }
+
     /** @return the action a map from JSON or YAML holds; a missing action is {@code send}, every other value is text */
     public static WorkflowAction fromMap(Map<?, ?> m) {
         String action = text(m.get("action"));
