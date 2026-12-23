@@ -1962,6 +1962,9 @@ public class ChatUiActorSystem implements ConversationControls {
         StringBuilder md = new StringBuilder();
         for (Path m : made) md.append(md.isEmpty() ? "" : "\n\n").append("![").append(graph.strip()).append("](").append(m).append(")");
         show.accept(com.scivicslab.chatui.core.rest.ChatEvent.image(jobId, md.toString()));
+        // Kept with the conversation's lines, so the pane draws the image again when it is reloaded.
+        ChatSessionIIAR session = getChatSession(projectId, chatId);
+        if (session != null) session.tell(a -> ((ChatSession) a).recordHistory("assistant", md.toString()));
         if (ioLogStore != null) {
             ioLogStore.record(ioLogStore.ensureSession(conversation), conversation, IMAGE_LABEL, md.toString());
         }
