@@ -127,6 +127,18 @@ public final class Chats implements WorkflowActionDispatcher.Conversations {
         return answer;
     }
 
+    /**
+     * Makes an image on the image backend and shows it in {@code chat} ({@code ImageBackendComfyUi_261223_oo01}).
+     *
+     * @throws IllegalStateException when there is no image backend, or it made none
+     */
+    @Override
+    public String image(String chat, String graph, String prompt, String image) {
+        String[] me = conversation(chat);
+        if (controls == null) throw new IllegalStateException("images cannot be made here");
+        return controls.makeImage(me[0], me[1], graph, prompt == null ? "" : prompt, image == null ? "" : image);
+    }
+
     /** @return the worker's full name, once it is known to have {@code chat} as its superior */
     private String workerOf(String chat, String worker) {
         String[] me = conversation(chat);

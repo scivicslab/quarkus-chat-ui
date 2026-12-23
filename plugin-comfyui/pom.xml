@@ -6,10 +6,10 @@
   <parent>
     <groupId>com.scivicslab.chatui</groupId>
     <artifactId>quarkus-chat-ui-parent</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
   </parent>
   <artifactId>quarkus-chat-ui-plugin-comfyui</artifactId>
-  <version>3.0.0-SNAPSHOT</version>
+  <version>4.0.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <!-- ComfyUI as an image backend (ImageBackendComfyUi_261223_oo01). Loaded at start-up from chat-ui.plugins; it adds

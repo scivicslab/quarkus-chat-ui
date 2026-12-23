@@ -6,12 +6,12 @@
   <parent>
     <groupId>com.scivicslab.chatui</groupId>
     <artifactId>quarkus-chat-ui-parent</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
   </parent>
   <!-- The body. Keeps the artifactId the product has always had, so the uber-jar is still
        quarkus-chat-ui-<version>.jar (ProviderAndToolPlugins_260912_oo01). -->
   <artifactId>quarkus-chat-ui</artifactId>
-  <version>3.0.0-SNAPSHOT</version>
+  <version>4.0.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <properties>

@@ -52,7 +52,8 @@ public final class IoLogHistory {
                 SELECT l.id, l.timestamp, l.label, l.message
                 FROM logs l JOIN sessions s ON s.id = l.session_id
                 WHERE s.workflow_name = ?
-                  AND (l.label LIKE 'turn%/conversation' OR l.label LIKE 'turn%/question' OR l.label LIKE 'turn%/step%')
+                  AND (l.label LIKE 'turn%/conversation' OR l.label LIKE 'turn%/question' OR l.label LIKE 'turn%/step%'
+                       OR l.label = 'image')
                 """ + (before == Long.MAX_VALUE ? "" : "  AND l.timestamp < ?\n") + """
                 ORDER BY l.timestamp DESC, l.id DESC
                 LIMIT ?
@@ -265,6 +266,9 @@ public final class IoLogHistory {
             out.add(new PersistedLog.Entry(time, "assistant",
                     turn.error() != null ? "Error: " + turn.error() : turn.answer()));
             out.add(new PersistedLog.Entry(time, "user", turn.question()));
+        } else if ("image".equals(label)) {
+            // An image a Workflow step made (ImageBackendComfyUi_261223_oo01): Markdown that shows it.
+            if (message != null) out.add(new PersistedLog.Entry(time, "assistant", message));
         } else if (label.endsWith("/question")) {
             String question = IoLogView.parseQuestionEntry(message);
             if (question != null) out.add(new PersistedLog.Entry(time, "user", question));

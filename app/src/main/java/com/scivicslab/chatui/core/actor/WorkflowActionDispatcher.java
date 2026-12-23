@@ -27,6 +27,16 @@ public final class WorkflowActionDispatcher {
 
         /** Deletes one of {@code chat}'s workers; throws why it was refused. */
         String removeWorker(String chat, String worker);
+
+        /**
+         * Makes an image with a graph template on the image backend, showing it in {@code chat}'s bubbles
+         * ({@code ImageBackendComfyUi_261223_oo01}); returns the image's absolute path, or throws why none was made.
+         *
+         * @param image the input image's path, or blank
+         */
+        default String image(String chat, String graph, String prompt, String image) {
+            throw new IllegalStateException("no image backend here");
+        }
     }
 
     private final String chat;
@@ -57,6 +67,11 @@ public final class WorkflowActionDispatcher {
     /** @return the new worker's full name */
     public String addWorker(String provider, String model) {
         return conversations.addWorker(chat, provider, model);
+    }
+
+    /** @return the absolute path of the image made with the graph template {@code graph} */
+    public String image(String graph, String prompt, String image) {
+        return conversations.image(chat, graph, prompt, image);
     }
 
     /** @return what {@code delete_chat} answered */

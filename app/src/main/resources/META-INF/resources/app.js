@@ -1277,6 +1277,47 @@
                 scrollToBottom();
                 refreshQueue();
                 break;
+            case "image_progress":
+                // A Workflow image row's run (ImageBackendComfyUi_261223_oo01): one bubble per job, its
+                // text and preview replaced at each step rather than a new bubble per step.
+                (function () {
+                    var job = event.toolUseId || "";
+                    var box = document.querySelector('[data-image-job="' + CSS.escape(job) + '"]');
+                    if (!box) {
+                        box = appendMessage("assistant image-job", "");
+                        box.setAttribute("data-image-job", job);
+                        box.dataset.progressUpdates = "0";
+                    }
+                    if (box.dataset.imageDone) return;
+                    box.textContent = "";
+                    var label = document.createElement("div");
+                    label.className = "image-progress-label";
+                    var c = String(event.content || "");
+                    label.textContent = (c === "0/0" ? "Generating image" : "Generating image, step " + c);
+                    box.appendChild(label);
+                    if (event.images && event.images.length) {
+                        var img = document.createElement("img");
+                        img.className = "message-image image-preview";
+                        img.src = "/api/local-image?path=" + encodeURIComponent(event.images[0]);
+                        box.appendChild(img);
+                    }
+                    box.dataset.progressUpdates = String(Number(box.dataset.progressUpdates || "0") + 1);
+                    scrollToBottom();
+                })();
+                break;
+            case "image":
+                (function () {
+                    var job = event.toolUseId || "";
+                    var box = document.querySelector('[data-image-job="' + CSS.escape(job) + '"]');
+                    if (!box) {
+                        box = appendMessage("assistant image-job", "");
+                        box.setAttribute("data-image-job", job);
+                    }
+                    box.innerHTML = renderMarkdown(event.content || "");
+                    box.dataset.imageDone = "true";
+                    scrollToBottom();
+                })();
+                break;
             case "info":
                 // In the pane, not only in the notification bar: a slash command's answer is what
                 // the person asked for, and /help is seven lines that a bar which fades cannot

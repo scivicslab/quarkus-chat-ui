@@ -187,6 +187,18 @@ public interface ConversationControls {
     }
 
     /**
+     * Makes an image with the graph template {@code graph} on the image backend, showing its progress and then the
+     * image in the conversation's bubbles, and recording the image in its log ({@code ImageBackendComfyUi_261223_oo01}).
+     *
+     * @param image the input image's absolute path, or blank for a graph that takes none
+     * @return the absolute path of the first image made
+     * @throws IllegalStateException when there is no image backend, the template is missing, or the backend failed
+     */
+    default String makeImage(String projectId, String chatId, String graph, String prompt, String image) {
+        throw new IllegalStateException("no image backend here");
+    }
+
+    /**
      * Replaces a conversation's external MCP servers and records them with its settings
      * ({@code ExternalMcpServersOfAConversation_261120_oo01}).
      *

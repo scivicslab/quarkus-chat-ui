@@ -4225,7 +4225,8 @@
         { value: "removeWorker", label: "removeWorker" },
         { value: "check", label: "check (the latest reply begins with)" },
         { value: "readList", label: "readList (a file's lines)" },
-        { value: "nextItem", label: "nextItem (as {{item}})" }
+        { value: "nextItem", label: "nextItem (as {{item}})" },
+        { value: "image", label: "image (a graph on the image backend)" }
     ];
     // Which inputs each action has.
     var CWF_FIELDS = {
@@ -4235,7 +4236,8 @@
         removeWorker: ["worker"],
         check: ["expect"],
         readList: ["path"],
-        nextItem: []
+        nextItem: [],
+        image: ["path", "into", "image", "prompt"]
     };
     var CWF_PLACEHOLDER = {
         sendTo: { worker: "worker: a name an addWorker action gives, or a conversation id" },
@@ -4243,11 +4245,13 @@
                      model: "model (blank: the provider's default)" },
         removeWorker: { worker: "worker: a name an addWorker action gives, or a conversation id" },
         check: { expect: "the word the latest reply must begin with (e.g. COMPLETE)" },
-        readList: { path: "path of a file with one item a line" }
+        readList: { path: "path of a file with one item a line" },
+        image: { path: "graph template (e.g. flux-schnell)", into: "name its path is kept as (e.g. a, then {{a}})",
+                 image: "input image path or {{a}} (blank: none)" }
     };
 
     function cwfEmptyAction() {
-        return { action: "send", worker: "", provider: "", model: "", prompt: "", expect: "", path: "" };
+        return { action: "send", worker: "", provider: "", model: "", prompt: "", expect: "", path: "", image: "", into: "" };
     }
 
     function cwfEmptyStep() {

@@ -23,10 +23,14 @@ import java.util.regex.Pattern;
  * @param model    for {@code addWorker}: the model, blank for the provider's default
  * @param prompt   for {@code send} and {@code sendTo}: what to send, as typed
  * @param expect   for {@code check}: the word the latest reply must begin with
- * @param path     for {@code readList}: the file whose lines are the list
+ * @param path     for {@code readList}: the file whose lines are the list; for {@code image}: the name of the graph
+ *                 template, a file {@code <name>.json} of the graphs directory
+ * @param image    for {@code image}: the input image's path, for a graph that takes one; may hold {@code {{name}}}
+ * @param into     for {@code image}: the name the made image's path is kept under, which later actions hold as
+ *                 {@code {{name}}} ({@code ImageBackendComfyUi_261223_oo01})
  */
 public record WorkflowAction(String action, String worker, String provider, String model, String prompt, String expect,
-                             String path) {
+                             String path, String image, String into) {
 
     public static final String SEND = "send";
     public static final String SEND_TO = "sendTo";
@@ -35,7 +39,9 @@ public record WorkflowAction(String action, String worker, String provider, Stri
     public static final String CHECK = "check";
     public static final String READ_LIST = "readList";
     public static final String NEXT_ITEM = "nextItem";
-    public static final List<String> ACTIONS = List.of(SEND, SEND_TO, ADD_WORKER, REMOVE_WORKER, CHECK, READ_LIST, NEXT_ITEM);
+    public static final String IMAGE = "image";
+    public static final List<String> ACTIONS =
+            List.of(SEND, SEND_TO, ADD_WORKER, REMOVE_WORKER, CHECK, READ_LIST, NEXT_ITEM, IMAGE);
 
     /** What {@code {{item}}} names: the line {@code nextItem} took. */
     public static final String ITEM = "item";
@@ -45,12 +51,20 @@ public record WorkflowAction(String action, String worker, String provider, Stri
 
     /** A name {@code addWorker} gives: it is also a key of the runner's state, and never looks like an id. */
     private static final Pattern WORKER_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
+    /** A graph template's name: a file of the graphs directory without {@code .json}, never a path. */
+    private static final Pattern GRAPH_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]*");
     /** A conversation's id: {@code 52}, {@code chat-52} or {@code project1/chat-52}. */
     private static final Pattern CHAT_ID = Pattern.compile("([A-Za-z0-9_.-]+/)?(chat-)?[A-Za-z0-9_-]+");
 
     /** An action of the four kinds that have neither {@code expect} nor {@code path}. */
     public WorkflowAction(String action, String worker, String provider, String model, String prompt) {
         this(action, worker, provider, model, prompt, "", "");
+    }
+
+    /** An action other than {@code image}. */
+    public WorkflowAction(String action, String worker, String provider, String model, String prompt, String expect,
+                          String path) {
+        this(action, worker, provider, model, prompt, expect, path, "", "");
     }
 
     /** @return an action that sends {@code prompt} to the conversation itself */
@@ -73,16 +87,20 @@ public record WorkflowAction(String action, String worker, String provider, Stri
         return new WorkflowAction(NEXT_ITEM, "", "", "", "", "", "");
     }
 
-    /** Stub (red run of ImageBackendComfyUi_261223_oo01). */
+    /**
+     * @return an action that makes an image with the graph template {@code graph} on the image backend, and keeps the
+     *         path of the image under {@code into}
+     */
     public static WorkflowAction image(String graph, String prompt, String image, String into) {
-        throw new UnsupportedOperationException("not yet");
+        return new WorkflowAction(IMAGE, "", "", "", prompt, "", graph, image, into);
     }
 
     /** @return the action a map from JSON or YAML holds; a missing action is {@code send}, every other value is text */
     public static WorkflowAction fromMap(Map<?, ?> m) {
         String action = text(m.get("action"));
         return new WorkflowAction(action.isBlank() ? SEND : action, text(m.get("worker")), text(m.get("provider")),
-                text(m.get("model")), text(m.get("prompt")), text(m.get("expect")), text(m.get("path")));
+                text(m.get("model")), text(m.get("prompt")), text(m.get("expect")), text(m.get("path")),
+                text(m.get("image")), text(m.get("into")));
     }
 
     /** @return the action as a map holding only the values it uses, in a fixed order, for YAML */
@@ -95,25 +113,37 @@ public record WorkflowAction(String action, String worker, String provider, Stri
         putIfSet(m, "prompt", prompt);
         putIfSet(m, "expect", expect);
         putIfSet(m, "path", path);
+        putIfSet(m, "image", image);
+        putIfSet(m, "into", into);
         return m;
     }
 
     /**
      * @param names  the names the {@code addWorker} actions of the whole list give
-     * @param params the names of the values given when the run starts
+     * @param params the names of the values given when the run starts, and those the {@code image} actions keep
      * @return why this action cannot run, or {@code null} when it can
      */
     String problem(Set<String> names, Set<String> params) {
         if (!ACTIONS.contains(action)) return "unknown action '" + action + "'; choose one of " + String.join(", ", ACTIONS);
-        for (String v : new String[] {worker, provider, model, prompt, expect, path}) {
+        for (String v : new String[] {worker, provider, model, prompt, expect, path, image, into}) {
             if (v != null && v.startsWith("jexl:")) return "a value may not start with 'jexl:'";
         }
         if ((SEND.equals(action) || SEND_TO.equals(action)) && blank(prompt)) return "the prompt is empty";
         if (CHECK.equals(action) && blank(expect)) return "say what the reply must begin with";
         if (READ_LIST.equals(action) && blank(path)) return "give the path of the file to read";
-        for (String name : placeholders(template())) {
-            if (!ITEM.equals(name) && !params.contains(name)) {
-                return "{{" + name + "}} is neither a parameter of the list nor {{item}}";
+        if (IMAGE.equals(action)) {
+            if (blank(path) || !GRAPH_NAME.matcher(path.strip()).matches()) {
+                return "give the graph template's name, such as flux-schnell";
+            }
+            if (blank(into) || !WORKER_NAME.matcher(into.strip()).matches()) {
+                return "name the variable the image's path is kept under: letters, digits and '_', starting with a letter";
+            }
+        }
+        for (String text : templates()) {
+            for (String name : placeholders(text)) {
+                if (!ITEM.equals(name) && !params.contains(name)) {
+                    return "{{" + name + "}} is neither a parameter of the list, an image's name nor {{item}}";
+                }
             }
         }
         if (ADD_WORKER.equals(action) && (worker == null || !WORKER_NAME.matcher(worker.strip()).matches())) {
@@ -131,9 +161,15 @@ public record WorkflowAction(String action, String worker, String provider, Stri
 
     /** @return the one value of this action that may hold {@code {{name}}}: the prompt it sends or the path it reads; else "" */
     String template() {
-        if (SEND.equals(action) || SEND_TO.equals(action)) return prompt == null ? "" : prompt;
+        if (SEND.equals(action) || SEND_TO.equals(action) || IMAGE.equals(action)) return prompt == null ? "" : prompt;
         if (READ_LIST.equals(action)) return path == null ? "" : path.strip();
         return "";
+    }
+
+    /** @return the values of this action that may hold {@code {{name}}}: {@link #template()}, and an image's input */
+    List<String> templates() {
+        if (IMAGE.equals(action)) return List.of(template(), image == null ? "" : image.strip());
+        return List.of(template());
     }
 
     /** @return the names in the {@code {{name}}} of {@code text}, in order, each once */

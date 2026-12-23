@@ -103,6 +103,24 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
         return queued("could not remove the worker", d -> d.removeWorker(opt(a, "worker")));
     }
 
+    /**
+     * Makes an image with a graph template on the image backend ({@code ImageBackendComfyUi_261223_oo01}); the
+     * message is the image's absolute path. The conversation shows the run's progress and then the image in a bubble.
+     *
+     * <pre>{@code
+     * - actor: project1/chat-07.workflowActionDispatcher
+     *   method: image
+     *   arguments: {graph: "flux-schnell", prompt: "a red bicycle", image: ""}
+     * }</pre>
+     *
+     * @param args {@code {graph, prompt, image}}: the template's name, the text, an input image's path or blank
+     */
+    @Action(value = "image", orchestrates = true)
+    public ActionResult image(String args) {
+        JSONObject a = new JSONObject(args);
+        return queued("no image", d -> d.image(opt(a, "graph"), opt(a, "prompt"), opt(a, "image")));
+    }
+
     /** Runs {@code f} in this actor's mailbox and waits for it. */
     private ActionResult queued(String failure, Function<WorkflowActionDispatcher, String> f) {
         try {

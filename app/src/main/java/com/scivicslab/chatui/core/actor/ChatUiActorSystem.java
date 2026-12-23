@@ -1909,6 +1909,70 @@ public class ChatUiActorSystem implements ConversationControls {
                 com.scivicslab.chatui.core.iolog.IoLogView.PROMPT_SUGGESTION_LABEL, text);
     }
 
+    /** Where the graph templates and the images made live ({@code ImageBackendComfyUi_261223_oo01}). */
+    static Path imagesDir() {
+        String dir = System.getProperty("chat-ui.images.dir");
+        return dir == null || dir.isBlank()
+                ? Path.of(System.getProperty("user.home"), "works", "chat-ui-images")
+                : Path.of(dir.strip());
+    }
+
+    /** The I/O log label an image a Workflow made is recorded under; its history shows it as the assistant's. */
+    public static final String IMAGE_LABEL = "image";
+
+    @Override
+    public String makeImage(String projectId, String chatId, String graph, String prompt, String image) {
+        List<com.scivicslab.chatui.plugin.ImageBackend> backends =
+                pluginRegistry == null ? List.of() : pluginRegistry.imageBackends();
+        if (backends.isEmpty()) throw new IllegalStateException("no image backend (chat-ui.comfyui.url is not set)");
+        if (graph == null || !graph.strip().matches("[A-Za-z0-9][A-Za-z0-9_.-]*")) {
+            throw new IllegalArgumentException("not a graph template's name: " + graph);
+        }
+        Path template = imagesDir().resolve("graphs").resolve(graph.strip() + ".json");
+        String graphText;
+        try {
+            graphText = Files.readString(template);
+        } catch (IOException e) {
+            throw new IllegalStateException("no graph template " + template);
+        }
+        String conversation = chatActorName(projectId, chatId);
+        ChatSessionIIAR session = getChatSession(projectId, chatId);
+        String jobId = "img-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> show = e -> {
+            if (session != null) session.tell(s -> s.emitEvent(e));
+        };
+        Map<String, String> values = new HashMap<>();
+        values.put("prompt", prompt == null ? "" : prompt);
+        if (image != null && !image.isBlank()) values.put("image", image.strip());
+        Path outDir = imagesDir().resolve(safePart(projectId)).resolve(safePart(chatId));
+        show.accept(com.scivicslab.chatui.core.rest.ChatEvent.imageProgress(jobId, 0, 0, null));
+        List<Path> made;
+        try {
+            made = backends.get(0).generate(graphText, values, outDir, p ->
+                    show.accept(com.scivicslab.chatui.core.rest.ChatEvent.imageProgress(jobId, p.step(), p.steps(), p.previewPath())));
+        } catch (Exception e) {
+            String why = e.getMessage() == null ? e.toString() : e.getMessage();
+            show.accept(com.scivicslab.chatui.core.rest.ChatEvent.image(jobId, "(image " + graph.strip() + " failed: " + why + ")"));
+            throw new IllegalStateException(why, e);
+        }
+        if (made.isEmpty()) {
+            show.accept(com.scivicslab.chatui.core.rest.ChatEvent.image(jobId, "(image " + graph.strip() + ": no output)"));
+            throw new IllegalStateException("the image backend made no image");
+        }
+        StringBuilder md = new StringBuilder();
+        for (Path m : made) md.append(md.isEmpty() ? "" : "\n\n").append("![").append(graph.strip()).append("](").append(m).append(")");
+        show.accept(com.scivicslab.chatui.core.rest.ChatEvent.image(jobId, md.toString()));
+        if (ioLogStore != null) {
+            ioLogStore.record(ioLogStore.ensureSession(conversation), conversation, IMAGE_LABEL, md.toString());
+        }
+        return made.get(0).toString();
+    }
+
+    /** @return a project's or conversation's id as one directory name */
+    private static String safePart(String id) {
+        return id == null || id.isBlank() ? "_" : id.replaceAll("[^A-Za-z0-9_.-]", "_");
+    }
+
     /**
      * The conversation's place in the organization, asked of the live organization every time and never kept: whether it
      * has a superior and whether it has subordinates, which may both be true. Does not create the organization.

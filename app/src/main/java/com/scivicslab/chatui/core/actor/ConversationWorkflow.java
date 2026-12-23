@@ -121,6 +121,8 @@ public final class ConversationWorkflow {
         start.add(put(LAST_REPLY, ""));
         start.add(put(LIST, ""));
         start.add(put(WorkflowAction.ITEM, ""));
+        // An image's name holds "" until its step has made the image.
+        for (String name : new java.util.TreeSet<>(WorkflowStep.imageNames(steps))) start.add(put(paramKey(name), ""));
         values.forEach((name, value) -> start.add(put(paramKey(name), value == null ? "" : value)));
         transitions.add(transition("0", "1", "start", start));
         for (int n = 1; n <= size; n++) {
@@ -159,19 +161,7 @@ public final class ConversationWorkflow {
             default -> { }
         }
         List<Map<String, Object>> out = new ArrayList<>();
-        // A text with {{name}} is kept as typed, then read back with each name replaced by its value in the state.
-        String text = step.template();
-        List<String> holes = WorkflowAction.placeholders(text);
-        Object filled = text;
-        if (!holes.isEmpty()) {
-            out.add(put(TEMPLATE, text));
-            StringBuilder expr = new StringBuilder("jexl:state.getString(\"" + TEMPLATE + "\")");
-            for (String name : holes) {
-                String key = WorkflowAction.ITEM.equals(name) ? WorkflowAction.ITEM : paramKey(name);
-                expr.append(".replace(\"{{").append(name).append("}}\", state.getString(\"").append(key).append("\"))");
-            }
-            filled = expr.toString();
-        }
+        Object filled = fill(out, TEMPLATE, step.template());
         Map<String, Object> args = new LinkedHashMap<>();
         String actor = dispatcher;
         String method = step.action();
@@ -191,6 +181,11 @@ public final class ConversationWorkflow {
                 args.put("model", step.model() == null ? "" : step.model().strip());
             }
             case WorkflowAction.REMOVE_WORKER -> args.put("worker", workerArg(step.worker(), names));
+            case WorkflowAction.IMAGE -> {
+                args.put("graph", step.path().strip());
+                args.put("prompt", filled);
+                args.put("image", fill(out, TEMPLATE_IMAGE, step.image() == null ? "" : step.image().strip()));
+            }
             default -> throw new IllegalArgumentException("unknown action " + step.action());
         }
         Map<String, Object> action = new LinkedHashMap<>();
@@ -207,9 +202,29 @@ public final class ConversationWorkflow {
             case WorkflowAction.ADD_WORKER -> out.add(put(workerKey(step.worker().strip()), "jexl:result"));
             case WorkflowAction.SEND, WorkflowAction.SEND_TO -> out.add(put(LAST_REPLY, "jexl:result"));
             case WorkflowAction.READ_LIST -> out.add(put(LIST, "jexl:result"));
+            case WorkflowAction.IMAGE -> out.add(put(paramKey(step.into().strip()), "jexl:result"));
             default -> { }
         }
         return out;
+    }
+
+    /**
+     * A text with {@code {{name}}} is kept as typed at {@code key}, then read back with each name replaced by its value
+     * in the state, so no typed text becomes part of an expression.
+     *
+     * @param out where the action that keeps the text is added
+     * @return the text itself when it holds no name; else the expression that reads it back filled in
+     */
+    private static Object fill(List<Map<String, Object>> out, String key, String text) {
+        List<String> holes = WorkflowAction.placeholders(text);
+        if (holes.isEmpty()) return text;
+        out.add(put(key, text));
+        StringBuilder expr = new StringBuilder("jexl:state.getString(\"" + key + "\")");
+        for (String name : holes) {
+            String from = WorkflowAction.ITEM.equals(name) ? WorkflowAction.ITEM : paramKey(name);
+            expr.append(".replace(\"{{").append(name).append("}}\", state.getString(\"").append(from).append("\"))");
+        }
+        return expr.toString();
     }
 
     /** Where the interpreter's state keeps the reply of the latest {@code send} or {@code sendTo}. */
@@ -218,6 +233,8 @@ public final class ConversationWorkflow {
     static final String LIST = "list";
     /** Where it keeps, as typed, the prompt or path being filled in. */
     static final String TEMPLATE = "template";
+    /** Where it keeps, as typed, an image action's input image being filled in. */
+    static final String TEMPLATE_IMAGE = "template_image";
     /** The actor a workflow reads files through, inside the instance's readable range. */
     static final String FILES = com.scivicslab.turingworkflow.plugins.rstframe.FileGate.ACTOR;
 
