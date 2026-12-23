@@ -84,4 +84,20 @@ class WorkflowStepTest {
         refused("name the variable", new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "x", "", "")), ""));
         refused("{{z}}", new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "x", "{{z}}", "a")), ""));
     }
+
+    /** ImageReviewLoop_261223_oo01: a reply kept under a name, an image sent with a prompt, and a bounded loop. */
+    @Test
+    void aReplyKeptIntoANameAndAnImageSentWithAPromptAndALimitCanRun() {
+        assertDoesNotThrow(() -> WorkflowStep.check(List.of(
+                new WorkflowStep(List.of(WorkflowAction.limit("5"), WorkflowAction.send("write a prompt", "", "p")), "", "end"),
+                new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "{{p}}", "", "a")), "", "end"),
+                new WorkflowStep(List.of(WorkflowAction.send("is this it?", "{{a}}", "")), "", "end"),
+                new WorkflowStep(List.of(WorkflowAction.check("OK")), "end", "1"))));
+        refused("name the variable the reply is kept under",
+                new WorkflowStep(List.of(WorkflowAction.send("x", "", "1 p")), ""));
+        refused("{{z}}", new WorkflowStep(List.of(WorkflowAction.send("x", "{{z}}", "")), ""));
+        for (String count : new String[] {"", "0", "-1", "2.5", "many"}) {
+            refused("give how many times", new WorkflowStep(List.of(WorkflowAction.limit(count)), ""));
+        }
+    }
 }

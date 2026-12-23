@@ -88,9 +88,9 @@ public record WorkflowStep(List<WorkflowAction> actions, String next, String onF
     public static void check(List<WorkflowStep> steps, Set<String> params) {
         if (steps == null || steps.isEmpty()) throw new IllegalArgumentException("no step to run");
         Set<String> names = workerNames(steps);
-        // An image's name may be held by any step, as a loop can come back to a step before the image's.
+        // A name an action keeps its result under may be held by any step, as a loop can come back to an earlier step.
         Set<String> known = new HashSet<>(params);
-        known.addAll(imageNames(steps));
+        known.addAll(keptNames(steps));
         for (int n = 1; n <= steps.size(); n++) {
             WorkflowStep r = steps.get(n - 1);
             if (r == null || r.actions.isEmpty()) throw new IllegalArgumentException("step " + n + " has no action");
@@ -132,13 +132,17 @@ public record WorkflowStep(List<WorkflowAction> actions, String next, String onF
         return names;
     }
 
-    /** @return the names the {@code image} actions of all steps keep their image's path under ({@code ImageBackendComfyUi_261223_oo01}) */
-    static Set<String> imageNames(List<WorkflowStep> steps) {
+    /**
+     * @return the names the actions of all steps keep their result under: an {@code image}'s path
+     *         ({@code ImageBackendComfyUi_261223_oo01}), a {@code send}'s or {@code sendTo}'s reply
+     *         ({@code ImageReviewLoop_261223_oo01})
+     */
+    static Set<String> keptNames(List<WorkflowStep> steps) {
         Set<String> names = new HashSet<>();
         for (WorkflowStep r : steps) {
             if (r == null) continue;
             for (WorkflowAction a : r.actions) {
-                if (WorkflowAction.IMAGE.equals(a.action()) && !WorkflowAction.blank(a.into())) names.add(a.into().strip());
+                if ((WorkflowAction.IMAGE.equals(a.action()) || a.sends()) && !WorkflowAction.blank(a.into())) names.add(a.into().strip());
             }
         }
         return names;

@@ -4216,6 +4216,7 @@
     // WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01: three more actions (check, readList, nextItem), where a
     // failed step goes, and the values a list asks for when it is run (params), which a prompt or a path holds as
     // {{name}}; {{item}} is the line nextItem took.
+    // ImageReviewLoop_261223_oo01: a send keeps its reply under a name and takes an image along; limit bounds a loop.
     var cwfLists = {};          // "<projectId>/<chatId>" -> { steps: [..], params: {name: {description, default}}, values: {name: text}, current: "", running }
     var cwfPollTimer = null;
     var CWF_ACTIONS = [
@@ -4226,32 +4227,40 @@
         { value: "check", label: "check (the latest reply begins with)" },
         { value: "readList", label: "readList (a file's lines)" },
         { value: "nextItem", label: "nextItem (as {{item}})" },
-        { value: "image", label: "image (a graph on the image backend)" }
+        { value: "image", label: "image (a graph on the image backend)" },
+        { value: "limit", label: "limit (fails after this many passes)" }
     ];
     // Which inputs each action has.
     var CWF_FIELDS = {
-        send: ["prompt"],
-        sendTo: ["worker", "prompt"],
+        send: ["into", "image", "prompt"],
+        sendTo: ["worker", "into", "image", "prompt"],
         addWorker: ["worker", "provider", "model"],
         removeWorker: ["worker"],
         check: ["expect"],
         readList: ["path"],
         nextItem: [],
-        image: ["path", "into", "image", "prompt"]
+        image: ["path", "into", "image", "prompt"],
+        limit: ["count"]
     };
+    var CWF_SEND_INTO = "name its reply is kept as (e.g. p, then {{p}}; blank: none)";
+    var CWF_SEND_IMAGE = "path of an image to send, or {{a}} (blank: none)";
     var CWF_PLACEHOLDER = {
-        sendTo: { worker: "worker: a name an addWorker action gives, or a conversation id" },
+        send: { into: CWF_SEND_INTO, image: CWF_SEND_IMAGE },
+        sendTo: { worker: "worker: a name an addWorker action gives, or a conversation id",
+                  into: CWF_SEND_INTO, image: CWF_SEND_IMAGE },
         addWorker: { worker: "name for the later actions (e.g. w1)", provider: "provider (blank: create_chat's default)",
                      model: "model (blank: the provider's default)" },
         removeWorker: { worker: "worker: a name an addWorker action gives, or a conversation id" },
         check: { expect: "the word the latest reply must begin with (e.g. COMPLETE)" },
         readList: { path: "path of a file with one item a line" },
         image: { path: "graph template (e.g. flux-schnell)", into: "name its path is kept as (e.g. a, then {{a}})",
-                 image: "input image path or {{a}} (blank: none)" }
+                 image: "input image path or {{a}} (blank: none)" },
+        limit: { count: "how many times a run may come here (e.g. 5)" }
     };
 
     function cwfEmptyAction() {
-        return { action: "send", worker: "", provider: "", model: "", prompt: "", expect: "", path: "", image: "", into: "" };
+        return { action: "send", worker: "", provider: "", model: "", prompt: "", expect: "", path: "", image: "", into: "",
+                 count: "" };
     }
 
     function cwfEmptyStep() {

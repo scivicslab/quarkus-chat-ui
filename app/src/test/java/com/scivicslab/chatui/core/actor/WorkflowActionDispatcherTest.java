@@ -44,6 +44,18 @@ class WorkflowActionDispatcherTest {
         }
 
         @Override
+        public String ask(String chat, String prompt, String waiter, String image) {
+            events.add("image " + image);
+            return ask(chat, prompt, waiter);
+        }
+
+        @Override
+        public String askWorker(String chat, String worker, String prompt, String waiter, String image) {
+            events.add("image " + image);
+            return askWorker(chat, worker, prompt, waiter);
+        }
+
+        @Override
         public String askWorker(String chat, String worker, String prompt, String waiter) {
             events.add("to " + chat + " " + worker + " " + prompt + " by " + waiter);
             return "reply";
@@ -144,5 +156,23 @@ class WorkflowActionDispatcherTest {
             Action a = WorkflowActionDispatcherIIAR.class.getMethod(name, String.class).getAnnotation(Action.class);
             assertTrue(a != null && a.orchestrates(), name);
         }
+    }
+
+    /** ImageReviewLoop_261223_oo01: an image named but not there yet fails the send rather than sending the text alone. */
+    @Test
+    void anImageGoesWithThePromptAndABlankOneFailsTheSend() {
+        Recording r = new Recording();
+        WorkflowActionDispatcherIIAR d = dispatcher("p/chat-a", r);
+
+        assertEquals("reply to hi", d.callByActionName("send", "{\"prompt\":\"hi\",\"image\":\"/i/a.png\"}").getResult());
+        assertEquals("reply", d.callByActionName("sendTo",
+                "{\"worker\":\"w\",\"prompt\":\"yo\",\"image\":\"/i/b.png\"}").getResult());
+        ActionResult blank = d.callByActionName("send", "{\"prompt\":\"hi\",\"image\":\"\"}");
+        assertFalse(blank.isSuccess());
+        assertTrue(blank.getResult().contains("no image"), blank.getResult());
+
+        String me = " by p/chat-a.workflowActionDispatcher";
+        assertEquals(List.of("image /i/a.png", "start p/chat-a hi" + me, "end hi",
+                "image /i/b.png", "to p/chat-a w yo" + me), r.events);
     }
 }

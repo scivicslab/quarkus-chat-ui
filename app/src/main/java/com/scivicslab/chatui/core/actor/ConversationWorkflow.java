@@ -109,6 +109,10 @@ public final class ConversationWorkflow {
      * one as {@link WorkflowAction#ITEM}; and a prompt or path holding {@code {{name}}} is kept as typed in the state
      * and filled in from the state when its action runs, so no typed text becomes part of an expression.
      *
+     * <p>{@code ImageReviewLoop_261223_oo01}: a reply is also kept under the {@code into} name of its {@code send} or
+     * {@code sendTo}, whose {@code image} goes with the prompt; and {@code limit} counts how often the run came to it,
+     * failing past its {@code count}.</p>
+     *
      * @param values the values given at the start, by name
      */
     public static String yaml(String dispatcher, List<WorkflowStep> steps, Map<String, String> values) {
@@ -121,15 +125,24 @@ public final class ConversationWorkflow {
         start.add(put(LAST_REPLY, ""));
         start.add(put(LIST, ""));
         start.add(put(WorkflowAction.ITEM, ""));
-        // An image's name holds "" until its step has made the image.
-        for (String name : new java.util.TreeSet<>(WorkflowStep.imageNames(steps))) start.add(put(paramKey(name), ""));
+        // A name an action keeps its result under holds "" until the action has run.
+        for (String name : new java.util.TreeSet<>(WorkflowStep.keptNames(steps))) start.add(put(paramKey(name), ""));
+        // Every run counts its limits from the start.
+        for (int n = 1; n <= size; n++) {
+            List<WorkflowAction> actions = steps.get(n - 1).actions();
+            for (int k = 1; k <= actions.size(); k++) {
+                if (WorkflowAction.LIMIT.equals(actions.get(k - 1).action())) start.add(put(limitKey(n, k), ""));
+            }
+        }
         values.forEach((name, value) -> start.add(put(paramKey(name), value == null ? "" : value)));
         transitions.add(transition("0", "1", "start", start));
         for (int n = 1; n <= size; n++) {
             WorkflowStep step = steps.get(n - 1);
             String from = String.valueOf(n);
             List<Map<String, Object>> actions = new ArrayList<>();
-            for (WorkflowAction a : step.actions()) actions.addAll(actionsOf(a, dispatcher, names));
+            for (int k = 1; k <= step.actions().size(); k++) {
+                actions.addAll(actionsOf(step.actions().get(k - 1), dispatcher, names, limitKey(n, k)));
+            }
             transitions.add(transition(from, state(step.onSuccess(n, size), size), "step-" + n, actions));
             transitions.add(transition(from, state(step.onFailure(n, size), size), "skip-" + n, List.of(own("carryOn"))));
         }
@@ -149,14 +162,22 @@ public final class ConversationWorkflow {
         return n > size ? END : String.valueOf(n);
     }
 
-    /** The workflow actions of one step action; {@code addWorker} also keeps the new worker's full name under its name. */
-    private static List<Map<String, Object>> actionsOf(WorkflowAction step, String dispatcher, Set<String> names) {
+    /**
+     * The workflow actions of one step action; {@code addWorker} also keeps the new worker's full name under its name.
+     *
+     * @param limitKey where the state counts how often the run came to this action, when it is a {@code limit}
+     */
+    private static List<Map<String, Object>> actionsOf(WorkflowAction step, String dispatcher, Set<String> names,
+                                                       String limitKey) {
         switch (step.action()) {
             case WorkflowAction.CHECK -> {
                 return List.of(own("checkState", List.of(LAST_REPLY, step.expect().strip())));
             }
             case WorkflowAction.NEXT_ITEM -> {
                 return List.of(own("takeNext", List.of(LIST, WorkflowAction.ITEM)));
+            }
+            case WorkflowAction.LIMIT -> {
+                return List.of(own("countUp", List.of(limitKey, step.count().strip())));
             }
             default -> { }
         }
@@ -188,6 +209,10 @@ public final class ConversationWorkflow {
             }
             default -> throw new IllegalArgumentException("unknown action " + step.action());
         }
+        // Only when the step names an image, so that a name with nothing under it yet is told from no image at all.
+        if (step.sends() && !WorkflowAction.blank(step.image())) {
+            args.put("image", fill(out, TEMPLATE_IMAGE, step.image().strip()));
+        }
         Map<String, Object> action = new LinkedHashMap<>();
         // By its full name: the conversation's own actor, the parent of both, is a plain actor and not an IIActor,
         // so a path relative to the interpreter ("../") does not reach it. The full name is unique to the conversation.
@@ -200,7 +225,13 @@ public final class ConversationWorkflow {
         // What the action answered is kept where the later actions look for it.
         switch (step.action()) {
             case WorkflowAction.ADD_WORKER -> out.add(put(workerKey(step.worker().strip()), "jexl:result"));
-            case WorkflowAction.SEND, WorkflowAction.SEND_TO -> out.add(put(LAST_REPLY, "jexl:result"));
+            case WorkflowAction.SEND, WorkflowAction.SEND_TO -> {
+                out.add(put(LAST_REPLY, "jexl:result"));
+                // From the state: the result is now that of the action that kept the reply.
+                if (!WorkflowAction.blank(step.into())) {
+                    out.add(put(paramKey(step.into().strip()), "jexl:state.getString(\"" + LAST_REPLY + "\")"));
+                }
+            }
             case WorkflowAction.READ_LIST -> out.add(put(LIST, "jexl:result"));
             case WorkflowAction.IMAGE -> out.add(put(paramKey(step.into().strip()), "jexl:result"));
             default -> { }
@@ -233,10 +264,15 @@ public final class ConversationWorkflow {
     static final String LIST = "list";
     /** Where it keeps, as typed, the prompt or path being filled in. */
     static final String TEMPLATE = "template";
-    /** Where it keeps, as typed, an image action's input image being filled in. */
+    /** Where it keeps, as typed, the path of an image action's input image, or of a sent image, being filled in. */
     static final String TEMPLATE_IMAGE = "template_image";
     /** The actor a workflow reads files through, inside the instance's readable range. */
     static final String FILES = com.scivicslab.turingworkflow.plugins.rstframe.FileGate.ACTOR;
+
+    /** @return where the interpreter's state counts how often the run came to action {@code k} of step {@code n} */
+    static String limitKey(int n, int k) {
+        return "limit_" + n + "_" + k;
+    }
 
     /** @return where the interpreter's state keeps the value given at the start under {@code name} */
     static String paramKey(String name) {

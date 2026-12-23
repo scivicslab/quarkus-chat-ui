@@ -1,17 +1,13 @@
 package com.scivicslab.chatui.audittrail;
 
 import com.scivicslab.chatui.agent.FileAccessScope;
+import com.scivicslab.chatui.agent.LocalImageFile;
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Response;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.util.Locale;
-import java.util.Map;
 
 /**
  * Serves an image file that lives on this machine's file system, so that an answer which writes
@@ -35,21 +31,8 @@ public class LocalImageResource {
     @Inject
     ChatUiActorSystem actorSystem;
 
-    /**
-     * The image types served, by file-name extension. A fixed list rather than a probe of the
-     * bytes: the point is to serve pictures a conversation produced, and an extension the list does
-     * not name is refused rather than guessed at.
-     */
-    private static final Map<String, String> CONTENT_TYPES = Map.of(
-            "png", "image/png",
-            "jpg", "image/jpeg",
-            "jpeg", "image/jpeg",
-            "gif", "image/gif",
-            "webp", "image/webp",
-            "svg", "image/svg+xml");
-
     /** The largest file served. A picture a conversation draws is far smaller; a bigger file is refused. */
-    static final long MAX_BYTES = 20L * 1024 * 1024;
+    static final long MAX_BYTES = LocalImageFile.MAX_BYTES;
 
     /**
      * Returns the image at {@code path}.
@@ -66,53 +49,17 @@ public class LocalImageResource {
 
     /** The whole decision, apart from the injected actor system, so it can be tested on a real directory. */
     static Response serve(FileAccessScope scope, String path) {
-        if (path == null || path.isBlank()) {
-            return Response.status(400).entity("path required").build();
-        }
-        if (path.startsWith("~")) {
-            return Response.status(400).entity("a path starting with ~ is not supported; write the absolute path").build();
-        }
-        String contentType = contentTypeOf(path);
-        if (contentType == null) {
-            return Response.status(400).entity("not an image file name").build();
-        }
-        if (scope == null) {
-            return Response.status(403).entity("outside the readable range").build();
-        }
-
-        java.nio.file.Path real;
+        LocalImageFile.Image image;
         try {
-            java.nio.file.Path given = java.nio.file.Path.of(path);
-            // A relative path is taken from the write directory, the same as for the read tool.
-            real = (given.isAbsolute() ? given : scope.writeRoot().resolve(given)).toRealPath();
-        } catch (java.nio.file.InvalidPathException e) {
-            return Response.status(400).entity("invalid path").build();
-        } catch (IOException e) {
-            return Response.status(404).entity("no such file").build();
-        }
-        if (!Files.isRegularFile(real)) {
-            return Response.status(404).entity("no such file").build();
-        }
-        if (!scope.canRead(real)) {
-            return Response.status(403)
-                    .entity("outside the readable range: " + scope.describeReadRoots())
-                    .build();
-        }
-
-        byte[] bytes;
-        try {
-            if (Files.size(real) > MAX_BYTES) {
-                return Response.status(413).entity("the image is larger than " + (MAX_BYTES / (1024 * 1024)) + " MiB").build();
-            }
-            bytes = Files.readAllBytes(real);
-        } catch (IOException e) {
-            return Response.status(404).entity("could not read the file").build();
+            image = LocalImageFile.read(scope, path);
+        } catch (LocalImageFile.Refused e) {
+            return Response.status(e.status()).entity(e.getMessage()).build();
         }
         // No caching: a conversation that overwrites a picture and shows it again must show the new
         // one, and the URL carries no version to distinguish them. The sandbox policy matters when
         // the address is opened in a tab of its own: an SVG is then a document, and without it the
         // scripts inside would run on this server's origin.
-        return Response.ok(bytes, contentType)
+        return Response.ok(image.bytes(), image.contentType())
                 .header("Cache-Control", "no-store")
                 .header("X-Content-Type-Options", "nosniff")
                 .header("Content-Security-Policy", CSP)
@@ -124,8 +71,6 @@ public class LocalImageResource {
 
     /** @return the content type for the file name's extension, or {@code null} for any other name */
     static String contentTypeOf(String path) {
-        int dot = path.lastIndexOf('.');
-        if (dot < 0 || dot == path.length() - 1) return null;
-        return CONTENT_TYPES.get(path.substring(dot + 1).toLowerCase(Locale.ROOT));
+        return LocalImageFile.contentTypeOf(path);
     }
 }

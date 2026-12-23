@@ -1921,6 +1921,11 @@ public class ChatUiActorSystem implements ConversationControls {
     public static final String IMAGE_LABEL = "image";
 
     @Override
+    public String readImage(String path) {
+        return com.scivicslab.chatui.agent.LocalImageFile.dataUrl(fileScope, path);
+    }
+
+    @Override
     public String makeImage(String projectId, String chatId, String graph, String prompt, String image) {
         List<com.scivicslab.chatui.plugin.ImageBackend> backends =
                 pluginRegistry == null ? List.of() : pluginRegistry.imageBackends();

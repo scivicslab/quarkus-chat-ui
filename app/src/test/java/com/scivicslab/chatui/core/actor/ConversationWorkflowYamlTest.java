@@ -208,4 +208,34 @@ class ConversationWorkflowYamlTest {
                 args(second.get(2)));
         assertEquals(Map.of("path", "param_b", "value", "jexl:result"), args(second.get(3)));
     }
+
+    /**
+     * ImageReviewLoop_261223_oo01: a reply is kept as the latest one and under the row's {@code into} name; an image
+     * goes with the prompt; a limit counts under a key of its own, which every run starts empty.
+     */
+    @Test
+    void aSendKeepsItsReplyUnderItsNameAndSendsAnImageAndALimitCounts() {
+        List<Map<String, Object>> t = transitions(List.of(
+                new WorkflowStep(List.of(WorkflowAction.limit("5"), WorkflowAction.send("write", "", "p")), "", "end"),
+                new WorkflowStep(List.of(WorkflowAction.limit("2"), WorkflowAction.image("flux-schnell", "{{p}}", "", "a")), ""),
+                new WorkflowStep(List.of(WorkflowAction.send("judge", "{{a}}", "")), "")));
+        List<Map<String, Object>> start = actions(t.get(0));
+        for (String key : List.of("param_p", "param_a", "limit_1_1", "limit_2_1")) {
+            assertEquals(1, start.stream().filter(a -> a.get("arguments") instanceof Map<?, ?>
+                    && Map.of("path", key, "value", "").equals(args(a))).count(), key + " is empty at the start");
+        }
+        List<Map<String, Object>> first = actions(t.get(1));
+        assertEquals(List.of("countUp", "send", "putJson", "putJson"), first.stream().map(a -> a.get("method")).toList());
+        assertEquals("this", first.get(0).get("actor"));
+        assertEquals(List.of("limit_1_1", "5"), first.get(0).get("arguments"));
+        assertEquals(Map.of("prompt", "write"), args(first.get(1)));
+        assertEquals(Map.of("path", "lastReply", "value", "jexl:result"), args(first.get(2)));
+        assertEquals(Map.of("path", "param_p", "value", "jexl:state.getString(\"lastReply\")"), args(first.get(3)));
+        assertEquals(List.of("limit_2_1", "2"), actions(t.get(3)).get(0).get("arguments"));
+        List<Map<String, Object>> third = actions(t.get(5));
+        assertEquals(List.of("putJson", "send", "putJson"), third.stream().map(a -> a.get("method")).toList());
+        assertEquals(Map.of("prompt", "judge",
+                "image", "jexl:state.getString(\"template_image\").replace(\"{{a}}\", state.getString(\"param_a\"))"),
+                args(third.get(1)));
+    }
 }

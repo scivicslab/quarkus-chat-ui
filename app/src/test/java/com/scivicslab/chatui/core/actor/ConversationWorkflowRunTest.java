@@ -73,6 +73,22 @@ class ConversationWorkflowRunTest {
             return "reply to " + prompt;
         }
 
+        /** The images made, and the image each prompt was sent with ({@code ImageReviewLoop_261223_oo01}). */
+        final List<String> images = new CopyOnWriteArrayList<>();
+        final List<String> sentWith = new CopyOnWriteArrayList<>();
+
+        @Override
+        public String ask(String to, String prompt, String waiter, String image) {
+            sentWith.add(image);
+            return ask(to, prompt, waiter);
+        }
+
+        @Override
+        public String image(String from, String graph, String prompt, String image) {
+            images.add(prompt);
+            return "/images/" + images.size() + ".png";
+        }
+
         @Override
         public String askWorker(String from, String worker, String prompt, String waiter) {
             see();
@@ -367,5 +383,39 @@ class ConversationWorkflowRunTest {
         assertThrows(IllegalStateException.class, () -> start("p/chat-a", List.of("x")));
         first.get(10, TimeUnit.SECONDS);
         assertEquals(false, ConversationWorkflow.snapshot(system, "p/chat-a").orElseThrow().running());
+    }
+
+    /** The four steps of ImageReviewLoop_261223_oo01: write a prompt, draw it, look at the image, and go round. */
+    private static List<WorkflowStep> drawUntilOk(String count) {
+        return List.of(
+                new WorkflowStep(List.of(WorkflowAction.limit(count), WorkflowAction.send("write", "", "p")), "2", "end"),
+                new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "{{p}}", "", "a")), "3", "end"),
+                new WorkflowStep(List.of(WorkflowAction.send("judge", "{{a}}", "")), "4", "end"),
+                new WorkflowStep(List.of(WorkflowAction.check("OK")), "end", "1"));
+    }
+
+    @Test
+    void anImageIsDrawnAgainUntilTheJudgementIsOk() throws Exception {
+        FakeConversations c = conversation("p/chat-a");
+        c.sendMillis = 10;
+        c.replies.put("write", script("a bicycle", "a red bicycle", "a red bicycle on a stone wall"));
+        c.replies.put("judge", script("it is not red", "there is no wall", "OK"));
+        ConversationWorkflow.start(system, "p/chat-a", drawUntilOk("5")).get(10, TimeUnit.SECONDS);
+
+        assertEquals(List.of("a bicycle", "a red bicycle", "a red bicycle on a stone wall"), c.images);
+        assertEquals(List.of("/images/1.png", "/images/2.png", "/images/3.png"), c.sentWith);
+        assertEquals("end", current("p/chat-a"));
+    }
+
+    @Test
+    void aLimitEndsALoopThatIsNeverOkAndEachRunCountsFromTheStart() throws Exception {
+        FakeConversations c = conversation("p/chat-a");
+        c.sendMillis = 10;
+        c.replies.put("judge", script("no"));
+        for (int run = 1; run <= 2; run++) {
+            ConversationWorkflow.start(system, "p/chat-a", drawUntilOk("3")).get(10, TimeUnit.SECONDS);
+            assertEquals(3 * run, c.images.size(), "images after run " + run);
+            assertEquals("end", current("p/chat-a"));
+        }
     }
 }

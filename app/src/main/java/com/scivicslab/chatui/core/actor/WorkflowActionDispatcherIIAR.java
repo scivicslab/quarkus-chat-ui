@@ -41,12 +41,13 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      *   arguments: {prompt: "Summarize the discussion."}
      * }</pre>
      *
-     * @param args {@code {prompt}}
+     * @param args {@code {prompt, image}}: what to send, and the path of an image to send with it, left out for none; an
+     *             image that cannot be read fails the action
      */
     @Action(value = "send", orchestrates = true)
     public ActionResult send(String args) {
         JSONObject a = new JSONObject(args);
-        return queued("no reply", d -> d.send(opt(a, "prompt")));
+        return queued("no reply", d -> d.send(opt(a, "prompt"), opt(a, "image")));
     }
 
     /**
@@ -60,12 +61,13 @@ public class WorkflowActionDispatcherIIAR extends IIActorRef<WorkflowActionDispa
      *   arguments: {worker: 'jexl:state.getString("worker_w1")', prompt: "Summarize."}
      * }</pre>
      *
-     * @param args {@code {worker, prompt}}: the worker (an id or a full name), what to ask
+     * @param args {@code {worker, prompt, image}}: the worker (an id or a full name), what to ask, and the path of an
+     *             image to send with it, left out for none
      */
     @Action(value = "sendTo", orchestrates = true)
     public ActionResult sendTo(String args) {
         JSONObject a = new JSONObject(args);
-        return queued("no reply", d -> d.sendTo(opt(a, "worker"), opt(a, "prompt")));
+        return queued("no reply", d -> d.sendTo(opt(a, "worker"), opt(a, "prompt"), opt(a, "image")));
     }
 
     /**

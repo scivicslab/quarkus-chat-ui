@@ -199,6 +199,16 @@ public interface ConversationControls {
     }
 
     /**
+     * Reads an image file inside the readable range, to send with a prompt ({@code ImageReviewLoop_261223_oo01}).
+     *
+     * @return the image as a data URL
+     * @throws IllegalArgumentException saying why the file cannot be sent
+     */
+    default String readImage(String path) {
+        throw new IllegalStateException("images cannot be sent here");
+    }
+
+    /**
      * Replaces a conversation's external MCP servers and records them with its settings
      * ({@code ExternalMcpServersOfAConversation_261120_oo01}).
      *

@@ -607,8 +607,8 @@ public class ChatResource {
      * Runs the steps lined up in the conversation's right-pane Workflow ({@code ConversationWorkflowPanel_261215_oo01},
      * {@code WorkflowRowsWithActionsAndSuccessTarget_261215_oo01}).
      *
-     * @param body {@code {"steps": [{actions: [{action, worker, provider, model, prompt, expect, path}, ...], next,
-     *             onFailure}, ...], "params": {name: value, ...}}}: the steps in order, and the values the list asks
+     * @param body {@code {"steps": [{actions: [{action, worker, provider, model, prompt, expect, path, image, into,
+     *             count}, ...], next, onFailure}, ...], "params": {name: value, ...}}}: the steps in order, and the values the list asks
      *             for ({@code WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01}); {@code params} may be left out
      * @return {@code {"running": true, "current": "0"}}; 404 when the conversation does not
      *         exist, 400 when a step cannot run, 409 when an earlier list is still running

@@ -72,10 +72,28 @@ public final class Chats implements WorkflowActionDispatcher.Conversations {
      */
     @Override
     public String ask(String chat, String prompt, String waiter) {
+        return asked(chat, prompt, waiter, java.util.List.of());
+    }
+
+    /**
+     * Sends a prompt with an image to a conversation and waits for its reply ({@code ImageReviewLoop_261223_oo01}).
+     *
+     * @param image the path of an image file inside the readable range
+     * @throws IllegalArgumentException when the image cannot be sent, saying why
+     */
+    @Override
+    public String ask(String chat, String prompt, String waiter, String image) {
+        if (controls == null) throw new IllegalStateException("images cannot be sent here");
+        return asked(chat, prompt, waiter, java.util.List.of(controls.readImage(image)));
+    }
+
+    /** @param images data URLs of the images to send with the prompt */
+    private String asked(String chat, String prompt, String waiter, java.util.List<String> images) {
         require(chat, "chat");
         require(prompt, "prompt");
         require(waiter, "waiter");
-        String reply = AskChatTool.askQualified(system, watchdog, waiter.strip(), chat.strip(), prompt, ASK_TIMEOUT_SECONDS);
+        String reply = AskChatTool.askQualified(system, watchdog, waiter.strip(), chat.strip(), prompt,
+                ASK_TIMEOUT_SECONDS, images);
         if (reply == null) throw new IllegalStateException("no reply from " + chat.strip());
         if (reply.startsWith("error:")) throw new IllegalStateException(reply);
         return reply;
@@ -92,6 +110,12 @@ public final class Chats implements WorkflowActionDispatcher.Conversations {
     @Override
     public String askWorker(String chat, String worker, String prompt, String waiter) {
         return ask(workerOf(chat, worker), prompt, waiter);
+    }
+
+    /** As {@link #askWorker(String, String, String, String)}, with the image at the path {@code image}. */
+    @Override
+    public String askWorker(String chat, String worker, String prompt, String waiter, String image) {
+        return ask(workerOf(chat, worker), prompt, waiter, image);
     }
 
     /**

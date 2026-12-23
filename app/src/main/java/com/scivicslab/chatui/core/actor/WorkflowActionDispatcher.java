@@ -19,6 +19,21 @@ public final class WorkflowActionDispatcher {
         /** Sends {@code prompt} to {@code chat} and waits for its reply; throws when there is none. */
         String ask(String chat, String prompt, String waiter);
 
+        /**
+         * Sends {@code prompt} to {@code chat} with an image and waits for its reply
+         * ({@code ImageReviewLoop_261223_oo01}); throws when the image cannot be read, or there is no reply.
+         *
+         * @param image the image's path
+         */
+        default String ask(String chat, String prompt, String waiter, String image) {
+            throw new IllegalStateException("images cannot be sent here");
+        }
+
+        /** As {@link #ask(String, String, String, String)}, to one of {@code chat}'s workers. */
+        default String askWorker(String chat, String worker, String prompt, String waiter, String image) {
+            throw new IllegalStateException("images cannot be sent here");
+        }
+
         /** Sends {@code prompt} to one of {@code chat}'s workers and waits for its reply; throws when there is none. */
         String askWorker(String chat, String worker, String prompt, String waiter);
 
@@ -54,14 +69,28 @@ public final class WorkflowActionDispatcher {
         this.conversations = conversations;
     }
 
-    /** @return the reply of the conversation itself to {@code prompt} */
-    public String send(String prompt) {
-        return conversations.ask(chat, prompt, myName);
+    /**
+     * @param image the path of an image to send with the prompt, or {@code null} for none; a blank one is refused, as
+     *              it is a name nothing has been kept under yet
+     * @return the reply of the conversation itself to {@code prompt}
+     */
+    public String send(String prompt, String image) {
+        if (image == null) return conversations.ask(chat, prompt, myName);
+        return conversations.ask(chat, prompt, myName, there(image));
     }
 
-    /** @return the reply of the worker to {@code prompt} */
-    public String sendTo(String worker, String prompt) {
-        return conversations.askWorker(chat, worker, prompt, myName);
+    /**
+     * @param image as for {@link #send}
+     * @return the reply of the worker to {@code prompt}
+     */
+    public String sendTo(String worker, String prompt, String image) {
+        if (image == null) return conversations.askWorker(chat, worker, prompt, myName);
+        return conversations.askWorker(chat, worker, prompt, myName, there(image));
+    }
+
+    private static String there(String image) {
+        if (image.isBlank()) throw new IllegalStateException("there is no image to send yet");
+        return image.strip();
     }
 
     /** @return the new worker's full name */

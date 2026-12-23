@@ -8,7 +8,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,6 +46,10 @@ import java.util.regex.Pattern;
  * what was read (McpServerCheck, OpenAiCompatStandardToolCalling_261120_oo01).</li>
  * <li>A revision request from html-saurus's Revise panel ({@code Review lines ...}): one proposal in the JSON form the
  * panel reads, quoting the first twelve characters of the text (RevisionPanel_261120_oo01).</li>
+ * <li>The redraw loop of a Workflow: a request to write a drawing prompt gets a new prompt each time; a request to judge
+ * an image is answered with a fault the first time, and when it holds {@code NEVER-OK}, and with {@code OK} otherwise. The
+ * image that came with it is kept in {@code judged-<n>.txt} of the directory given as the second argument
+ * (ImageReviewLoopCheck, ImageReviewLoop_261223_oo01).</li>
  * <li>{@code IMG-SHOW}: an answer that refers to nine pictures and carries raw html with event handlers by path and address (LocalImageCheck).</li>
  * <li>A prediction request from the Suggest prompt button: six prompts {@code PREDICT-ONE} to {@code PREDICT-SIX} in a
  * fenced JSON array, or a sentence that is no list when the conversation holds {@code PREDICT-BAD} (SuggestPromptCheck).</li>
@@ -279,6 +286,10 @@ public class ScriptedModelServer {
         return b.append("]\n```").toString();
     }
 
+    static final AtomicInteger drawPrompts = new AtomicInteger();
+    static final AtomicInteger judgements = new AtomicInteger();
+    static Path imageDir = Path.of("/tmp/scripted-images");
+
     static String text(JsonNode message) {
         JsonNode c = message.get("content");
         if (c == null || c.isNull()) return "";
@@ -304,6 +315,13 @@ public class ScriptedModelServer {
                     + (counts.find() ? " modelSteps=" + counts.group(1) + " toolCalls=" + counts.group(2) : " no-counts")
                     + (last.contains("has not ended") ? " running" : " ended")
                     + (language.find() ? " lang=" + language.group(1) : " no-lang");
+        }
+        // The redraw loop (ImageReviewLoopCheck): a new prompt each time, and a judgement that is good from the second on.
+        if (last.contains("英語のプロンプトを書いてください")) {
+            return "a red bicycle leaning on a stone wall, take " + drawPrompts.incrementAndGet();
+        }
+        if (last.contains("合格なら OK とだけ")) {
+            return judgements.get() == 1 || last.contains("NEVER-OK") ? "The wall is missing. Draw a stone wall." : "OK";
         }
         // Pictures an answer refers to (LocalImageCheck): the files are made by that check under /tmp/imgcheck.
         if (last.contains("IMG-SHOW")) {
@@ -417,6 +435,16 @@ public class ScriptedModelServer {
         try (OutputStream out = ex.getResponseBody()) { out.write(body); }
     }
 
+    /** Keeps the image that came with a message, as the data URL it came as, in {@code <dir>/judged-<n>.txt}. */
+    static void keepImage(JsonNode message, int n) throws java.io.IOException {
+        StringBuilder urls = new StringBuilder();
+        for (JsonNode part : message.path("content")) {
+            if (part.has("image_url")) urls.append(part.path("image_url").path("url").asText()).append('\n');
+        }
+        Files.createDirectories(imageDir);
+        Files.writeString(imageDir.resolve("judged-" + n + ".txt"), urls.toString());
+    }
+
     static void handle(HttpExchange ex) throws Exception {
         if ("GET".equals(ex.getRequestMethod())) {
             send(ex, 200, "application/json",
@@ -436,6 +464,7 @@ public class ScriptedModelServer {
         boolean byDefinition = req.has("tools");
         StringBuilder whole = new StringBuilder();
         for (JsonNode m : messages) whole.append(text(m)).append(' ');
+        if (last.contains("合格なら OK とだけ")) keepImage(messages.get(messages.size() - 1), judgements.incrementAndGet());
         String reply = answer(last, whole.toString());
         if (byDefinition && reply.contains("<invoke") && req.path("stream").asBoolean(false)) {
             StringBuilder sse = new StringBuilder();
@@ -506,6 +535,7 @@ public class ScriptedModelServer {
 
     public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 28978;
+        if (args.length > 1) imageDir = Path.of(args[1]);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/", ex -> {
             try {

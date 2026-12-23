@@ -104,4 +104,19 @@ class PromptListYamlTest {
         assertThrows(IllegalArgumentException.class, () -> PromptListYaml.listFromYaml("params: [a]\nsteps:\n  - prompt: hi\n"));
         assertThrows(IllegalArgumentException.class, () -> PromptListYaml.listFromYaml("params: {item: {}}\nsteps:\n  - prompt: hi\n"));
     }
+
+    /** ImageReviewLoop_261223_oo01. */
+    @Test
+    void aReplysNameASentImageAndALimitComeBackUnchangedThroughYaml() {
+        List<WorkflowStep> rows = List.of(
+                new WorkflowStep(List.of(WorkflowAction.limit("5"), WorkflowAction.send("write", "", "p")), "2", "end"),
+                new WorkflowStep(List.of(WorkflowAction.send("judge", "{{a}}", "")), "", "end"));
+        String yaml = PromptListYaml.toYaml(rows);
+        System.out.println(yaml);
+        assertTrue(yaml.contains("count:"), yaml);
+        assertEquals(rows, PromptListYaml.fromYaml(yaml));
+        // Written by hand, the count is a number.
+        assertEquals(List.of(new WorkflowStep(List.of(WorkflowAction.limit("5")), "")),
+                PromptListYaml.fromYaml("steps:\n  - actions: [{action: limit, count: 5}]\n"));
+    }
 }

@@ -516,6 +516,19 @@ public final class AskChatTool {
     }
 
     /**
+     * As {@link #askQualified(IIActorSystem, ActorRef, String, String, String, Integer)}, with images attached to the
+     * prompt ({@code ImageReviewLoop_261223_oo01}).
+     *
+     * @param images data URLs of the images, sent as those a person attaches
+     */
+    public static String askQualified(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                       String myName, String targetName, String prompt,
+                                       Integer timeoutSeconds, java.util.List<String> images) {
+        return askWithEnding(system, watchdog, myName, targetName, prompt, timeoutSeconds, outsideTurnRequestId(myName),
+                images).reply();
+    }
+
+    /**
      * As {@link #askQualified(IIActorSystem, ActorRef, String, String, String, Integer)}, under a request id the
      * caller made — a conversation's turn names its requests {@code <turn id>:r<n>}
      * ({@code TurnAndRequestIds_261107_oo01}).
@@ -557,6 +570,12 @@ public final class AskChatTool {
     static Outcome askWithEnding(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
                                   String myName, String targetName, String prompt,
                                   Integer timeoutSeconds, String requestId) {
+        return askWithEnding(system, watchdog, myName, targetName, prompt, timeoutSeconds, requestId, java.util.List.of());
+    }
+
+    private static Outcome askWithEnding(IIActorSystem system, ActorRef<CallWatchdog> watchdog,
+                                          String myName, String targetName, String prompt,
+                                          Integer timeoutSeconds, String requestId, java.util.List<String> images) {
         int waitTimeoutSeconds = (timeoutSeconds != null && timeoutSeconds > 0)
                 ? timeoutSeconds : DEFAULT_WAIT_TIMEOUT_SECONDS;
         String target = targetName;
@@ -601,7 +620,7 @@ public final class AskChatTool {
             targetQueueRef.tell(q -> q.enqueue(prompt, null, "queue",
                     toWatchers,
                     targetChatSessionIIAR.asChatSessionRef(), ChatSession.ASK_CHAT_SOURCE_PREFIX + myName, resultKey,
-                    done, false, true, java.util.List.of(), requestId));
+                    done, false, true, images, requestId));
             TurnReply turn;
             try {
                 turn = done.get(waitTimeoutSeconds, TimeUnit.SECONDS);
