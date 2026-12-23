@@ -192,7 +192,8 @@ class ConversationWorkflowYamlTest {
                 new WorkflowStep(List.of(WorkflowAction.image("flux-schnell", "a red bicycle", "", "a")), ""),
                 new WorkflowStep(List.of(WorkflowAction.image("img2img-flux-schnell", "paint {{a}} blue", "{{a}}", "b")), "")));
         List<Map<String, Object>> start = actions(t.get(0));
-        assertEquals(1, start.stream().filter(a -> Map.of("path", "param_a", "value", "").equals(args(a))).count(),
+        assertEquals(1, start.stream().filter(a -> a.get("arguments") instanceof Map<?, ?>
+                        && Map.of("path", "param_a", "value", "").equals(args(a))).count(),
                 "the name is there from the start");
         List<Map<String, Object>> first = actions(t.get(1));
         assertEquals(List.of("image", "putJson"), first.stream().map(a -> a.get("method")).toList());

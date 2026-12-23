@@ -90,9 +90,10 @@ public final class ComfyUiBackend implements ImageBackend {
         String clientId = UUID.randomUUID().toString();
         Watch watch = new Watch(outDir, progress);
         WebSocket ws = connect(clientId, watch);
+        String promptId = null;
         try {
-            String promptId = send(graph, clientId);
-            watch.promptId = promptId;
+            promptId = send(graph, clientId);
+            watch.promptId.complete(promptId);
             List<Output> outputs = waitForOutputs(promptId, watch);
             List<Path> saved = new ArrayList<>();
             for (int i = 0; i < outputs.size(); i++) {
@@ -104,7 +105,7 @@ public final class ComfyUiBackend implements ImageBackend {
             return saved;
         } finally {
             if (ws != null) ws.abort();
-            watch.removePreviews();
+            if (promptId != null) removePreviews(outDir, promptId);
         }
     }
 
@@ -121,11 +122,17 @@ public final class ComfyUiBackend implements ImageBackend {
         return new JSONObject(r.body()).getString("prompt_id");
     }
 
-    /** Reads {@code /history} until the run's outputs are listed, the WebSocket tells it failed, or the time is up. */
+    /**
+     * Reads {@code /history} until the run's outputs are listed, the WebSocket tells it failed, or the time is up. Between
+     * two reads it waits for the WebSocket's word that the run is over, at most {@link #POLL_MILLIS}; once that word has
+     * come (the history is written just after it), it reads every {@link #POLL_MILLIS}.
+     */
     private List<Output> waitForOutputs(String promptId, Watch watch) throws Exception {
         long deadline = System.nanoTime() + RUN_TIMEOUT.toNanos();
+        CompletableFuture<Void> wake = watch.end;
         while (System.nanoTime() < deadline) {
-            if (watch.error != null) throw new IOException("ComfyUI failed: " + watch.error);
+            String failed = watch.failure.getNow(null);
+            if (failed != null) throw new IOException("ComfyUI failed: " + failed);
             HttpResponse<String> r = http.send(HttpRequest.newBuilder(base.resolve("/history/" + promptId))
                     .timeout(Duration.ofSeconds(30)).GET().build(), HttpResponse.BodyHandlers.ofString());
             if (r.statusCode() == 200) {
@@ -134,13 +141,12 @@ public final class ComfyUiBackend implements ImageBackend {
                 List<Output> outputs = outputsOf(r.body(), promptId);
                 if (!outputs.isEmpty()) return outputs;
             }
-            // Woken early by the WebSocket's end of run; else read again after a while.
             try {
-                watch.end.get(POLL_MILLIS, TimeUnit.MILLISECONDS);
-                Thread.sleep(100);
-            } catch (TimeoutException ignored) {
-                // Not over yet, as far as the WebSocket tells.
+                wake.get(POLL_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException notYet) {
+                // The WebSocket has not told the end (or has none): read the history again.
             }
+            if (wake.isDone()) wake = new CompletableFuture<>();
         }
         throw new IOException("ComfyUI did not finish within " + RUN_TIMEOUT.toMinutes() + " minutes");
     }
@@ -190,16 +196,22 @@ public final class ComfyUiBackend implements ImageBackend {
         }
     }
 
-    /** What the WebSocket has told about the run; the listener itself. */
+    /**
+     * What the WebSocket has told about the run; the listener itself. Its own fields are touched only by its callbacks,
+     * which the WebSocket calls one at a time; what crosses to the waiting thread goes through the futures.
+     */
     private static final class Watch implements WebSocket.Listener {
         private final Path outDir;
         private final Consumer<ImageProgress> progress;
-        volatile String promptId;
-        volatile String error;
+        /** The run's id, once the server has given it; messages before that are not this run's to read. */
+        final CompletableFuture<String> promptId = new CompletableFuture<>();
+        /** Completed when the run is over, as the WebSocket tells it. */
         final CompletableFuture<Void> end = new CompletableFuture<>();
+        /** Completed with the reason when the WebSocket tells the run failed. */
+        final CompletableFuture<String> failure = new CompletableFuture<>();
         private final StringBuilder text = new StringBuilder();
         private final ByteArrayOutputStream binary = new ByteArrayOutputStream();
-        private final List<Path> previews = new ArrayList<>();
+        private int previews;
         private int step;
         private int steps;
         private String latestPreview;
@@ -236,7 +248,7 @@ public final class ComfyUiBackend implements ImageBackend {
         }
 
         private void onMessage(String msg) {
-            String id = promptId;
+            String id = promptId.getNow(null);
             if (id == null) return;
             try {
                 Optional<ImageProgress> p = progressOf(msg, id, latestPreview);
@@ -251,7 +263,7 @@ public final class ComfyUiBackend implements ImageBackend {
                     if ("execution_error".equals(j.optString("type"))
                             && id.equals(j.optJSONObject("data", new JSONObject()).optString("prompt_id"))) {
                         JSONObject d = j.getJSONObject("data");
-                        error = d.optString("exception_type", "error") + ": " + d.optString("exception_message", "");
+                        failure.complete(d.optString("exception_type", "error") + ": " + d.optString("exception_message", ""));
                         end.complete(null);
                     }
                 }
@@ -261,11 +273,11 @@ public final class ComfyUiBackend implements ImageBackend {
         }
 
         private void onPreview(Preview p) {
-            if (promptId == null || steps == 0) return;
+            String id = promptId.getNow(null);
+            if (id == null || steps == 0) return;
             try {
-                Path file = outDir.resolve(shortId(promptId) + "-preview-" + (previews.size() + 1) + "." + p.extension());
+                Path file = outDir.resolve(previewPrefix(id) + (++previews) + "." + p.extension());
                 Files.write(file, p.bytes());
-                previews.add(file);
                 latestPreview = file.toAbsolutePath().toString();
                 tell(new ImageProgress(step, steps, latestPreview));
             } catch (IOException e) {
@@ -280,16 +292,22 @@ public final class ComfyUiBackend implements ImageBackend {
                 LOG.log(Level.FINE, "progress listener failed", e);
             }
         }
+    }
 
-        /** The previews are only for the bubble while the run goes; the outputs replace them. */
-        void removePreviews() {
-            for (Path p : previews) {
-                try {
-                    Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // A preview left behind is harmless.
-                }
+    /** @return how the previews of a run are named, before their number */
+    private static String previewPrefix(String promptId) {
+        return shortId(promptId) + "-preview-";
+    }
+
+    /** The previews are only for the bubble while the run goes; the outputs replace them. */
+    private static void removePreviews(Path outDir, String promptId) {
+        String prefix = previewPrefix(promptId);
+        try (var files = Files.list(outDir)) {
+            for (Path p : files.filter(f -> f.getFileName().toString().startsWith(prefix)).toList()) {
+                Files.deleteIfExists(p);
             }
+        } catch (IOException ignored) {
+            // A preview left behind is harmless.
         }
     }
 

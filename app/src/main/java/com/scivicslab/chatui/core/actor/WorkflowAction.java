@@ -142,7 +142,7 @@ public record WorkflowAction(String action, String worker, String provider, Stri
         for (String text : templates()) {
             for (String name : placeholders(text)) {
                 if (!ITEM.equals(name) && !params.contains(name)) {
-                    return "{{" + name + "}} is neither a parameter of the list, an image's name nor {{item}}";
+                    return "{{" + name + "}} is neither a parameter of the list nor {{item}}, nor an image's name";
                 }
             }
         }
