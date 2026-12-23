@@ -1939,7 +1939,7 @@ public class ChatUiActorSystem implements ConversationControls {
         ChatSessionIIAR session = getChatSession(projectId, chatId);
         String jobId = "img-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> show = e -> {
-            if (session != null) session.tell(s -> s.emitEvent(e));
+            if (session != null) session.tell(a -> ((ChatSession) a).emitEvent(e));
         };
         Map<String, String> values = new HashMap<>();
         values.put("prompt", prompt == null ? "" : prompt);
