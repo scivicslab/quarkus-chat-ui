@@ -1936,11 +1936,11 @@ public class ChatUiActorSystem implements ConversationControls {
             throw new IllegalStateException("no graph template " + template);
         }
         String conversation = chatActorName(projectId, chatId);
-        ChatSessionIIAR session = getChatSession(projectId, chatId);
         String jobId = "img-" + java.util.UUID.randomUUID().toString().substring(0, 8);
-        java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> show = e -> {
-            if (session != null) session.tell(a -> ((ChatSession) a).emitEvent(e));
-        };
+        // The conversation's stream to the browser, as for a notice (notifyConversation).
+        ActorRef<SseConnection> sse = actorSystem.getActor(conversation + ".sse");
+        java.util.function.Consumer<com.scivicslab.chatui.core.rest.ChatEvent> show =
+                sse == null ? e -> { } : e -> sse.tell(c -> c.emit(e));
         Map<String, String> values = new HashMap<>();
         values.put("prompt", prompt == null ? "" : prompt);
         if (image != null && !image.isBlank()) values.put("image", image.strip());
