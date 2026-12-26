@@ -1863,3 +1863,13 @@ Branch `turn-log-lines`, impl commit `c1027a7c`. Pod `mvn-chatui-450` (sources i
 - [x] 4. Merged `85abb36e`; jars `261221111108` sha256 ok; links repointed; restart-all done, 28010/28012/28013 new pids open the new jar.
 - [x] 5. Real check from chat-46: `web_search "Quarkus 3 release notes"` returned 10 numbered results with `URL:` lines.
 - [x] 6. Pod, temp files and branch deleted; doc 470 結果 written.
+
+## SessionLookupByName_261226_oo01 (doc 510, approved 2026-12-26 "はい")
+- [x] 1. Red at `898b1658`: 2 of 4 `SessionLookupTest` failed on the 200-session scan.
+- [x] 2. Implemented (`1bd2a7fb`): `IoLogSessions` reads only the `sessions` table by name; no scan limit.
+- [x] 3. Full `mvn install` on W206 for `main`: BUILD SUCCESS, 0 failures (app 1334).
+- [x] 4. On a copy of the DB, 49 ids and 3 lists equal before and after; 235.20 ms -> 1.06 ms per lookup.
+- [x] 5. Merged to `main` (`369bc890`) and `v4` (`b5d70e23`, 0 failures, app 1344). 28030 gets it at its next update.
+- [x] 6. Jars `261226214452` sha256 ok; links repointed; 28012 restarted once, pid 83901 opens the new jar.
+- [x] 7. Startup 118.5 s -> 7.3 s; projects, conversations and organization unchanged; no DB connection failure.
+- [x] 8. Pods, branch, worktree and temp files (DB copy) deleted; doc 510 結果 written.
