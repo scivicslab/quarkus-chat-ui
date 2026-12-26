@@ -3,12 +3,13 @@ package com.scivicslab.chatui.core.iolog;
 import com.scivicslab.turingworkflow.plugins.logdb.DistributedLogStore;
 import com.scivicslab.turingworkflow.plugins.logdb.H2LogStore;
 import com.scivicslab.turingworkflow.plugins.logdb.SessionStatus;
-import com.scivicslab.turingworkflow.plugins.logdb.SessionSummary;
 
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,9 +69,6 @@ final class IoLogSessions {
     }
 
     private static final int COMMAND_LINE_LIMIT = 2000;
-
-    /** How far back to look for a ConversationSquad's resumable session; the Sessions view uses the same depth. */
-    private static final int SESSION_SCAN_LIMIT = 200;
 
     private DistributedLogStore store;
     private final Map<String, Long> sessionIds = new HashMap<>();
@@ -253,12 +251,7 @@ final class IoLogSessions {
         }
         String workflowName = PROJECT_PREFIX + projectId;
         try {
-            // listSessions returns most recent first, so the first match is the one to continue.
-            for (SessionSummary s : store.listSessions(SESSION_SCAN_LIMIT)) {
-                if (workflowName.equals(s.getWorkflowName()) && s.getStatus() == SessionStatus.RUNNING) {
-                    return s.getSessionId();
-                }
-            }
+            return latestRunning(workflowName);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Could not look for the session of project " + projectId, e);
         }
@@ -298,17 +291,12 @@ final class IoLogSessions {
         }
         java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
         try {
-            for (SessionSummary s : store.listSessions(SESSION_SCAN_LIMIT)) {
-                String name = s.getWorkflowName();
-                if (name == null || !name.startsWith(PROJECT_PREFIX) || s.getStatus() != SessionStatus.RUNNING) continue;
-                String id = name.substring(PROJECT_PREFIX.length());
-                if (!id.isBlank()) ids.add(id);
-            }
+            ids.addAll(recordedNames(PROJECT_PREFIX, true));
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Could not list the open project sessions", e);
         }
         List<String> ordered = new java.util.ArrayList<>(ids);
-        java.util.Collections.reverse(ordered);                 // listSessions is most recent first
+        java.util.Collections.reverse(ordered);                 // recordedNames is most recent first
         return List.copyOf(ordered);
     }
 
@@ -350,13 +338,7 @@ final class IoLogSessions {
         String prefix = "chat-ui-conversation-";
         java.util.LinkedHashSet<String> conversationSquads = new java.util.LinkedHashSet<>();
         try {
-            for (SessionSummary s : store.listSessions(SESSION_SCAN_LIMIT)) {
-                String name = s.getWorkflowName();
-                if (name == null || !name.startsWith(prefix)) continue;
-                if (runningOnly && s.getStatus() != SessionStatus.RUNNING) continue;
-                String conversationSquadId = name.substring(prefix.length());
-                if (!conversationSquadId.isBlank()) conversationSquads.add(conversationSquadId);
-            }
+            conversationSquads.addAll(recordedNames(prefix, runningOnly));
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Could not list the recorded ConversationSquads", e);
         }
@@ -380,16 +362,49 @@ final class IoLogSessions {
         }
         String workflowName = "chat-ui-conversation-" + conversationSquadId;
         try {
-            // listSessions returns most recent first, so the first match is the one to continue.
-            for (SessionSummary s : store.listSessions(SESSION_SCAN_LIMIT)) {
-                if (workflowName.equals(s.getWorkflowName()) && s.getStatus() == SessionStatus.RUNNING) {
-                    return s.getSessionId();
-                }
-            }
+            return latestRunning(workflowName);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Could not look for a resumable session for ConversationSquad " + conversationSquadId, e);
         }
         return -1;
+    }
+
+    // ---- Lookups by name ----------------------------------------------------
+    //
+    // These read the sessions table alone, over a short-lived connection of their own. The store's listSessions counts
+    // the log lines of every session it returns, which made one lookup take 0.23 s and a start-up take two minutes, and
+    // it had to be cut off at a number of sessions, which lost the older ones (SessionLookupByName_261226_oo01). The
+    // store commits each write before it returns, so a write made just before is seen here.
+
+    /** @return the id of the most recent running session of that name, or {@code -1} when there is none */
+    private long latestRunning(String workflowName) throws SQLException {
+        try (Connection c = DriverManager.getConnection(jdbcUrl());
+             PreparedStatement ps = c.prepareStatement("SELECT id FROM sessions WHERE workflow_name = ? AND status = ?"
+                     + " ORDER BY started_at DESC LIMIT 1")) {
+            ps.setString(1, workflowName);
+            ps.setString(2, SessionStatus.RUNNING.name());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : -1;
+            }
+        }
+    }
+
+    /** @return what follows {@code prefix} in the names of the sessions that start with it, most recent first */
+    private List<String> recordedNames(String prefix, boolean runningOnly) throws SQLException {
+        List<String> names = new java.util.ArrayList<>();
+        try (Connection c = DriverManager.getConnection(jdbcUrl());
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT workflow_name, status FROM sessions ORDER BY started_at DESC");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String name = rs.getString(1);
+                if (name == null || !name.startsWith(prefix)) continue;
+                if (runningOnly && !SessionStatus.RUNNING.name().equals(rs.getString(2))) continue;
+                String rest = name.substring(prefix.length());
+                if (!rest.isBlank()) names.add(rest);
+            }
+        }
+        return names;
     }
 
     /** The given ConversationSquad's current log session id, or -1 if none. */
