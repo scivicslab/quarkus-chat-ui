@@ -58,8 +58,9 @@
     --backdrop:       rgba(12, 16, 26, 0.55);
 }
 
-/* Four darker themes. Black is for a screen that shows black by staying off, Zenburn is low in contrast after the
-   Emacs theme, Forest and Wine are a very deep green and a very deep red. */
+/* Five darker themes. Black is for a screen that shows black by staying off, Zenburn is low in contrast after the
+   Emacs theme, Dracula follows the palette of that name, Forest is the green of a school blackboard and Wine is a
+   very deep red. */
 [data-theme="black"] {
     color-scheme: dark;
     --bg-primary:     #000000;
@@ -104,26 +105,48 @@
     --backdrop:       rgba(0, 0, 0, 0.55);
 }
 
+[data-theme="dracula"] {
+    color-scheme: dark;
+    --bg-primary:     #282a36;
+    --bg-secondary:   #21222c;
+    --bg-tertiary:    #383a4a;
+    --user-bg:        #3d3a56;
+    --code-bg:        #1e1f29;
+    --text-primary:   #f8f8f2;
+    --text-secondary: #b9c0dc;
+    --accent-blue:    #c9a6fb;
+    --accent-green:   #50fa7b;
+    --accent-red:     #ff9c9c;
+    --accent-yellow:  #f1fa8c;
+    --accent-mauve:   #ff92d0;
+    --accent-cyan:    #8be9fd;
+    --on-accent:      #21222c;
+    --control-border: #8791bd;
+    --border-color:   #44475a;
+    --shadow:         rgba(0, 0, 0, 0.5);
+    --backdrop:       rgba(0, 0, 0, 0.6);
+}
+
 [data-theme="forest"] {
     color-scheme: dark;
-    --bg-primary:     #03200f;
-    --bg-secondary:   #02150a;
-    --bg-tertiary:    #0a3319;
-    --user-bg:        #0c3f20;
-    --code-bg:        #021208;
-    --text-primary:   #dcebe0;
-    --text-secondary: #a9c6b4;
-    --accent-blue:    #9fe0c0;
-    --accent-green:   #86dba0;
-    --accent-red:     #ffa8a0;
-    --accent-yellow:  #e6cf7e;
-    --accent-mauve:   #d3b8f5;
-    --accent-cyan:    #7fd8d0;
-    --on-accent:      #02150a;
-    --control-border: #6f9682;
-    --border-color:   #1c4d2e;
-    --shadow:         rgba(0, 8, 3, 0.6);
-    --backdrop:       rgba(0, 8, 3, 0.65);
+    --bg-primary:     #1a4534;
+    --bg-secondary:   #153a2b;
+    --bg-tertiary:    #245440;
+    --user-bg:        #295c47;
+    --code-bg:        #113125;
+    --text-primary:   #f2f5ee;
+    --text-secondary: #c8d8ca;
+    --accent-blue:    #aae6ca;
+    --accent-green:   #9fe0ad;
+    --accent-red:     #ffc0b8;
+    --accent-yellow:  #f2dc86;
+    --accent-mauve:   #e0c8fa;
+    --accent-cyan:    #9ce2dc;
+    --on-accent:      #0e261b;
+    --control-border: #8fb29f;
+    --border-color:   #37664f;
+    --shadow:         rgba(0, 16, 9, 0.5);
+    --backdrop:       rgba(0, 16, 9, 0.6);
 }
 
 [data-theme="wine"] {
