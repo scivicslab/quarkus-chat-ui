@@ -36,6 +36,8 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <pre>java e2e/FakeComfyUiServer.java 28188 /tmp/fakecomfy</pre>
+ *
+ * A third argument gives the output's side in pixels in place of 64, e.g. 1024 as the real one draws (ResponsiveCheck).
  */
 public class FakeComfyUiServer {
 
@@ -45,10 +47,12 @@ public class FakeComfyUiServer {
     static final AtomicInteger prompts = new AtomicInteger();
     static final AtomicInteger uploads = new AtomicInteger();
     static Path dir;
+    static int outputSize = 64;
 
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(args[0]);
         dir = Path.of(args.length > 1 ? args[1] : "/tmp/fakecomfy");
+        if (args.length > 2) outputSize = Integer.parseInt(args[2]);
         Files.createDirectories(dir);
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println("fake ComfyUI on " + port + ", keeping requests in " + dir);
@@ -111,7 +115,7 @@ public class FakeComfyUiServer {
                 reply(out, 200, "application/json", json.getBytes());
             } else if (method.equals("GET") && path.equals("/view")) {
                 Matcher m = Pattern.compile("fake_(\\d+)_\\.png").matcher(param(query, "filename"));
-                if (m.matches()) reply(out, 200, "image/png", png(Integer.parseInt(m.group(1)), 64));
+                if (m.matches()) reply(out, 200, "image/png", png(Integer.parseInt(m.group(1)), outputSize));
                 else reply(out, 404, "text/plain", "no such file".getBytes());
             } else if (method.equals("POST") && path.equals("/upload/image")) {
                 int n = uploads.incrementAndGet();

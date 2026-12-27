@@ -127,11 +127,11 @@ public class ImageReviewLoopCheck {
         return (List<String>) page.evaluate("() => Array.from(document.querySelectorAll('[data-image-job][data-image-done] img')).map(i => i.getAttribute('data-local-path'))");
     }
 
-    /** The text of the last reply, without the lines under it (duration, session, turn). */
+    /** The text of the last reply, without the lines under it (duration, session, turn, the Pin box). */
     static String lastReply() {
         String shown = String.valueOf(page.evaluate("() => { const m = Array.from(document.querySelectorAll('.message.assistant')).filter(x => !x.querySelector('[data-image-job]') && !x.matches('[data-image-job]')); return m.length ? m[m.length - 1].innerText : ''; }"));
         int under = shown.indexOf("\nDuration:");
-        return (under < 0 ? shown : shown.substring(0, under)).strip();
+        return (under < 0 ? shown : shown.substring(0, under)).strip().replaceFirst("\\s*\\nPin$", "").strip();
     }
 
     static void screenshot(String name) {

@@ -28,6 +28,9 @@ import java.util.Map;
  * The third argument holds the panes' positions at 1440x900. When the file does not exist it is written from the
  * screen under test, so the first run is made against the version whose layout is to be kept.
  *
+ * The fourth argument picks parts by name. "images" is run only when named: it needs an instance that also has
+ * -Dchat-ui.plugins=(the comfyui plugin) and -Dchat-ui.comfyui.url=(a FakeComfyUiServer drawing 1024 pixels).
+ *
  * Exits 0 when every check passes, and writes screenshots to /tmp/uitest/ (create the directory first).
  */
 public class ResponsiveCheck {
@@ -622,6 +625,88 @@ public class ResponsiveCheck {
         }
     }
 
+    static final String IMAGE_RUN = """
+        {"steps": [{"actions": [{"action": "image", "path": "flux-schnell", "prompt": "a red bicycle", "into": "a"}]}]}""";
+
+    /** Images sticking out of their bubble, or drawn smaller than one can see. */
+    static final String IMAGE_FIT = """
+        () => Array.from(document.querySelectorAll('[data-image-job] img')).flatMap(i => {
+            const r = i.getBoundingClientRect(), b = i.closest('.message').getBoundingClientRect();
+            return r.left < b.left - 1 || r.right > b.right + 1 || r.width < 60 || Math.abs(r.width - r.height) > 2
+                ? [Math.round(r.width) + 'x' + Math.round(r.height) + ' in ' + Math.round(b.width)] : []; })""";
+
+    /** Runs an image row in chat-02 and looks at its bubble while the image is made and once it is there. */
+    static void imageBubble(Page page, String what, String shot, boolean colours) throws Exception {
+        int before = page.locator("[data-image-job]").count();
+        rest("POST", "/api/projects/project1/chats/02/workflow/run", IMAGE_RUN);
+        page.waitForFunction("n => document.querySelectorAll('[data-image-job]:not([data-image-done]) img').length > 0"
+                + " && document.querySelectorAll('[data-image-job]').length > n", before, new Page.WaitForFunctionOptions().setTimeout(20000));
+        if (colours) contrast(page, what + " image in progress"); else inside(page, what + " image in progress");
+        shot(page, shot + "-progress");
+        page.waitForFunction("n => Array.from(document.querySelectorAll('[data-image-job][data-image-done] img')).filter(i => i.naturalWidth > 0).length > n",
+                before, new Page.WaitForFunctionOptions().setTimeout(30000));
+        page.waitForTimeout(500);
+        if (colours) contrast(page, what + " image"); else inside(page, what + " image");
+        List<?> bad = (List<?>) page.evaluate(IMAGE_FIT);
+        check(bad.isEmpty(), what + ": the image fits its bubble " + bad);
+        shot(page, shot + "-done");
+    }
+
+    /** Types an image row and a send that takes the image, with every field of theirs filled. */
+    static void imageRows(Page page) {
+        page.selectOption("#right-tab-select", "convworkflow");
+        page.waitForSelector("#cwf-steps .cwf-step");
+        page.locator("#cwf-new").click();
+        page.locator("#cwf-steps .cwf-act button:has-text('Add action')").first().click();
+        page.locator("#cwf-steps select.cwf-action").nth(0).selectOption("image");
+        page.locator("#cwf-steps select.cwf-action").nth(1).selectOption("sendTo");
+        page.waitForTimeout(300);
+    }
+
+    /**
+     * The image rows of a Workflow and their bubbles, at every size and in every theme. Needs an instance whose
+     * chat-ui.comfyui.url is a FakeComfyUiServer, so it runs only when the part "images" is asked for.
+     */
+    static void images(Browser browser) {
+        for (Size s : SIZES) step(s.name + " images", () -> {
+            try (BrowserContext ctx = context(browser, s)) {
+                List<String> errors = new ArrayList<>();
+                Page page = open(ctx, errors);
+                openList(page, s);
+                listBecomes(page, true);
+                press(page, s, node("project1/chat-02"));
+                settle(page, 500);
+                imageBubble(page, s.name, "image-" + s.name, false);
+                pane(page, s, "panel");
+                imageRows(page);
+                inside(page, s.name + " image rows");
+                List<?> narrow = (List<?>) page.evaluate("() => Array.from(document.querySelectorAll('#cwf-steps .cwf-field')).filter(e => e.getBoundingClientRect().width < 90)"
+                        + ".map(e => e.className + ' ' + Math.round(e.getBoundingClientRect().width))");
+                check(page.locator("#cwf-steps .cwf-field").count() >= 5 && narrow.isEmpty(), s.name + ": the image row's fields can be read " + narrow);
+                if (s.touch) {
+                    List<?> small = (List<?>) page.evaluate(SMALL_TARGETS);
+                    check(small.isEmpty(), s.name + ": the image row's controls are at least 40px high " + small);
+                }
+                page.locator("#cwf-steps").first().evaluate("e => { e.scrollTop = 0; }");
+                shot(page, "image-rows-" + s.name);
+                check(errors.isEmpty(), s.name + ": no script error " + errors);
+            }
+        });
+        Size pc = SIZES.get(4);
+        for (String t : THEMES) step(t + " images", () -> {
+            try (BrowserContext ctx = context(browser, pc)) {
+                Page page = open(ctx, new ArrayList<>());
+                page.selectOption("#theme-select", t);
+                press(page, pc, node("project1/chat-02"));
+                settle(page, 500);
+                imageBubble(page, t, "image-theme-" + t, true);
+                imageRows(page);
+                contrast(page, t + " image rows");
+                shot(page, "image-rows-theme-" + t);
+            }
+        });
+    }
+
     static Object theme(Page page) { return page.evaluate("() => document.documentElement.getAttribute('data-theme')"); }
 
     static void saved(Page page, String old, String expected) {
@@ -654,6 +739,7 @@ public class ResponsiveCheck {
             for (Size s : SIZES) if (parts == null || parts.contains(s.name)) walk(browser, s);
             if (parts == null || parts.contains("themes")) themes(browser);
             if (parts == null || parts.contains("header")) header(browser);
+            if (parts != null && parts.contains("images")) images(browser);
             browser.close();
         }
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILED");
