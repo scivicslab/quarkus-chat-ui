@@ -12,7 +12,7 @@
 }
 
 /* Mist and Dusk (ResponsiveLayout_261227_oo01): two themes of middle brightness. Every text colour of the
-   four themes below is at least 4.5 to 1 against every background below; keep that when changing one. */
+   themes below is at least 4.5 to 1 against every background below; keep that when changing one. */
 :root, [data-theme="mist"] {
     color-scheme: light;
     --bg-primary:     #c4c9d2;
@@ -56,6 +56,96 @@
     --border-color:   #5f697e;
     --shadow:         rgba(12, 16, 26, 0.45);
     --backdrop:       rgba(12, 16, 26, 0.55);
+}
+
+/* Four darker themes. Black is for a screen that shows black by staying off, Zenburn is low in contrast after the
+   Emacs theme, Forest and Wine are a very deep green and a very deep red. */
+[data-theme="black"] {
+    color-scheme: dark;
+    --bg-primary:     #000000;
+    --bg-secondary:   #101010;
+    --bg-tertiary:    #1e1e1e;
+    --user-bg:        #1c2636;
+    --code-bg:        #0c0c0c;
+    --text-primary:   #d4d4d4;
+    --text-secondary: #a0a0a0;
+    --accent-blue:    #7db4ff;
+    --accent-green:   #7fd09a;
+    --accent-red:     #ff9a9a;
+    --accent-yellow:  #e0c070;
+    --accent-mauve:   #cda8f5;
+    --accent-cyan:    #7fd0dc;
+    --on-accent:      #000000;
+    --control-border: #7a7a7a;
+    --border-color:   #333333;
+    --shadow:         rgba(0, 0, 0, 0.7);
+    --backdrop:       rgba(0, 0, 0, 0.7);
+}
+
+[data-theme="zenburn"] {
+    color-scheme: dark;
+    --bg-primary:     #3f3f3f;
+    --bg-secondary:   #333333;
+    --bg-tertiary:    #4a4a4a;
+    --user-bg:        #4a5058;
+    --code-bg:        #2f2f2f;
+    --text-primary:   #dcdccc;
+    --text-secondary: #c8c8b8;
+    --accent-blue:    #94cfd3;
+    --accent-green:   #aed0ae;
+    --accent-red:     #ecbcbc;
+    --accent-yellow:  #f0dfaf;
+    --accent-mauve:   #e6c0e0;
+    --accent-cyan:    #93e0e3;
+    --on-accent:      #2b2b2b;
+    --control-border: #a0a094;
+    --border-color:   #5f5f5f;
+    --shadow:         rgba(0, 0, 0, 0.45);
+    --backdrop:       rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="forest"] {
+    color-scheme: dark;
+    --bg-primary:     #03200f;
+    --bg-secondary:   #02150a;
+    --bg-tertiary:    #0a3319;
+    --user-bg:        #0c3f20;
+    --code-bg:        #021208;
+    --text-primary:   #dcebe0;
+    --text-secondary: #a9c6b4;
+    --accent-blue:    #9fe0c0;
+    --accent-green:   #86dba0;
+    --accent-red:     #ffa8a0;
+    --accent-yellow:  #e6cf7e;
+    --accent-mauve:   #d3b8f5;
+    --accent-cyan:    #7fd8d0;
+    --on-accent:      #02150a;
+    --control-border: #6f9682;
+    --border-color:   #1c4d2e;
+    --shadow:         rgba(0, 8, 3, 0.6);
+    --backdrop:       rgba(0, 8, 3, 0.65);
+}
+
+[data-theme="wine"] {
+    color-scheme: dark;
+    --bg-primary:     #26040b;
+    --bg-secondary:   #1a0207;
+    --bg-tertiary:    #3a0a14;
+    --user-bg:        #480e1b;
+    --code-bg:        #160105;
+    --text-primary:   #f3e2e0;
+    --text-secondary: #d3b0b0;
+    --accent-blue:    #f5c2a0;
+    --accent-green:   #9bd6a4;
+    --accent-red:     #ffa3a3;
+    --accent-yellow:  #efcb80;
+    --accent-mauve:   #e3b8f0;
+    --accent-cyan:    #92d4dc;
+    --on-accent:      #1a0207;
+    --control-border: #a87880;
+    --border-color:   #5c1f2c;
+    --shadow:         rgba(10, 0, 3, 0.6);
+    --backdrop:       rgba(10, 0, 3, 0.65);
 }
 
 /* Light Clean and Light Warm: the backgrounds these two had before 3.1, with text colours dark enough to read. */
