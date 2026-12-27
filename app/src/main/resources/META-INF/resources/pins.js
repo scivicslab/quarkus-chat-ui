@@ -185,7 +185,7 @@
         }));
         var tools = document.createElement("div");
         tools.className = "pin-tools";
-        tools.appendChild(button("Go to", "pin-goto", function () {
+        tools.appendChild(button("Go to", "copy-md-btn pin-goto", function () {
             var div = bubble(pin.turnId, pin.role);
             if (!div) return;
             div.scrollIntoView({ block: "start" });
@@ -193,7 +193,7 @@
             setTimeout(function () { div.classList.remove("pin-target"); }, 1500);
         }));
         if (window.ChatRender) tools.appendChild(window.ChatRender.copyButton(pin.content, "Copy MD"));
-        tools.appendChild(button("Unpin", "pin-unpin", function () {
+        tools.appendChild(button("Unpin", "copy-md-btn pin-unpin", function () {
             unpin(pin.turnId, pin.role).catch(function (e) { status("Could not remove the pin: " + e.message); });
         }));
         var when = document.createElement("span");
