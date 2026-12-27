@@ -11,6 +11,8 @@ import org.apache.lucene.document.Field;
 import org.apache.lucene.document.LongPoint;
 import org.apache.lucene.document.NumericDocValuesField;
 import org.apache.lucene.document.TextField;
+import org.apache.lucene.index.CodecReader;
+import org.apache.lucene.index.CorruptIndexException;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
@@ -32,17 +34,22 @@ import org.apache.lucene.search.Sort;
 import org.apache.lucene.search.SortField;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import org.apache.lucene.store.FilterDirectory;
 import org.apache.lucene.store.LockObtainFailedException;
 import org.apache.lucene.util.Bits;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -59,6 +66,10 @@ import java.util.regex.Pattern;
  *
  * <p>Nothing tells the index about a new entry: {@link #catchUp} compares it with the database, and is called before each
  * search. How far it got is in the index's own commit, so an interrupted run goes on from there.</p>
+ *
+ * <p>The files are not forced to the disk: that made a search wait for seconds when the disk was busy, and what is lost
+ * can be made again from the database. Only a crash of the machine loses any of it, so the first call after the machine
+ * was started reads the index through, and starts anew if it is damaged.</p>
  */
 final class LogIndex {
 
@@ -71,6 +82,9 @@ final class LogIndex {
     /** In the commit: the id of the last entry gone through, and when that entry was recorded. */
     private static final String LAST_ID = "last-id";
     private static final String LAST_TIME = "last-time";
+
+    /** In the commit: which start of the machine it was written in. */
+    private static final String BOOT = "boot";
 
     private static final Sort NEWEST_FIRST = new Sort(new SortField(ID, SortField.Type.LONG, true));
 
@@ -104,9 +118,25 @@ final class LogIndex {
     }
 
     private final Path path;
+    private final String boot;
 
     LogIndex(String jdbcUrl) {
+        this(jdbcUrl, currentBoot());
+    }
+
+    /** @param boot tells this start of the machine from the others */
+    LogIndex(String jdbcUrl, String boot) {
         this.path = pathFor(jdbcUrl);
+        this.boot = boot;
+    }
+
+    private static String currentBoot() {
+        try {
+            return Files.readString(Path.of("/proc/sys/kernel/random/boot_id")).strip();
+        } catch (IOException e) {
+            // Not on Linux: the start of this process has to do, which is checked more often than needed.
+            return ProcessHandle.current().info().startInstant().map(String::valueOf).orElse("");
+        }
     }
 
     /** @return the directory of the index: the database's file name with {@code .lucene-<format>} in place of its suffix */
@@ -138,11 +168,12 @@ final class LogIndex {
     Progress catchUp(Connection c, long millis) throws SQLException, IOException {
         long deadline = System.nanoTime() + millis * 1_000_000;
         Entries entries = entries(c);
-        try (Directory dir = FSDirectory.open(path)) {
+        try (Directory dir = new Unforced(FSDirectory.open(path))) {
+            if (!intact(dir)) clear(dir);
             if (DirectoryReader.indexExists(dir)) {
                 try (DirectoryReader reader = DirectoryReader.open(dir)) {
                     Map<String, String> commit = reader.getIndexCommit().getUserData();
-                    if (reader.numDocs() == entries.count && lastId(commit) == entries.lastId && sameDatabase(c, commit, entries)) {
+                    if (boot.equals(commit.get(BOOT)) && reader.numDocs() == entries.count && lastId(commit) == entries.lastId && sameDatabase(c, commit, entries)) {
                         return new Progress(entries.count, entries.count, true);
                     }
                 }
@@ -157,6 +188,39 @@ final class LogIndex {
         }
     }
 
+    /** Whether every file is as it was written, which only has to be looked at when the machine was started since. */
+    private boolean intact(Directory dir) throws IOException {
+        if (!DirectoryReader.indexExists(dir)) return true;
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+            if (boot.equals(reader.getIndexCommit().getUserData().get(BOOT))) return true;
+            for (LeafReaderContext leaf : reader.leaves()) ((CodecReader) leaf.reader()).checkIntegrity();
+            return true;
+        } catch (CorruptIndexException | EOFException | NoSuchFileException e) {
+            return false;
+        }
+    }
+
+    private static void clear(Directory dir) throws IOException {
+        for (String file : dir.listAll()) {
+            if (!file.equals(IndexWriter.WRITE_LOCK_NAME)) dir.deleteFile(file);
+        }
+    }
+
+    /** A directory that leaves it to the operating system when its files get to the disk. */
+    private static final class Unforced extends FilterDirectory {
+        Unforced(Directory files) {
+            super(files);
+        }
+
+        @Override
+        public void sync(Collection<String> names) {
+        }
+
+        @Override
+        public void syncMetaData() {
+        }
+    }
+
     private Progress write(Connection c, IndexWriter writer, long deadline) throws SQLException, IOException {
         Map<String, String> commit = new HashMap<>();
         if (writer.getLiveCommitData() != null) writer.getLiveCommitData().forEach(e -> commit.put(e.getKey(), e.getValue()));
@@ -167,6 +231,7 @@ final class LogIndex {
         boolean complete = add(c, writer, commit, deadline);
         Entries now = entries(c);
         if (complete && writer.getDocStats().numDocs != now.count) dropDeleted(c, writer, lastId(commit));
+        commit.put(BOOT, boot);
         writer.setLiveCommitData(commit.entrySet());
         writer.commit();
         return new Progress(writer.getDocStats().numDocs, now.count, complete);
