@@ -1031,6 +1031,7 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary, #9aa0a6); font
 .pin-title::before { content: "\25BE  "; }
 .pin-card.collapsed .pin-title::before { content: "\25B8  "; }
 .pin-tools { display: flex; gap: 8px; align-items: center; padding: 0 10px 6px; font-size: 12px; }
+.pin-tools .copy-md-btn { margin-left: 0; }
 .pin-tools button:disabled { opacity: .35; cursor: default; }
 .pin-card.collapsed .pin-tools, .pin-card.collapsed .pin-body { display: none; }
 .message.pin-body { max-width: none; margin: 0; border: 0; border-top: 1px solid var(--border-color); border-radius: 0; }
