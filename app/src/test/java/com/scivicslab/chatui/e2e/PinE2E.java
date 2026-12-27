@@ -11,6 +11,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * E2E: pinning a question and its answer to the right pane ({@code PinnedBubbles_261227_oo01}).
@@ -30,7 +33,10 @@ public class PinE2E {
             System.getenv().getOrDefault("CHAT_UI_URL", "http://localhost:28092/");
     private static final int LLM_PORT = Integer.parseInt(System.getenv().getOrDefault("STUB_LLM_PORT", "28093"));
     private static final String QUESTION = "Please write the plan";
-    private static final String ANSWER = "## Plan\n\n1. copy the settings\n2. add a test";
+    /** Longer than the screen, so the right pane has something to scroll. */
+    private static final String ANSWER = "## Plan\n\n1. copy the settings\n2. add a test"
+            + IntStream.rangeClosed(1, 80).mapToObj(i -> "\n\nDetail line " + i).collect(Collectors.joining());
+    private static final String SHOTS_DIR = System.getenv().getOrDefault("SHOTS_DIR", "target");
 
     private static final String BOXES = "#chat-area .message[data-turn-id] > .pin-check input";
     private static final String CARDS = "#pinned-list .pin-card";
@@ -78,11 +84,81 @@ public class PinE2E {
                 "Pinned (2)".equals(page.locator("#right-tab-select option[value=pinned]").textContent()));
         page.locator(CARDS).nth(1).locator(".pin-goto").click();
         check("Go to marks the bubble", page.locator("#chat-area .pin-target").count() == 1);
-        page.screenshot(new Page.ScreenshotOptions().setPath(Paths.get("target/pin-e2e.png")));
+        shot(page, "pin-1-ticked.png");
+
+        headingCollapses(page);
+        pinStaysStillWhileTalking(page);
+        eachConversationHasItsOwnPins(page);
 
         page.reload();
         page.waitForFunction("() => document.querySelectorAll('" + BOXES + ":checked').length === 2");
         check("after a reload both boxes are ticked", true);
+    }
+
+    private static void headingCollapses(Page page) {
+        page.locator(CARDS).nth(1).locator(".pin-title").click();
+        check("clicking the heading folds the card", !page.locator(CARDS).nth(1).locator(".pin-body").isVisible());
+        shot(page, "pin-2-folded.png");
+        page.locator(CARDS).nth(1).locator(".pin-title").click();
+        check("clicking it again unfolds", page.locator(CARDS).nth(1).locator(".pin-body").isVisible());
+    }
+
+    private static void pinStaysStillWhileTalking(Page page) {
+        check("the pinned text is longer than the pane", (Boolean) page.evaluate(
+                "() => { const l = document.querySelector('#pinned-list'); return l.scrollHeight > l.clientHeight + 300; }"));
+        page.evaluate("() => { document.querySelector('#pinned-list').scrollTop = 300; }");
+        Object top = page.evaluate("() => document.querySelector('#pinned-list').scrollTop");
+        String content = page.locator("#pinned-list").innerHTML();
+        shot(page, "pin-3-before-talking.png");
+        for (int turn = 2; turn <= 4; turn++) {
+            ask(page, "Follow-up question " + turn, turn * 2);
+        }
+        Object topAfter = page.evaluate("() => document.querySelector('#pinned-list').scrollTop");
+        check("after 3 more turns the pane is at the same scroll position (" + top + " -> " + topAfter + ")",
+                ((Number) top).intValue() == 300 && top.equals(topAfter));
+        check("after 3 more turns the pane shows the same content",
+                content.equals(page.locator("#pinned-list").innerHTML()));
+        shot(page, "pin-4-after-talking.png");
+    }
+
+    private static void eachConversationHasItsOwnPins(Page page) {
+        String content = page.locator("#pinned-list").innerHTML();
+        String project = (String) page.evaluate("() => window.chatUiGetActiveChat().projectId");
+        String first = (String) page.evaluate("() => window.chatUiGetActiveChat().chatId");
+        String other = (String) page.evaluate("p => fetch('api/projects/' + p + '/chats', {method: 'POST'})"
+                + ".then(r => r.json()).then(b => b.chatId)", project);
+
+        switchTo(page, project, other);
+        page.waitForFunction("() => document.querySelectorAll('" + CARDS + "').length === 0"
+                + " && document.querySelectorAll('#chat-area .message[data-turn-id]').length === 0");
+        check("another conversation does not show these pins", true);
+        ask(page, "A question in the other conversation", 2);
+        page.locator(BOXES).nth(0).check();
+        page.waitForFunction("() => document.querySelectorAll('" + CARDS + "').length === 1");
+        check("the other conversation shows its own pin", page.locator(CARDS + " .pin-body").textContent()
+                .contains("A question in the other conversation"));
+        shot(page, "pin-5-other-conversation.png");
+
+        switchTo(page, project, first);
+        page.waitForFunction("() => document.querySelectorAll('" + CARDS + "').length === 2");
+        check("switching back shows the first pins again",
+                content.equals(page.locator("#pinned-list").innerHTML()));
+        shot(page, "pin-6-switched-back.png");
+    }
+
+    private static void switchTo(Page page, String project, String chat) {
+        page.evaluate("a => window.chatUiSwitchChat(a[0], a[1])", List.of(project, chat));
+    }
+
+    /** Sends a prompt and waits until the conversation has {@code bubbles} bubbles that can be pinned. */
+    private static void ask(Page page, String question, int bubbles) {
+        page.fill("#prompt-input", question);
+        page.click("#send-btn");
+        page.waitForFunction("() => document.querySelectorAll('" + BOXES + ":not(:disabled)').length === " + bubbles);
+    }
+
+    private static void shot(Page page, String name) {
+        page.screenshot(new Page.ScreenshotOptions().setPath(Paths.get(SHOTS_DIR, name)));
     }
 
     private static void afterRestart(Page page) {
@@ -90,6 +166,7 @@ public class PinE2E {
         check("after a restart both restored bubbles are ticked", true);
         page.selectOption("#right-tab-select", "pinned");
         check("Go to works on a restored bubble", page.locator(CARDS + " .pin-goto").nth(1).isEnabled());
+        shot(page, "pin-7-after-restart.png");
 
         page.locator(CARDS).nth(1).locator(".pin-unpin").click();
         page.waitForFunction("() => document.querySelectorAll('" + BOXES + ":checked').length === 1");
@@ -104,6 +181,7 @@ public class PinE2E {
         page.waitForFunction("() => document.querySelectorAll('#chat-area .message[data-turn-id]').length === 0");
         check("after /clear the pin stays", page.locator(CARDS).count() == 1);
         check("after /clear Go to cannot be pressed", page.locator(CARDS + " .pin-goto").isDisabled());
+        shot(page, "pin-8-after-clear.png");
     }
 
     private static void check(String what, boolean ok) {
