@@ -17,7 +17,10 @@ import java.util.Locale;
  * always written by a person — {@code set_agent_loop} installs YAML an LLM wrote — so an unrestricted loader
  * would let a conversation reach code the instance was deliberately started without.</p>
  *
- * <p>Only {@code loadJar} is restricted. {@code createChild}, {@code removeChild} and the rest run
+ * <p>{@code reloadJar} is refused whatever it names: it is how the right pane's screens are replaced
+ * ({@code ReloadablePanels_261227_oo01}), which a person asks for.</p>
+ *
+ * <p>Of the rest only {@code loadJar} is restricted. {@code createChild}, {@code removeChild} and the rest run
  * code this program already has, or work on what was already loaded, so they add nothing this class
  * has not already allowed. That is why this actor stands in every instance, including one started
  * with no plugins at all: a job still needs to be able to create and remove actors.</p>
@@ -52,6 +55,10 @@ public class WorkflowPluginLoader extends DynamicActorLoaderIIAR {
 
     @Override
     public ActionResult callByActionName(String actionName, String arg) {
+        if ("reloadJar".equals(actionName)) {
+            return new ActionResult(false, "refused: reloadJar is not for a workflow; only the right pane's screens"
+                    + " are read again while this program runs, by a person");
+        }
         if (!"loadJar".equals(actionName)) {
             return super.callByActionName(actionName, arg);
         }

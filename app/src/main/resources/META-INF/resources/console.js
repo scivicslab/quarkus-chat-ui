@@ -5,8 +5,8 @@
 //     quarkus-chat-ui3)
 //   - System Log tab: GET /api/projects/{p}/chats/{c}/log (150_TabScopedLogging_260826_oo01);
 //     falls back to GET /api/logs (LogTap, server-wide) only if no conversation is active yet
-//   - Log Search tab: GET /api/iolog/search — one query against every conversation this instance
-//     has recorded, the ones whose actor was removed included (CrossConversationLogSearch_260913_oo01)
+//   - the screens read from jars (Log Search is one): GET /api/panels, each in a frame at
+//     /api/panels/<name>/page with a Reload button (ReloadablePanels_261227_oo01)
 //   - Agent Loop tab: GET /api/projects/{p}/chats/{c}/workflows[/<name>] (AgentLoopTab_260827_oo01),
 //     read-only YAML viewer ported from quarkus-chat-ui3's own "Agent Loop" tab
 (function () {
@@ -33,7 +33,6 @@
         suggest: "When you cannot decide what to say next, get long instructions suggested from the conversation's overall picture and the assistant's last message, and put one in the input box; nothing is sent.",
         narrate: "When this conversation keeps calling tools and no answer comes back, press Explain now to have the Local LLM read the steps of its current turn and say in words what it is doing; nothing is added to the conversation.",
         tokens: "When this conversation's window fills up, see here which part of its first request takes the tokens and who can cut it; nothing here cuts anything.",
-        logsearch: "When you remember what was said but not which conversation said it, search here: it covers every conversation this instance recorded.",
         actions: "A workflow step names an actor and one of its actions, so while writing a workflow, look up here which actors exist and what each action takes.",
         projectprop: "To set up this project, edit its name, working directory, conversations and liaison here.",
         jobrun: "To run the workflow open in the centre pane as a batch job, fill in its inputs here and press Run.",
@@ -74,7 +73,7 @@
         if (tab === "logdb") ioOnShow();
         if (tab === "syslog") refreshLogs();
         if (tab === "agentloop") wfOnShow();
-        if (tab === "logsearch") lsearchOnShow();
+        if (tab.indexOf(PANEL_TAB) === 0) panelOnShow(tab);
         if (tab === "tokens") tokensLoad();
         if (tab === "narrate") narrOnShow();
         if (tab === "suggest") suggestOnShow();
@@ -86,12 +85,12 @@
         if (tab === "convworkflow") cwfOnShow();
     }
 
-    function initTabs() {
+    // The entries are listed by their label, alphabetically and without regard to case, whatever order the markup
+    // has them in: a new entry added anywhere lands in its place. A perspective opens on its data-default entry,
+    // not on its first one.
+    function sortRightTabs() {
         var sel = rightTabSelect();
-        if (!sel) return;
-        // The entries are listed by their label, alphabetically and without regard to case, whatever order the markup
-        // has them in: a new entry added anywhere lands in its place. A perspective opens on its data-default entry,
-        // not on its first one.
+        var chosen = sel.selectedIndex < 0 ? null : sel.options[sel.selectedIndex];
         var sorted = Array.prototype.slice.call(sel.options).sort(function (a, b) {
             return a.textContent.trim().toLowerCase().localeCompare(b.textContent.trim().toLowerCase(), "en");
         });
@@ -99,11 +98,117 @@
         Array.prototype.forEach.call(sel.options, function (o) {
             o.title = RIGHT_TAB_DESCRIPTIONS[o.value] || "";
         });
+        if (chosen) chosen.selected = true;
         showRightTabDescription();
+    }
+
+    function initTabs() {
+        var sel = rightTabSelect();
+        if (!sel) return;
+        sortRightTabs();
         sel.addEventListener("change", function () { showRightTab(sel.value); });
         // The centre header's Settings button opens the conversation's settings, so they can be found without knowing the menu.
         var settingsButton = document.getElementById("chat-identity-settings");
         if (settingsButton) settingsButton.addEventListener("click", function () { showRightTab("settings"); });
+    }
+
+    // ── Screens read from jars (ReloadablePanels_261227_oo01) ───────────────
+    // Each is a menu entry panel-<name> and a section holding a frame, made here from GET api/panels. Reload has the
+    // server read the jar again and then loads the frame again; the rest of the page and every conversation stay as
+    // they are. A screen whose jar could not be read is listed too, with the reason, so that Reload can be pressed
+    // once the jar is there.
+    var PANEL_TAB = "panel-";
+
+    function initPanels() {
+        fetch("api/panels")
+            .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+            .then(function (panels) {
+                panels.forEach(panelAdd);
+                sortRightTabs();
+            })
+            .catch(function (err) { console.warn("The right pane's screens could not be listed: " + err.message); });
+        // A screen can ask for a conversation to be shown in the centre pane.
+        window.addEventListener("message", function (e) {
+            var m = e.data;
+            if (e.origin !== window.location.origin || !m || m.type !== "chat-ui:show-conversation") return;
+            var asked = Array.prototype.some.call(document.querySelectorAll(".panel-frame"),
+                function (f) { return f.contentWindow === e.source; });
+            if (asked && m.projectId && m.chatId) showConversation(String(m.projectId), String(m.chatId));
+        });
+    }
+
+    function panelAdd(panel) {
+        var tab = PANEL_TAB + panel.name;
+        var opt = document.createElement("option");
+        opt.value = tab;
+        opt.setAttribute("data-perspective", "chat");
+        opt.hidden = opt.disabled = perspective !== "chat";
+        rightTabSelect().appendChild(opt);
+
+        var section = document.createElement("section");
+        section.id = "tab-" + tab;
+        section.className = "rtab-content panel";
+        section.setAttribute("data-perspective", "chat");
+        var bar = document.createElement("div"); bar.className = "tab-toolbar";
+        var button = document.createElement("button");
+        button.type = "button"; button.className = "panel-reload"; button.textContent = "Reload";
+        button.title = "Read " + panel.jar + " again and show the version that is there now";
+        var state = document.createElement("span"); state.className = "panel-state";
+        state.setAttribute("role", "status");
+        bar.appendChild(button); bar.appendChild(state);
+        var frame = document.createElement("iframe"); frame.className = "panel-frame";
+        section.appendChild(bar); section.appendChild(frame);
+        document.querySelector(".rtab-body").appendChild(section);
+        button.addEventListener("click", function () { panelReload(panel.name, button); });
+        panelDescribe(panel);
+    }
+
+    /** Puts what the server says of a screen into its menu entry, its description and its toolbar. */
+    function panelDescribe(panel) {
+        var tab = PANEL_TAB + panel.name;
+        var opt = rightTabOption(tab, "chat");
+        opt.textContent = panel.title;
+        RIGHT_TAB_DESCRIPTIONS[tab] = panel.description;
+        opt.title = panel.description;
+        var section = document.getElementById("tab-" + tab);
+        var state = section.querySelector(".panel-state");
+        state.textContent = (panel.jarTime ? "version of " + panel.jarTime : "no version in use")
+            + (panel.error ? " — the jar could not be read: " + panel.error : "");
+        state.classList.toggle("panel-error", !!panel.error);
+        state.title = state.textContent;
+        var frame = section.querySelector("iframe");
+        frame.title = panel.title;
+        frame.hidden = !panel.jarTime;
+    }
+
+    function panelLoadFrame(name) {
+        var frame = document.querySelector("#tab-" + PANEL_TAB + name + " iframe");
+        // The same address again would not load it again, so the frame is told to reload what it has.
+        if (frame.getAttribute("src")) frame.contentWindow.location.reload();
+        else if (!frame.hidden) frame.src = "api/panels/" + encodeURIComponent(name) + "/page";
+    }
+
+    function panelReload(name, button) {
+        button.disabled = true;
+        fetch("api/panels/" + encodeURIComponent(name) + "/reload", { method: "POST" })
+            .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+            .then(function (panel) {
+                panelDescribe(panel);
+                sortRightTabs();
+                if (!panel.error) panelLoadFrame(name);
+            })
+            .catch(function (err) {
+                var state = document.querySelector("#tab-" + PANEL_TAB + name + " .panel-state");
+                state.textContent = "error: " + err.message;
+                state.classList.add("panel-error");
+            })
+            .then(function () { button.disabled = false; });
+    }
+
+    /** The frame is loaded when its screen is first shown, and keeps what it shows from then on. */
+    function panelOnShow(tab) {
+        var name = tab.slice(PANEL_TAB.length);
+        if (!document.querySelector("#tab-" + tab + " iframe").getAttribute("src")) panelLoadFrame(name);
     }
 
     // ── Project perspective, right pane: run a workflow, list the jobs, read a job's log ────
@@ -2016,8 +2121,9 @@
     // renderActorTree() does on every refresh (including the 3s auto-refresh timer).
     var collapsedActorNodes = new Set();
 
-    // The actor whose name the log search is reached by (ChatUiActorSystem.SYSTEM_LOG_ACTOR).
+    // The actor whose name the log search is reached by (ChatUiActorSystem.SYSTEM_LOG_ACTOR), and the search's entry.
     var LOG_SEARCH_ACTOR = "outputMultiplexer";
+    var LOG_SEARCH_TAB = PANEL_TAB + "log-search";
 
     // Calls relayed through POST /v1/chat/completions (ArtexProxyResource) land under this actor
     // (ChatUiActorSystem.EXTERNAL_PROXY_LOG_ACTOR) rather than any ConversationSquad's own log, so
@@ -2192,12 +2298,13 @@
         // outputMultiplexer is where every conversation's lines pass through, and the log database
         // is what they are kept in: clicking it searches the whole of that database, including the
         // conversations whose tabs have been removed (CrossConversationLogSearch_260913_oo01).
-        if (node.name === LOG_SEARCH_ACTOR) {
+        if (node.name === LOG_SEARCH_ACTOR && rightTabOption(LOG_SEARCH_TAB, "chat")) {
             name.classList.add("tab-switchable");
             name.title = "Search every recorded conversation";
             name.addEventListener("click", function (e) {
                 e.stopPropagation(); // don't also trigger the fold/unfold toggle on the label
-                lsearchOpen();
+                switchPerspective("chat");
+                showRightTab(LOG_SEARCH_TAB);
             });
         }
         // externalProxy.log holds ARTEX's (and any other external caller's) relayed calls. Each
@@ -3010,33 +3117,25 @@
     // each one pushed everything below it further down and the session and turn it belongs to off
     // the top — five of them made this list six screens tall. The one picked is shown below, in
     // #io-reading, so only ever one is open and the structure above it never moves.
-    // Which pair of regions a message list belongs to: the list it is in, and the head and body
-    // of the pane the message picked out of it is read in. The Sessions tab and the Log Search tab
-    // each have their own pair, so a message read in one does not clear the other's selection.
-    var IO_PANE_SESSIONS = { list: "#io-sessions", head: "io-reading-head", body: "io-reading-body" };
-    var IO_PANE_SEARCH = { list: "#lsearch-hits", head: "lsearch-reading-head", body: "lsearch-reading-body" };
-
-    function ioMsgEl(m, sessionId, pane) {
-        pane = pane || IO_PANE_SESSIONS;
+    function ioMsgEl(m, sessionId) {
         var row = document.createElement("div"); row.className = "trm " + m.cls;
         var sum = document.createElement("div"); sum.className = "trm-sum";
         var dir = document.createElement("span"); dir.className = "trm-dir"; dir.textContent = m.dir;
         var txt = document.createElement("span"); txt.className = "trm-txt"; txt.textContent = m.summary;
         sum.appendChild(dir); sum.appendChild(txt);
         row.appendChild(sum);
-        sum.addEventListener("click", function () { ioReadMessage(row, m, sessionId, pane); });
+        sum.addEventListener("click", function () { ioReadMessage(row, m, sessionId); });
         return row;
     }
 
     // Shows one message in the reading pane below the list.
-    function ioReadMessage(row, m, sessionId, pane) {
-        pane = pane || IO_PANE_SESSIONS;
-        document.querySelectorAll(pane.list + " .trm.selected").forEach(function (el) {
+    function ioReadMessage(row, m, sessionId) {
+        document.querySelectorAll("#io-sessions .trm.selected").forEach(function (el) {
             el.classList.remove("selected");
         });
         row.classList.add("selected");
-        var head = document.getElementById(pane.head);
-        var body = document.getElementById(pane.body);
+        var head = document.getElementById("io-reading-head");
+        var body = document.getElementById("io-reading-body");
         head.textContent = m.dir + "  ·  " + m.part;
         head.title = head.textContent;
         body.textContent = "";
@@ -3055,11 +3154,7 @@
     function ioRenderPart(holder, message, part) {
         holder.textContent = "";
         var sections;
-        if (part === "RAW") {
-            // A row the agent loop did not write: a search can land on one, and it has none of the
-            // markers the split below looks for. Shown as it was recorded.
-            sections = [{ spec: { t: "entry", cls: "meta" }, body: message }];
-        } else if (part === "USER") {
+        if (part === "USER") {
             sections = [{ spec: { t: "user message", cls: "user" }, body: ioUserMessageOf(message) }];
         } else {
             var kind = (part === "INPUT" || part === "OBSERVATION") ? "tool" : "llm";
@@ -4089,123 +4184,6 @@
         narrLoadLanguages();
     }
 
-    // ── Log Search tab (CrossConversationLogSearch_260913_oo01) ──────────────
-    // The Sessions tab answers about the conversation that is open. This one asks the whole I/O
-    // log database at once, so a conversation whose actor was removed (loader.removeChild leaves
-    // the log where it is) is found on the same terms as one still on the screen.
-    var lsearchOverviewLoaded = false;
-
-    function lsearchSetStatus(t) {
-        var el = document.getElementById("lsearch-status");
-        if (el) el.textContent = t;
-    }
-
-    function lsearchOverview() {
-        return fetch("api/iolog/search/overview")
-            .then(function (r) { return r.json(); })
-            .then(function (o) {
-                lsearchOverviewLoaded = true;
-                if (o.error) { lsearchSetStatus("error: " + o.error); return; }
-                lsearchSetStatus(o.conversations + " conversation(s) · " + o.entries + " entries"
-                        + (o.newest ? " · newest " + o.newest : ""));
-            })
-            .catch(function (err) { lsearchSetStatus("error: " + err.message); });
-    }
-
-    function lsearchRun() {
-        var input = document.getElementById("lsearch-q");
-        var list = document.getElementById("lsearch-hits");
-        if (!input || !list) return;
-        var q = input.value.trim();
-        list.textContent = "";
-        if (!q) { lsearchOverview(); return; }
-        lsearchSetStatus("searching…");
-        fetch("api/iolog/search?q=" + encodeURIComponent(q))
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
-                if (res.error) { lsearchSetStatus("error: " + res.error); return; }
-                var hits = res.hits || [];
-                if (!hits.length) {
-                    var empty = document.createElement("div");
-                    empty.className = "io-empty";
-                    empty.textContent = "Nothing in any conversation contains " + q + ".";
-                    list.appendChild(empty);
-                    lsearchSetStatus("0 hits");
-                    return;
-                }
-                hits.forEach(function (h) { list.appendChild(lsearchHitEl(h, q)); });
-                lsearchSetStatus(hits.length + " hit(s)" + (res.limited ? " (more were found)" : ""));
-            })
-            .catch(function (err) { lsearchSetStatus("error: " + err.message); });
-    }
-
-    // One hit: where it was said, and the text around the match. Opened, it shows the whole turn
-    // that entry was part of — the same rows the Sessions tab shows, fetched from the same
-    // endpoint, so a hit is read in its conversation rather than as a fragment.
-    function lsearchHitEl(hit, query) {
-        var box = document.createElement("details"); box.className = "lshit";
-        var sum = document.createElement("summary"); sum.className = "lshit-head";
-        var where = document.createElement("div"); where.className = "lshit-where";
-        var conv = document.createElement("span"); conv.className = "lshit-conv";
-        conv.textContent = hit.conversation + (hit.turn >= 0 ? "  ·  turn " + hit.turn : "  ·  " + hit.label);
-        conv.title = hit.conversation + "  ·  " + hit.label + "  ·  " + hit.agent;
-        var when = document.createElement("span"); when.className = "lshit-when";
-        when.textContent = hit.when;
-        where.appendChild(conv); where.appendChild(when);
-        var snippet = document.createElement("div"); snippet.className = "lshit-snippet";
-        snippet.textContent = hit.snippet;
-        sum.appendChild(where); sum.appendChild(snippet);
-        box.appendChild(sum);
-        var body = document.createElement("div"); body.className = "lshit-body";
-        box.appendChild(body);
-        var loaded = false;
-        box.addEventListener("toggle", function () {
-            if (!box.open) { body.textContent = ""; loaded = false; return; }
-            // One hit open at a time, for the reason the Sessions tab opens one turn at a time:
-            // a turn of messages is already more than the pane holds.
-            box.parentNode.querySelectorAll("details.lshit[open]").forEach(function (other) {
-                if (other !== box) other.open = false;
-            });
-            if (loaded) return;
-            loaded = true;
-            body.textContent = "loading…";
-            if (hit.turn < 0) {
-                // Not part of a turn, so there is no turn to show: the entry itself is the answer.
-                body.textContent = "";
-                body.appendChild(ioMsgEl({ dir: hit.agent || "entry", cls: "meta",
-                                           summary: hit.label, id: hit.logId, part: "RAW" },
-                                         hit.sessionId, IO_PANE_SEARCH));
-                return;
-            }
-            fetch("api/sessions/" + hit.sessionId + "/trace/" + hit.turn)
-                .then(function (r) { return r.json(); })
-                .then(function (t) {
-                    body.textContent = "";
-                    ioTurnMessages(t).forEach(function (m) {
-                        var row = ioMsgEl(m, hit.sessionId, IO_PANE_SEARCH);
-                        // The entry the search matched, among the turn's others.
-                        if (m.id === hit.logId) row.classList.add("selected");
-                        body.appendChild(row);
-                    });
-                })
-                .catch(function (err) { body.textContent = "error: " + err.message; loaded = false; });
-        });
-        return box;
-    }
-
-    function lsearchOnShow() {
-        if (!lsearchOverviewLoaded) lsearchOverview();
-        var input = document.getElementById("lsearch-q");
-        if (input) input.focus();
-    }
-
-    // Opens the tab from somewhere else on the page — clicking outputMultiplexer in the actor tree,
-    // which is where the conversations of every tab, present or removed, end up.
-    function lsearchOpen() {
-        switchPerspective("chat");
-        showRightTab("logsearch");
-    }
-
     // ── Workflow tab (ConversationWorkflowPanel_261215_oo01, WorkflowRowsWithActionsAndSuccessTarget_261215_oo01) ──
     // Steps lined up to run in the conversation; the server runs them as a Turing workflow in the conversation's own
     // workflowInterpreter, whose actions its own workflowActionDispatcher carries out. Each step is a state: one or
@@ -4740,15 +4718,6 @@
         }
     }
 
-    function initLsearch() {
-        var go = document.getElementById("lsearch-go");
-        if (go) go.addEventListener("click", lsearchRun);
-        var input = document.getElementById("lsearch-q");
-        if (input) input.addEventListener("keydown", function (e) {
-            if (e.key === "Enter") { e.preventDefault(); lsearchRun(); }
-        });
-    }
-
     // ── Extensions panel (SkillAndAgentsFile_260830_oo01) ─────────────────────
     // Two tabs, each backed by an endpoint that exists: Skills lists what
     // GET /api/skills indexed, Project sets the working directory whose AGENTS.md
@@ -4907,7 +4876,7 @@
         initIo();
         initLogs();
         initWorkflow();
-        initLsearch();
+        initPanels();
         initCwf();
         initTokens();
         initNarrate();

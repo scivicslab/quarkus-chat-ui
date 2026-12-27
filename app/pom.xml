@@ -23,6 +23,14 @@
   </properties>
 
   <dependencies>
+    <!-- The Log Search screen is a jar of its own (ReloadablePanels_261227_oo01), not part of the body. Its tests are here
+         because they search a database the body's own IoLogStore wrote. -->
+    <dependency>
+      <groupId>com.scivicslab.chatui</groupId>
+      <artifactId>quarkus-chat-ui-panel-log-search</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
     <!-- The provider/tool contract shared with the plugin jars -->
     <dependency>
       <groupId>com.scivicslab.chatui</groupId>

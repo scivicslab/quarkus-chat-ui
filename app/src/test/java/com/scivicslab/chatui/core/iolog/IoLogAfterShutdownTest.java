@@ -54,12 +54,13 @@ class IoLogAfterShutdownTest {
         log.useDatabaseAt(dir.resolve("search").toString());
         try {
             for (int round = 0; round < 30; round++) {
-                long sid = log.ensureSession("project1/chat-0" + (round % 5 + 1));
-                log.record(sid, "project1/chat-01.chat", "turn" + round + "/step1/llm", "REQUEST:\n{}\nRESPONSE:\nneedle" + round);
+                String conversation = "project1/chat-0" + (round % 5 + 1);
+                long sid = log.ensureSession(conversation);
+                log.record(sid, "project1/chat-01.chat", "turn" + round + "/question", "QUESTION:\nneedle" + round);
                 // IoLogSearch reads through a connection of its own; it flushes first, so the write told just above is there.
                 IoLogSearch search = new IoLogSearch();
                 search.ioLog = log;
-                var result = search.search("needle" + round, 5);
+                var result = search.searchConversation(conversation, "needle" + round, null, null, 5);
                 assertEquals("", result.error());
                 assertTrue(result.hits().size() >= 1, "round " + round + ": the write told just before the search is not found");
             }

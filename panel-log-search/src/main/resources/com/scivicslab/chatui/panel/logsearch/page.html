@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<!-- The right pane's Log Search (ReloadablePanels_261227_oo01). Shown in a frame at api/panels/log-search/page, so every
+     address below is relative to that. The console's own styles.css gives the colours of the theme in use. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Log Search</title>
+<link rel="stylesheet" href="../../../styles.css">
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; background: var(--bg-primary); color: var(--text-primary);
+       font: 12px/1.5 var(--font-body, sans-serif); }
+button, input { font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color);
+                border-radius: 4px; padding: 3px 8px; }
+button { cursor: pointer; }
+button:hover, button:focus-visible { border-color: var(--accent-blue); color: var(--accent-blue); }
+#bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border-color); align-items: center; }
+#q { flex: 1 1 60%; min-width: 8em; }
+#modes { display: flex; }
+#modes button { border-radius: 0; }
+#modes button:first-child { border-radius: 4px 0 0 4px; }
+#modes button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#modes button[aria-pressed="true"] { background: var(--accent-blue); color: var(--bg-primary); }
+#status { color: var(--text-secondary); margin-left: auto; }
+#results { flex: 1 1 55%; min-height: 0; overflow: auto; padding: 8px; }
+#reading { flex: 1 1 45%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-color); }
+#reading[hidden] { display: none; }
+#reading-head { display: flex; gap: 8px; align-items: center; padding: 4px 8px; color: var(--text-secondary); border-bottom: 1px solid var(--border-color); }
+#reading-head span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reading-body { flex: 1; overflow: auto; margin: 0; padding: 8px; }
+pre { font: 12px/1.5 var(--font-mono, monospace); white-space: pre-wrap; word-break: break-word; margin: 0; }
+h2 { font-size: 12px; margin: 10px 0 6px; color: var(--text-secondary); }
+h2:first-child { margin-top: 0; }
+.card { border: 1px solid var(--border-color); border-radius: 6px; margin-bottom: 8px; background: var(--bg-secondary); }
+.head { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; }
+.fold { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: inherit; }
+.name { font-weight: 600; color: var(--accent-blue); }
+.name::before { content: "▸ "; color: var(--text-secondary); }
+[aria-expanded="true"] > .name::before { content: "▾ "; }
+.line { display: block; color: var(--text-secondary); word-break: break-word; }
+.text { display: block; color: var(--text-primary); word-break: break-word; }
+.removed { color: var(--text-secondary); }
+.days { display: block; width: 100%; height: 18px; margin-top: 4px; }
+.days line { stroke: var(--border-color); }
+.days rect { fill: var(--accent-blue); }
+.axis { display: flex; justify-content: space-between; color: var(--text-secondary); font-size: 10px; }
+.body { border-top: 1px solid var(--border-color); padding: 4px 8px 8px; }
+.item { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; padding: 4px 0; }
+.item.selected { background: var(--bg-tertiary); }
+.whole { padding: 6px 8px; margin: 4px 0; background: var(--bg-primary); border-radius: 4px; }
+.whole b { display: block; color: var(--text-secondary); margin: 6px 0 2px; }
+.more { margin-top: 6px; }
+.none { color: var(--text-secondary); padding: 16px 4px; }
+mark { background: var(--accent-yellow); color: #111; border-radius: 2px; padding: 0 1px; }
+</style>
+</head>
+<body>
+<form id="bar">
+  <input id="q" type="search" placeholder="Words to find in every conversation" aria-label="Words to find" spellcheck="false" autofocus>
+  <button id="go" type="submit">Search</button>
+  <div id="modes" role="group" aria-label="How to list what is found">
+    <button type="button" data-mode="conversations" aria-pressed="true">By conversation</button>
+    <button type="button" data-mode="messages" aria-pressed="false">By message</button>
+  </div>
+  <span id="status" role="status"></span>
+</form>
+<div id="results"></div>
+<div id="reading" hidden>
+  <div id="reading-head"><span></span><button type="button" id="reading-close">Close</button></div>
+  <pre id="reading-body"></pre>
+</div>
+<script>
+(function () {
+    "use strict";
+
+    var FIRST_TURNS = 3;   // how many matching turns an opened conversation shows before "Show n more"
+    var mode = "conversations";
+    var words = [];        // the words of the search shown, for marking them
+    var search = 0;        // counts searches, so that a slow answer never overwrites a later one
+    var squads = null;     // conversations that exist now: name -> display name; null when that could not be read
+
+    function $(id) { return document.getElementById(id); }
+
+    function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        if (tag === "button") e.type = "button";
+        return e;
+    }
+
+    function ask(params) {
+        return fetch("query?" + new URLSearchParams(params)).then(function (r) { return r.json(); }).then(function (o) {
+            if (o.error) throw new Error(o.error);
+            return o;
+        });
+    }
+
+    /** Text with every word of the search marked. */
+    function marked(parent, text) {
+        if (!words.length) { parent.textContent = text; return parent; }
+        var any = new RegExp("(" + words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("|") + ")", "gi");
+        text.split(any).forEach(function (part, i) {
+            parent.appendChild(i % 2 ? el("mark", "", part) : document.createTextNode(part));
+        });
+        return parent;
+    }
+
+    /** "2026-12-20 10:12:03" as "12-20 10:12"; the year is kept when it is not this year's. */
+    function shortTime(when) {
+        return (when.slice(0, 4) === String(new Date().getFullYear()) ? when.slice(5, 16) : when.slice(0, 16));
+    }
+    function shortDay(when) { return shortTime(when.slice(0, 10)); }
+
+    function status(text) { $("status").textContent = text; }
+
+    // ── The page and the console around it ──────────────────────────────
+
+    function followTheme() {
+        try {
+            var outer = window.parent.document.documentElement;
+            var copy = function () {
+                var theme = outer.getAttribute("data-theme");
+                if (theme) document.documentElement.setAttribute("data-theme", theme);
+                else document.documentElement.removeAttribute("data-theme");
+            };
+            copy();
+            new MutationObserver(copy).observe(outer, { attributes: true, attributeFilter: ["data-theme"] });
+        } catch (e) { /* opened on its own: the default theme */ }
+    }
+
+    function readSquads() {
+        return fetch("../../actors").then(function (r) { return r.json(); }).then(function (root) {
+            var found = {};
+            (function walk(node) {
+                if (/^[^/]+\/chat-[^.]+$/.test(node.name)) found[node.name] = node.displayName || "";
+                (node.children || []).forEach(walk);
+            })(root);
+            squads = found;
+        });
+    }
+
+    /** The button that shows the conversation in the centre pane, or "Removed" when it is no longer there. */
+    function openOrRemoved(name) {
+        if (!squads) return el("span");
+        var m = /^([^/]+)\/chat-(.+)$/.exec(name);
+        if (!m || !(name in squads)) return el("span", "removed", "Removed");
+        var b = el("button", "open", "Open");
+        b.title = "Show " + name + " in the centre pane";
+        b.addEventListener("click", function () {
+            window.parent.postMessage({ type: "chat-ui:show-conversation", projectId: m[1], chatId: m[2] }, window.location.origin);
+        });
+        return b;
+    }
+
+    function nameOf(conversation) {
+        return squads && squads[conversation] ? squads[conversation] + " (" + conversation + ")" : conversation;
+    }
+
+    // ── By conversation ─────────────────────────────────────────────────
+
+    function dayNumber(day) { return Date.parse(day + "T00:00:00Z") / 86400000; }
+
+    /** When the matching turns were, on the days all the conversations found lie between. */
+    function daysStrip(c, from, to) {
+        var box = el("span", "line");
+        var first = dayNumber(from), span = dayNumber(to) - first + 1;
+        var most = Math.max.apply(null, Object.values(c.days));
+        var ns = "http://www.w3.org/2000/svg";
+        var svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "days");
+        svg.setAttribute("viewBox", "0 0 " + span + " 18");
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("aria-hidden", "true");
+        var base = document.createElementNS(ns, "line");
+        base.setAttribute("x1", 0); base.setAttribute("x2", span); base.setAttribute("y1", 17.5); base.setAttribute("y2", 17.5);
+        svg.appendChild(base);
+        Object.keys(c.days).forEach(function (day) {
+            var h = 3 + 14 * c.days[day] / most;
+            var r = document.createElementNS(ns, "rect");
+            r.setAttribute("x", dayNumber(day) - first + 0.1); r.setAttribute("width", 0.8);
+            r.setAttribute("y", 17 - h); r.setAttribute("height", h);
+            svg.appendChild(r);
+        });
+        var axis = el("span", "axis");
+        axis.appendChild(el("span", "", shortDay(from))); axis.appendChild(el("span", "", shortDay(to)));
+        box.appendChild(svg); box.appendChild(axis);
+        box.title = Object.keys(c.days).sort().map(function (d) { return d + ": " + c.days[d]; }).join("\n");
+        return box;
+    }
+
+    function conversationCard(c, q, from, to) {
+        var card = el("div", "card conversation");
+        card.dataset.name = c.name;
+        var head = el("div", "head");
+        var fold = el("button", "fold");
+        fold.setAttribute("aria-expanded", "false");
+        fold.appendChild(el("span", "name", nameOf(c.name)));
+        c.topics.forEach(function (t) { marked(fold.appendChild(el("span", "text topic")), "Topic: " + t); });
+        if (!c.topics.length && c.latestTopic) fold.appendChild(el("span", "line", "Latest topic: " + c.latestTopic));
+        var range = !c.matched ? "" : " · " + (c.first.slice(0, 10) === c.last.slice(0, 10) ? shortDay(c.first)
+                : shortDay(c.first) + " – " + shortDay(c.last));
+        fold.appendChild(el("span", "line count", c.matched + " of " + c.turns + " turns" + range));
+        if (c.group === "working" && c.matched) fold.appendChild(daysStrip(c, from, to));
+        if (c.group === "mentioned") marked(fold.appendChild(el("span", "text")), c.snippet);
+        head.appendChild(fold); head.appendChild(openOrRemoved(c.name));
+        card.appendChild(head);
+        var body = null;
+        fold.addEventListener("click", function () {
+            var open = fold.getAttribute("aria-expanded") !== "true";
+            fold.setAttribute("aria-expanded", String(open));
+            if (body) { body.hidden = !open; return; }
+            body = card.appendChild(el("div", "body", "loading…"));
+            ask({ view: "turns", q: q, conversation: c.name }).then(function (o) {
+                body.textContent = "";
+                if (!o.turns.length) body.textContent = "Only the topic matches; no turn has all the words.";
+                showTurns(body, o.turns, 0, FIRST_TURNS);
+            }).catch(function (e) { body.textContent = "error: " + e.message; });
+        });
+        return card;
+    }
+
+    function showTurns(body, turns, from, count) {
+        turns.slice(from, from + count).forEach(function (t) { body.appendChild(turnItem(t)); });
+        var left = turns.length - from - count;
+        if (left <= 0) return;
+        var more = body.appendChild(el("button", "more", "Show " + left + " more"));
+        more.addEventListener("click", function () {
+            more.remove();
+            showTurns(body, turns, from + count, left);
+        });
+    }
+
+    function turnItem(t) {
+        var box = el("div", "turn");
+        var item = box.appendChild(el("button", "item"));
+        item.setAttribute("aria-expanded", "false");
+        item.appendChild(el("span", "line", "turn " + t.turn + " · " + shortTime(t.when)));
+        marked(item.appendChild(el("span", "text")), t.question);
+        var whole = null;
+        item.addEventListener("click", function () {
+            var open = item.getAttribute("aria-expanded") !== "true";
+            item.setAttribute("aria-expanded", String(open));
+            if (whole) { whole.hidden = !open; return; }
+            whole = box.appendChild(el("div", "whole", "loading…"));
+            ask({ view: "turn", session: t.session, turn: t.turn }).then(function (o) {
+                whole.textContent = "";
+                whole.appendChild(el("b", "", "Question"));
+                marked(whole.appendChild(el("pre")), o.question);
+                whole.appendChild(el("b", "", "Answer"));
+                marked(whole.appendChild(el("pre")), o.answer || "(none was recorded)");
+            }).catch(function (e) { whole.textContent = "error: " + e.message; });
+        });
+        return box;
+    }
+
+    function showConversations(o, q) {
+        var list = $("results");
+        [["working", "Working on it"], ["mentioned", "Mentioned"]].forEach(function (g) {
+            var of = o.conversations.filter(function (c) { return c.group === g[0]; });
+            if (!of.length) return;
+            list.appendChild(el("h2", g[0], g[1] + " (" + of.length + ")"));
+            of.forEach(function (c) { list.appendChild(conversationCard(c, q, o.from, o.to)); });
+        });
+        status(o.conversations.length + (o.conversations.length === 1 ? " conversation" : " conversations"));
+        return o.conversations.length;
+    }
+
+    // ── By message ──────────────────────────────────────────────────────
+
+    function read(item, title, id) {
+        document.querySelectorAll(".item.selected").forEach(function (i) { i.classList.remove("selected"); });
+        item.classList.add("selected");
+        $("reading").hidden = false;
+        $("reading-head").firstElementChild.textContent = title;
+        $("reading-body").textContent = "loading…";
+        ask({ view: "entry", id: id }).then(function (o) {
+            $("reading-body").textContent = "";
+            marked($("reading-body"), o.text);
+            if (o.text.length < o.chars) $("reading-body").appendChild(el("span", "line", "\n… cut here: the entry has " + o.chars + " characters"));
+            $("reading-body").scrollTop = 0;
+        }).catch(function (e) { $("reading-body").textContent = "error: " + e.message; });
+    }
+
+    function entryItem(entry, where) {
+        var item = el("button", "item entry");
+        item.appendChild(el("span", "line", entry.label + (entry.chars === undefined ? "" : " · " + entry.chars.toLocaleString("en") + " characters")));
+        if (entry.head) item.appendChild(el("span", "text", entry.head));
+        item.addEventListener("click", function () { read(item, where + " · " + entry.label, entry.id); });
+        return item;
+    }
+
+    function hitCard(h) {
+        var card = el("div", "card hit");
+        var head = el("div", "head");
+        var fold = el("button", "fold");
+        fold.setAttribute("aria-expanded", "false");
+        fold.appendChild(el("span", "name", nameOf(h.conversation)));
+        fold.appendChild(el("span", "line", h.label + " · " + shortTime(h.when)));
+        marked(fold.appendChild(el("span", "text snippet")), h.snippet);
+        head.appendChild(fold); head.appendChild(openOrRemoved(h.conversation));
+        card.appendChild(head);
+        var body = null;
+        fold.addEventListener("click", function () {
+            var open = fold.getAttribute("aria-expanded") !== "true";
+            fold.setAttribute("aria-expanded", String(open));
+            if (body) { body.hidden = !open; return; }
+            body = card.appendChild(el("div", "body"));
+            if (h.turn < 0) { body.appendChild(entryItem(h, h.conversation)); return; }
+            body.textContent = "loading…";
+            ask({ view: "trace", session: h.session, turn: h.turn }).then(function (o) {
+                body.textContent = "";
+                o.entries.forEach(function (e) {
+                    var item = body.appendChild(entryItem(e, h.conversation));
+                    if (e.id === h.id) item.classList.add("selected");
+                });
+            }).catch(function (e) { body.textContent = "error: " + e.message; });
+        });
+        return card;
+    }
+
+    function showMessages(o) {
+        o.hits.forEach(function (h) { $("results").appendChild(hitCard(h)); });
+        status(o.limited ? "the newest " + o.hits.length + "; there are more" : o.hits.length + (o.hits.length === 1 ? " message" : " messages"));
+        return o.hits.length;
+    }
+
+    // ── Searching ───────────────────────────────────────────────────────
+
+    function run() {
+        var q = $("q").value.trim();
+        var mine = ++search;
+        $("results").textContent = "";
+        $("reading").hidden = true;
+        words = q.toLowerCase().split(/\s+/).filter(Boolean).sort(function (a, b) { return b.length - a.length; });
+        if (!q) { overview(mine); return; }
+        status("searching…");
+        // Which conversations still exist is asked each time: one may have been removed since the last search.
+        Promise.all([ask({ view: mode, q: q }), readSquads().catch(function () { squads = null; })]).then(function (both) {
+            if (mine !== search) return;
+            var found = mode === "messages" ? showMessages(both[0]) : showConversations(both[0], q);
+            if (!found) $("results").appendChild(el("div", "none", "Nothing in any conversation contains " + q + "."));
+        }).catch(function (e) { if (mine === search) status("error: " + e.message); });
+    }
+
+    function overview(mine) {
+        ask({ view: "overview" }).then(function (o) {
+            if (mine === search) status(o.conversations + " conversations · " + o.entries.toLocaleString("en") + " entries");
+        }).catch(function (e) { if (mine === search) status("error: " + e.message); });
+    }
+
+    $("bar").addEventListener("submit", function (e) { e.preventDefault(); run(); });
+    $("modes").addEventListener("click", function (e) {
+        if (!e.target.dataset.mode || e.target.dataset.mode === mode) return;
+        mode = e.target.dataset.mode;
+        this.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === mode)); });
+        run();
+    });
+    $("reading-close").addEventListener("click", function () { $("reading").hidden = true; });
+    followTheme();
+    overview(search);
+})();
+</script>
+</body>
+</html>

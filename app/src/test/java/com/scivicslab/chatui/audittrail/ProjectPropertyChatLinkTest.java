@@ -58,8 +58,8 @@ class ProjectPropertyChatLinkTest {
     @Test
     void theTreeNameAndTheProjectPropertyNameBothCallShowConversation() throws IOException {
         String js = consoleJs();
-        assertEquals(3, count(js, "showConversation(") - count(js, "function showConversation("),
-                "three callers: the tree, Project Property and the left pane's graph");
+        assertEquals(4, count(js, "showConversation(") - count(js, "function showConversation("),
+                "four callers: the tree, Project Property, the left pane's graph and a screen read from a jar");
         assertTrue(functionBody(js, "actorNodeEl").contains("showConversation(tabMatch[1], tabMatch[2])"),
                 "the tree's click");
         assertTrue(functionBody(js, "projectPropListChats").contains("showConversation(projectId, chatId)"),

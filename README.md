@@ -49,6 +49,31 @@ Then open `http://localhost:28030/`. `chat-ui.servers` lists the OpenAI-compatib
 are added at start-up by listing their jars in `chat-ui.plugins`; an instance started without a
 plugin jar has none of its code.
 
+## Screens that can be replaced while it runs
+
+A screen of the right pane can live in a jar of its own. `chat-ui.panels` lists them as
+`<name>=<path of the jar>`, separated by commas:
+
+```
+-Dchat-ui.panels=log-search=panel-log-search/target/quarkus-chat-ui-panel-log-search-3.0.0-SNAPSHOT.jar
+```
+
+Each is an entry of the right pane's menu. After the jar was built again, its **Reload** button (or
+`POST /api/panels/<name>/reload`) shows the new version; the process, and every conversation in it, goes
+on. When the new jar cannot be read, or its `describe` or `page` does not succeed, the reason is shown and
+the version in use stays.
+
+The jar's manifest names a class in `Panel-Actor`. It implements `CallableByActionName`, has a
+constructor without arguments, and answers three actions:
+
+| action | argument | answer |
+|---|---|---|
+| `describe` | | `{"title": ..., "description": ...}`, for the menu |
+| `page` | | the HTML page, shown in a frame at `/api/panels/<name>/page` |
+| `query` | `{"jdbcUrl": ..., "params": {...}}` | JSON, for the page's own `fetch("query?...")` |
+
+`jdbcUrl` opens the I/O log database. `panel-log-search` (Log Search) is one such jar.
+
 ## History
 
 This repository was the home of quarkus-chat-ui 1.x and 2.x. Their code is on the `legacy-2.x`

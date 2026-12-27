@@ -26,7 +26,8 @@ import java.util.List;
 public class RightPaneMenuCheck {
 
     /** The entries of each view, alphabetical by label without regard to case. The chat view has no Actions. */
-    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Sessions", "Settings", "System Log", "Tokens");
+    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Narrate turn", "Sessions",
+            "Settings", "Suggest prompt", "System Log", "Tokens", "Workflow");
     static final List<String> PROJECT_ENTRIES =
             List.of("Actions", "Batch Jobs", "Job Log", "Method Search", "Project Property", "Run");
 
@@ -194,7 +195,7 @@ public class RightPaneMenuCheck {
 
             // Opened from elsewhere: outputMultiplexer in the actor tree opens Log Search.
             clickTreeNode(page, "Search every recorded conversation");
-            check(selected(page).equals("Log Search") && shown(page).equals(List.of("tab-logsearch")),
+            check(selected(page).equals("Log Search") && shown(page).equals(List.of("tab-panel-log-search")),
                     "clicking outputMultiplexer opens Log Search: " + selected(page) + " " + shown(page));
             describes(page, "Log Search", "after clicking outputMultiplexer");
 
@@ -251,8 +252,8 @@ public class RightPaneMenuCheck {
             describes(page, "Settings", "after ArrowDown");
             page.keyboard().press("End");
             page.waitForTimeout(300);
-            check(selected(page).equals("Tokens") && shown(page).equals(List.of("tab-tokens")),
-                    "End on the focused menu moves to the last chat entry, Tokens, not to a project entry: "
+            check(selected(page).equals("Workflow") && shown(page).equals(List.of("tab-convworkflow")),
+                    "End on the focused menu moves to the last chat entry, Workflow, not to a project entry: "
                             + selected(page) + " " + shown(page));
 
             // Narrower still, the menu stays one line.
