@@ -146,6 +146,10 @@ public class ChatUiActorSystem implements ConversationControls {
     @Inject
     IoLogView ioLogView;
 
+    /** Pins go away with their conversation ({@code PinnedBubbles_261227_oo01}); {@code null} without CDI. */
+    @Inject
+    com.scivicslab.chatui.core.pins.PinRepository pinRepository;
+
     @Inject
     com.scivicslab.chatui.audittrail.ActivityWork activityWork;
 
@@ -857,6 +861,16 @@ public class ChatUiActorSystem implements ConversationControls {
         return inStructure(() -> deleteChatInStructure(projectId, chatId));
     }
 
+    /** A conversation made later under the same name must not show these. A failure here does not stop the deletion. */
+    private void forgetPins(String conversation) {
+        if (pinRepository == null) return;
+        try {
+            pinRepository.deleteConversation(conversation);
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "Could not delete the pins of " + conversation, e);
+        }
+    }
+
     private ChatDeletion deleteChatInStructure(String projectId, String chatId) {
         if (DEFAULT_PROJECT_ID.equals(projectId) && "01".equals(chatId)) {
             return ChatDeletion.refused(ChatDeletion.Kind.DEFAULT_CHAT,
@@ -909,6 +923,7 @@ public class ChatUiActorSystem implements ConversationControls {
         }
         actorSystem.removeActorRecursively(name);
         chats.remove(name);
+        forgetPins(name);
         chatSessions.remove(name);
         toolRunners.remove(name);
         closeLogBuffer(chatLogBuffers.remove(name));
@@ -1023,6 +1038,7 @@ public class ChatUiActorSystem implements ConversationControls {
         actorSystem.removeActorRecursively(projectId);
         for (String name : conversations) {
             chats.remove(name);
+            forgetPins(name);
             chatSessions.remove(name);
             toolRunners.remove(name);
             closeLogBuffer(chatLogBuffers.remove(name));
@@ -1972,13 +1988,13 @@ public class ChatUiActorSystem implements ConversationControls {
      * turn with neither never finished, and comes back as its user line only.
      */
     static void restoreTurnInto(ChatSession c, IoLogView.Turn t) {
-        c.restoreHistory("user", t.question());
+        c.restoreHistory("user", t.question(), null, null, null, t.turnId());
         if (t.error() != null) {
             // A failed turn comes back as the failure it was, not as an empty answer
             // (TurnErrorInConversation_260913_oo01).
             c.restoreHistory("error", "Error: " + t.error(), t.at(), null, null);
         } else if (t.answer() != null) {
-            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs());
+            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs(), t.turnId());
         }
     }
 

@@ -3967,8 +3967,13 @@ public class ChatSession extends Interpreter {
      * does record. Each is {@code null} when it does not.
      */
     public void restoreHistory(String role, String content, Long at, String model, Long durationMs) {
+        restoreHistory(role, content, at, model, durationMs, null);
+    }
+
+    /** As {@link #restoreHistory(String, String, Long, String, Long)}, for a line whose turn id was recorded. */
+    public void restoreHistory(String role, String content, Long at, String model, Long durationMs, String turnId) {
         if (content == null || content.isBlank()) return;
-        conversationHistory.addLast(new HistoryEntry(role, content, null, at, model, durationMs));
+        conversationHistory.addLast(new HistoryEntry(role, content, null, at, model, durationMs, turnId, null));
         while (conversationHistory.size() > MAX_HISTORY) conversationHistory.removeFirst();
         historySnapshot = List.copyOf(conversationHistory);
         publishStatus();
