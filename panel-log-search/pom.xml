@@ -12,9 +12,13 @@
   <version>3.0.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
+  <properties>
+    <lucene.version>10.5.2</lucene.version>
+  </properties>
+
   <!-- The right pane's Log Search, in a jar the running program can read again (ReloadablePanels_261227_oo01). Named in
-       chat-ui.panels. Everything below is the body's: a class bundled here would be a second copy of it. The H2 driver
-       is the body's too, reached through java.sql. -->
+       chat-ui.panels. What is "provided" below is the body's: a class of it bundled here would be a second copy. The H2
+       driver is the body's too, reached through java.sql. Lucene the body does not have, so it goes into the jar. -->
   <dependencies>
     <dependency>
       <groupId>com.scivicslab</groupId>
@@ -27,6 +31,17 @@
       <artifactId>json</artifactId>
       <scope>provided</scope>
     </dependency>
+    <!-- The index of By message (LuceneLogSearch_261227_oo01) -->
+    <dependency>
+      <groupId>org.apache.lucene</groupId>
+      <artifactId>lucene-core</artifactId>
+      <version>${lucene.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.lucene</groupId>
+      <artifactId>lucene-analysis-common</artifactId>
+      <version>${lucene.version}</version>
+    </dependency>
   </dependencies>
 
   <build>
@@ -38,9 +53,36 @@
           <archive>
             <manifestEntries>
               <Panel-Actor>com.scivicslab.chatui.panel.logsearch.LogSearchPanel</Panel-Actor>
+              <Multi-Release>true</Multi-Release>
             </manifestEntries>
           </archive>
         </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.6.0</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>shade</goal></goals>
+            <configuration>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <transformers>
+                <!-- Lucene finds its codecs through META-INF/services, and both of its jars have such files. -->
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheLicenseResourceTransformer"/>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer"/>
+              </transformers>
+              <filters>
+                <filter>
+                  <artifact>org.apache.lucene:*</artifact>
+                  <excludes><exclude>module-info.class</exclude><exclude>META-INF/MANIFEST.MF</exclude></excludes>
+                </filter>
+              </filters>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
