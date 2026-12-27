@@ -26,7 +26,7 @@ import java.util.List;
 public class RightPaneMenuCheck {
 
     /** The entries of each view, alphabetical by label without regard to case. The chat view has no Actions. */
-    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Narrate turn", "Sessions",
+    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Narrate turn", "Pinned", "Sessions",
             "Settings", "Suggest prompt", "System Log", "Tokens", "Workflow");
     static final List<String> PROJECT_ENTRIES =
             List.of("Actions", "Batch Jobs", "Job Log", "Method Search", "Project Property", "Run");
