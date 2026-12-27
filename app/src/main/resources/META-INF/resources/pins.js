@@ -103,6 +103,7 @@
                     pins.set(k, pin);
                     render();
                     if (window.chatUiShowRightTab) window.chatUiShowRightTab("pinned");
+                    window.ChatPanes.show("panel");
                 });
         } else {
             done = unpin(turnId, role);
@@ -188,6 +189,7 @@
         tools.appendChild(button("Go to", "copy-md-btn pin-goto", function () {
             var div = bubble(pin.turnId, pin.role);
             if (!div) return;
+            window.ChatPanes.show("chat");
             div.scrollIntoView({ block: "start" });
             div.classList.add("pin-target");
             setTimeout(function () { div.classList.remove("pin-target"); }, 1500);

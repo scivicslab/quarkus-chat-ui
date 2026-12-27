@@ -4,24 +4,25 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log Search</title>
 <link rel="stylesheet" href="../../../styles.css">
 <style>
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; overflow: hidden; background: var(--bg-primary); color: var(--text-primary);
-       font: 12px/1.5 var(--font-body, sans-serif); }
-button, input { font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color);
-                border-radius: 4px; padding: 3px 8px; }
+       font: 13px/1.5 var(--font-body, sans-serif); }
+button, input { font: inherit; color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--control-border);
+                border-radius: var(--radius); padding: 3px 8px; }
 button { cursor: pointer; }
 button:hover, button:focus-visible { border-color: var(--accent-blue); color: var(--accent-blue); }
 #bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border-color); align-items: center; }
 #q { flex: 1 1 60%; min-width: 8em; }
 #modes { display: flex; }
 #modes button { border-radius: 0; }
-#modes button:first-child { border-radius: 4px 0 0 4px; }
-#modes button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
-#modes button[aria-pressed="true"] { background: var(--accent-blue); color: var(--bg-primary); }
+#modes button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+#modes button:last-child { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; }
+#modes button[aria-pressed="true"] { background: var(--accent-blue); color: var(--on-accent); }
 #status { color: var(--text-secondary); margin-left: auto; }
 #results { flex: 1 1 55%; min-height: 0; overflow: auto; padding: 8px; }
 #reading { flex: 1 1 45%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-color); }
@@ -29,10 +30,10 @@ button:hover, button:focus-visible { border-color: var(--accent-blue); color: va
 #reading-head { display: flex; gap: 8px; align-items: center; padding: 4px 8px; color: var(--text-secondary); border-bottom: 1px solid var(--border-color); }
 #reading-head span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reading-body { flex: 1; overflow: auto; margin: 0; padding: 8px; }
-pre { font: 12px/1.5 var(--font-mono, monospace); white-space: pre-wrap; word-break: break-word; margin: 0; }
-h2 { font-size: 12px; margin: 10px 0 6px; color: var(--text-secondary); }
+pre { font: 13px/1.5 var(--font-mono, monospace); white-space: pre-wrap; word-break: break-word; margin: 0; }
+h2 { font-size: 13px; margin: 10px 0 6px; color: var(--text-secondary); }
 h2:first-child { margin-top: 0; }
-.card { border: 1px solid var(--border-color); border-radius: 6px; margin-bottom: 8px; background: var(--bg-secondary); }
+.card { border: 1px solid var(--border-color); border-radius: var(--radius-lg); margin-bottom: 8px; background: var(--bg-secondary); }
 .head { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; }
 .fold { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: inherit; }
 .name { font-weight: 600; color: var(--accent-blue); }
@@ -44,15 +45,24 @@ h2:first-child { margin-top: 0; }
 .days { display: block; width: 100%; height: 18px; margin-top: 4px; }
 .days line { stroke: var(--border-color); }
 .days rect { fill: var(--accent-blue); }
-.axis { display: flex; justify-content: space-between; color: var(--text-secondary); font-size: 10px; }
+.axis { display: flex; justify-content: space-between; color: var(--text-secondary); font-size: 12px; }
 .body { border-top: 1px solid var(--border-color); padding: 4px 8px 8px; }
 .item { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; padding: 4px 0; }
 .item.selected { background: var(--bg-tertiary); }
-.whole { padding: 6px 8px; margin: 4px 0; background: var(--bg-primary); border-radius: 4px; }
+.whole { padding: 6px 8px; margin: 4px 0; background: var(--bg-primary); border-radius: var(--radius-sm); }
 .whole b { display: block; color: var(--text-secondary); margin: 6px 0 2px; }
 .more { margin-top: 6px; }
 .none { color: var(--text-secondary); padding: 16px 4px; }
-mark { background: var(--accent-yellow); color: #111; border-radius: 2px; padding: 0 1px; }
+mark { background: var(--accent-yellow); color: var(--on-accent); border-radius: var(--radius-sm); padding: 0 1px; }
+#results, #reading-body { overscroll-behavior: contain; }
+@media (max-width: 480px) {
+  #q { flex-basis: 100%; }
+  #status { margin-left: 0; }
+}
+@media (pointer: coarse) {
+  button, input { min-height: 40px; }
+  input { font-size: 16px; }
+}
 </style>
 </head>
 <body>

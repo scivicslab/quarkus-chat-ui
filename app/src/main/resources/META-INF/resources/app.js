@@ -782,15 +782,27 @@
 
     var THEME_KEY = "chat-ui-theme";
 
+    var THEMES = ["mist", "dusk", "light-clean", "light-warm"];
+
+    // Themes of versions before 3.1, which a browser may still have saved. The dark ones become Dusk. All the others
+    // that are no longer offered become Mist, "dark-catppuccin" too: it had no colours of its own and showed the light ones.
+    var OLD_DARK_THEMES = ["dark-nord", "dark-blue", "dark-green", "dark-red"];
+
     function initTheme() {
         if (!themeSelect) return;
-        var saved = localStorage.getItem(THEME_KEY) || "dark-catppuccin";
-        document.documentElement.setAttribute("data-theme", saved);
-        themeSelect.value = saved;
-        themeSelect.addEventListener("change", function () {
-            var theme = themeSelect.value;
+        function apply(theme) {
             document.documentElement.setAttribute("data-theme", theme);
-            localStorage.setItem(THEME_KEY, theme);
+            // The browser's own bar on a phone takes the colour of the header.
+            var bar = document.querySelector("meta[name=\"theme-color\"]");
+            if (bar) bar.content = getComputedStyle(document.documentElement).getPropertyValue("--bg-secondary").trim();
+        }
+        var saved = localStorage.getItem(THEME_KEY);
+        var theme = THEMES.indexOf(saved) >= 0 ? saved : OLD_DARK_THEMES.indexOf(saved) >= 0 ? "dusk" : "mist";
+        apply(theme);
+        themeSelect.value = theme;
+        themeSelect.addEventListener("change", function () {
+            apply(themeSelect.value);
+            localStorage.setItem(THEME_KEY, themeSelect.value);
         });
     }
 
@@ -1014,29 +1026,11 @@
         if (!queueArea || !queueResizeHandle) return;
         var saved = parseInt(localStorage.getItem(QUEUE_HEIGHT_KEY), 10);
         if (saved >= 60 && saved <= 400) queueArea.style.height = saved + "px";
-        var dragging = false, startY = 0, startHeight = 0;
-        queueResizeHandle.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startY = e.clientY;
-            startHeight = queueArea.offsetHeight;
-            queueResizeHandle.classList.add("dragging");
-            document.body.style.cursor = "ns-resize";
-            document.body.style.userSelect = "none";
-        });
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var newHeight = Math.max(60, Math.min(startHeight + (startY - e.clientY), 400));
-            queueArea.style.height = newHeight + "px";
-        });
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            queueResizeHandle.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            localStorage.setItem(QUEUE_HEIGHT_KEY, queueArea.offsetHeight);
-        });
+        var startHeight = 0;
+        window.ChatPanes.drag(queueResizeHandle, "ns-resize",
+            function () { startHeight = queueArea.offsetHeight; },
+            function (dx, dy) { queueArea.style.height = Math.max(60, Math.min(startHeight - dy, 400)) + "px"; },
+            function () { localStorage.setItem(QUEUE_HEIGHT_KEY, queueArea.offsetHeight); });
     }
 
     // Puts the text in the queue without sending it. The item sits there with its Auto off until
@@ -1754,15 +1748,12 @@
         return localStorage.getItem(viewModeKey()) === "person" ? "person" : "all";
     }
 
-    // Shows the stored choice of the chat now on screen: the class on the chat area and which of the two buttons is
-    // pressed.
+    // Shows the stored choice of the chat now on screen: the class on the chat area and the entry of the View menu.
     function applyViewMode() {
         var mode = currentViewMode();
         if (chatArea) chatArea.classList.toggle("person-only", mode === "person");
-        var buttons = document.querySelectorAll(".view-mode-btn");
-        for (var i = 0; i < buttons.length; i++) {
-            buttons[i].setAttribute("aria-pressed", buttons[i].getAttribute("data-view") === mode ? "true" : "false");
-        }
+        var select = el("view-select");
+        if (select) select.value = mode;
     }
 
     function setViewMode(mode) {
@@ -1921,36 +1912,14 @@
             promptInput.style.height = manualInputHeight + "px";
         }
 
-        var dragging = false;
-        var startY = 0;
         var startHeight = 0;
-
-        inputResizeHandle.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startY = e.clientY;
-            startHeight = promptInput.offsetHeight;
-            inputResizeHandle.classList.add("dragging");
-            document.body.style.cursor = "ns-resize";
-            document.body.style.userSelect = "none";
-        });
-
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var delta = startY - e.clientY;
-            var newHeight = Math.max(42, Math.min(startHeight + delta, 500));
-            promptInput.style.height = newHeight + "px";
-        });
-
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            inputResizeHandle.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            manualInputHeight = promptInput.offsetHeight;
-            localStorage.setItem(INPUT_HEIGHT_KEY, manualInputHeight);
-        });
+        window.ChatPanes.drag(inputResizeHandle, "ns-resize",
+            function () { startHeight = promptInput.offsetHeight; },
+            function (dx, dy) { promptInput.style.height = Math.max(42, Math.min(startHeight - dy, 500)) + "px"; },
+            function () {
+                manualInputHeight = promptInput.offsetHeight;
+                localStorage.setItem(INPUT_HEIGHT_KEY, manualInputHeight);
+            });
     }
 
     // ── Init ─────────────────────────────────────────────────────────────────
@@ -1985,9 +1954,8 @@
         if (clearChatBtn) clearChatBtn.addEventListener("click", clearChatDisplay);
         var saveChatBtn = el("save-chat-btn");
         if (saveChatBtn) saveChatBtn.addEventListener("click", saveChatAsMarkdown);
-        document.querySelectorAll(".view-mode-btn").forEach(function (b) {
-            b.addEventListener("click", function () { setViewMode(b.getAttribute("data-view")); });
-        });
+        var viewSelect = el("view-select");
+        if (viewSelect) viewSelect.addEventListener("change", function () { setViewMode(viewSelect.value); });
         applyViewMode();
 
         if (sendBtn) sendBtn.addEventListener("click", function () { sendPrompt(); });

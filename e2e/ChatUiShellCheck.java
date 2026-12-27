@@ -125,13 +125,13 @@ public class ChatUiShellCheck {
             page.waitForSelector("#actors-tree .actor-name");
             check(page.isVisible("#actors-tree") && !page.isVisible("#extensions-view"), "choosing Actor Tree again hides Extensions");
 
-            // (3) The centre header: which conversation, and four buttons.
+            // (3) The centre header: which conversation, three buttons and the View menu.
             String head = page.locator("#app > header").innerText();
             check(head.contains("project1/chat-01"), "the header names the conversation: " + head.replace('\n', '|'));
-            check((Boolean) page.evaluate("() => document.querySelectorAll('#app > header select, #app > header input').length === 0"),
-                    "the header has no selector or input");
+            check((Boolean) page.evaluate("() => Array.from(document.querySelectorAll('#app > header select, #app > header input')).map(e => e.id).join() === 'view-select'"),
+                    "the header's only selector or input is the View menu");
             List<String> buttons = (List<String>) page.evaluate("() => Array.from(document.querySelectorAll('#app > header button')).map(b => b.textContent.trim())");
-            check(buttons.equals(List.of("Settings", "Save Chat", "Clear", "Show all messages")), "the header's buttons: " + buttons);
+            check(buttons.equals(List.of("Settings", "Save Chat", "Clear")), "the header's buttons: " + buttons);
             String provider = (String) page.evaluate("() => document.getElementById('provider-select').selectedOptions[0].textContent");
             String model = page.inputValue("#model-select");
             check(!provider.isBlank() && head.contains(provider) && head.contains(model),
