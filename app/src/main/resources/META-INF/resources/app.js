@@ -782,7 +782,7 @@
 
     var THEME_KEY = "chat-ui-theme";
 
-    var THEMES = ["mist", "dusk", "light-clean", "light-warm"];
+    var THEMES = ["mist", "dusk", "black", "zenburn", "forest", "wine", "light-clean", "light-warm"];
 
     // Themes of versions before 3.1, which a browser may still have saved. The dark ones become Dusk. All the others
     // that are no longer offered become Mist, "dark-catppuccin" too: it had no colours of its own and showed the light ones.
