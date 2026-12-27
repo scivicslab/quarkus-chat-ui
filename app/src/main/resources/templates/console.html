@@ -262,10 +262,10 @@
                      (ProjectPerspective_260911_oo01). The value names the section to show (tab-<value>). -->
                 <select id="right-tab-select" aria-label="Right pane">
                     <option value="settings" data-perspective="chat">Settings</option>
+                    <option value="pinned" data-perspective="chat">Pinned</option>
                     <option value="logdb" data-perspective="chat" data-default selected>Sessions</option>
                     <option value="syslog" data-perspective="chat">System Log</option>
                     <option value="agentloop" data-perspective="chat">Agent Loop</option>
-                    <option value="logsearch" data-perspective="chat">Log Search</option>
                     <option value="tokens" data-perspective="chat">Tokens</option>
                     <option value="narrate" data-perspective="chat">Narrate turn</option>
                     <option value="suggest" data-perspective="chat">Suggest prompt</option>
@@ -393,21 +393,6 @@
                     <div id="cwf-steps"></div>
                 </section>
 
-                <section id="tab-logsearch" class="rtab-content" data-perspective="chat">
-                    <div class="tab-toolbar">
-                        <input id="lsearch-q" type="search" placeholder="Find in every conversation" spellcheck="false">
-                        <button id="lsearch-go" type="button">Search</button>
-                        <span id="lsearch-status"></span>
-                    </div>
-                    <!-- Same two regions as the Sessions tab: the hits above, the one message being
-                         read below, so reading a request never pushes the hit list off the top. -->
-                    <div id="lsearch-hits"></div>
-                    <div id="lsearch-reading">
-                        <div id="lsearch-reading-head">Pick a message above to read it here.</div>
-                        <div id="lsearch-reading-body"></div>
-                    </div>
-                </section>
-
                 <!-- Tokens: what the block a conversation's first request starts with is made of, and how
                      the first request grew from turn to turn. Read-only: it shows who may cut a part
                      and cuts nothing. -->
@@ -436,6 +421,11 @@
                     </div>
                     <div id="narrate-list"></div>
                 </section>
+                <section id="tab-pinned" class="rtab-content" data-perspective="chat">
+                    <div id="pinned-status" class="pinned-status"></div>
+                    <div id="pinned-list" class="pinned-list"></div>
+                </section>
+
                 <section id="tab-tokens" class="rtab-content" data-perspective="chat">
                     <div class="tab-toolbar">
                         <button id="tokens-refresh" type="button">Refresh</button>
@@ -653,6 +643,7 @@
             <div id="ext-dialog-body"></div>
         </div>
     </div>
+    <script src="pins.js?v={assetVersion}"></script>
     <script src="app.js?v={assetVersion}"></script>
     <script src="console.js?v={assetVersion}"></script>
 </body>

@@ -695,7 +695,9 @@
         div.className = "message " + role;
         // A user bubble opens a turn: the assistant, info and error bubbles after it belong to it.
         if (role === "user") {
-            turnFromPerson = !origin || origin === "screen";
+            // A line restored after a restart has no origin; a request id then shows that another
+            // conversation asked, because a turn typed on the screen is recorded without one.
+            turnFromPerson = origin ? origin === "screen" : !(ids && ids.requestId);
             turnAnswersAsker = answersAsker(origin);
         }
         if (role === "user" && origin && origin !== "screen") {
@@ -1216,6 +1218,7 @@
                     streamingEl = appendMarkdownMessage("assistant", streamingMarkdown);
                 }
                 markAnswer(streamingEl);
+                window.ChatPins.pending(streamingEl, "answer", streamingMarkdown, Date.now());
                 scrollToBottom();
                 break;
             case "queue":
@@ -1241,6 +1244,8 @@
                 // The answer's bubble was added by the delta event above; this event is what
                 // carries the duration, session and model that go under it.
                 if (streamingEl) appendAnswerFooter(streamingEl, streamingMarkdown, event);
+                window.ChatPins.ready(streamingEl, event.turnId);
+                window.ChatPins.dropPending();
                 streamingEl = null;
                 streamingMarkdown = "";
                 dropAnswer();   // a turn that ended without an answer leaves no provisional bubble
@@ -1257,7 +1262,11 @@
                 setBusy(false);
                 break;
             case "user":
+                window.ChatPins.dropPending();
                 lastUserDiv = appendMessage("user", event.content || "", event.images, event.origin);
+                if (lastUserDiv.classList.contains("turn-person")) {
+                    window.ChatPins.pending(lastUserDiv, "question", event.content || "", Date.now());
+                }
                 scrollToBottom();
                 refreshQueue(); // the item just moved from pending to sent (QueueChecklistView_260913_oo01)
                 break;
@@ -1267,6 +1276,7 @@
                 if (lastUserDiv) {
                     var userFooter = lastUserDiv.querySelector(".message-footer") || newFooter(lastUserDiv);
                     appendIds(userFooter, event.turnId, event.requestId);
+                    window.ChatPins.ready(lastUserDiv, event.turnId);
                     lastUserDiv = null;
                 }
                 break;
@@ -1698,6 +1708,7 @@
         applyViewMode();
         loadModels();
         hydrateConversation();
+        window.ChatPins.load(PROJECT_ID, CHAT_ID);
         refreshQueue();
         refreshBusyStatus();
         connectSSE();
@@ -1759,6 +1770,7 @@
         streamingMarkdown = "";
         thinkingEl = null;
         dropAnswer();
+        window.ChatPins.refresh();
         if (promptInput) promptInput.focus();
         fetch(apiUrl(chatUrl("/conversation")), { method: "DELETE" })
             .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); })
@@ -1848,9 +1860,13 @@
                         var div = markAnswer(appendMarkdownMessage(t.role, t.content));
                         appendAnswerFooter(div, t.content, { durationMs: t.durationMs, model: t.model,
                             turnId: t.turnId, requestId: t.requestId }, t.at == null ? null : t.at);
+                        window.ChatPins.attach(div, "answer", t.turnId, t.content, t.at);
                     } else {
-                        appendMessage(t.role, t.content, null, t.origin, t.at == null ? null : t.at,
+                        var line = appendMessage(t.role, t.content, null, t.origin, t.at == null ? null : t.at,
                             { turnId: t.turnId, requestId: t.requestId });
+                        if (t.role === "user" && line.classList.contains("turn-person")) {
+                            window.ChatPins.attach(line, "question", t.turnId, t.content, t.at);
+                        }
                     }
                 });
             })
@@ -2071,6 +2087,7 @@
         loadKeybind();
         loadModels();
         hydrateConversation();
+        window.ChatPins.load(PROJECT_ID, CHAT_ID);
         refreshQueue();
         refreshBusyStatus();
         connectSSE();
@@ -2082,5 +2099,11 @@
     // Which conversation this pane shows, so console.js can move it off a project it deletes.
     window.chatUiCurrentProjectId = function () { return PROJECT_ID; };
     window.chatUiCurrentChatId = function () { return CHAT_ID; };
+    // pins.js formats and copies a pinned text the way the center pane does.
+    window.ChatRender = {
+        markdown: function (node, md) { node.innerHTML = renderMarkdown(md); decorateCodeBlocks(node); },
+        copyButton: copyButton
+    };
+
     window.chatUiGetActiveChat = function () { return { projectId: PROJECT_ID, chatId: CHAT_ID }; };
 })();

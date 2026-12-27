@@ -2,6 +2,7 @@ package com.scivicslab.chatui.e2e;
 
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.FrameLocator;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
@@ -12,7 +13,7 @@ import java.util.List;
 
 /**
  * E2E: finding something said in a conversation without knowing which conversation
- * ({@code CrossConversationLogSearch_260913_oo01}).
+ * ({@code CrossConversationLogSearch_260913_oo01}, {@code ReloadablePanels_261227_oo01}).
  *
  * <p>The path this walks is the one the feature exists for: click {@code outputMultiplexer} in the
  * actor tree, type a phrase, and read the turn it was part of — in a conversation that may have no
@@ -83,39 +84,53 @@ public class LogSearchE2E {
             multiplexer.waitFor(new Locator.WaitForOptions().setTimeout(20_000));
             multiplexer.click();
 
-            check(page.locator("#tab-logsearch.active").count() == 1,
-                    "clicking outputMultiplexer opens the Log Search tab");
+            check(page.locator("#tab-panel-log-search.active").count() == 1,
+                    "clicking outputMultiplexer opens Log Search");
 
-            page.locator("#lsearch-q").fill(QUERY);
-            page.locator("#lsearch-go").click();
-            page.locator("details.lshit").first().waitFor(
-                    new Locator.WaitForOptions().setTimeout(20_000));
-            int hits = page.locator("details.lshit").count();
-            check(hits > 0, "a phrase is found across the conversations (" + hits + " hit(s))");
+            FrameLocator panel = page.frameLocator("#tab-panel-log-search iframe");
+            panel.locator("#q").fill(QUERY);
+            panel.locator("#go").click();
+            Locator conversation = panel.locator(".card.conversation").first();
+            conversation.waitFor(new Locator.WaitForOptions().setTimeout(20_000));
+            check(panel.locator(".card.conversation").count() > 0, "the conversations about it are listed: "
+                    + panel.locator("#status").textContent());
 
-            String where = page.locator("details.lshit .lshit-conv").first().textContent().trim();
-            check(!where.isBlank(), "each hit says which conversation it was said in (" + where + ")");
-            String snippet = page.locator("details.lshit .lshit-snippet").first().textContent();
-            check(snippet.toLowerCase().contains(QUERY.toLowerCase()),
-                    "and shows the text around the match");
+            conversation.locator(".fold").click();
+            conversation.locator(".turn .item").first().click();
+            conversation.locator(".whole pre").first().waitFor(new Locator.WaitForOptions().setTimeout(20_000));
+            check(!conversation.locator(".whole pre").first().textContent().isBlank(),
+                    "a turn of a conversation is read whole, question and answer");
 
-            // A hit is read in its turn, not as a fragment.
-            page.locator("details.lshit summary.lshit-head").first().click();
-            page.locator("details.lshit .trm").first().waitFor(
-                    new Locator.WaitForOptions().setTimeout(20_000));
-            int messages = page.locator("details.lshit .trm").count();
-            check(messages > 0, "opening a hit shows the whole turn it was part of ("
-                    + messages + " message(s))");
-
-            page.locator("details.lshit .trm .trm-sum").first().click();
+            panel.locator("[data-mode=messages]").click();
+            Locator hit = panel.locator(".card.hit").first();
+            hit.waitFor(new Locator.WaitForOptions().setTimeout(20_000));
+            check(hit.locator(".snippet").textContent().toLowerCase().contains(QUERY.toLowerCase()),
+                    "By message shows the text around the match");
+            hit.locator(".fold").click();
+            hit.locator(".entry").first().click();
             page.waitForTimeout(1_000);
-            String head = page.locator("#lsearch-reading-head").textContent().trim();
-            check(!head.isBlank() && !head.startsWith("Pick a message"),
-                    "picking a message says what is being read (" + head + ")");
-            check(page.locator("#lsearch-reading-body").textContent().length() > 0,
-                    "and reads it in this ConversationSquad's own pane");
-            check(page.locator("#io-reading-body").textContent().isBlank(),
-                    "the Sessions tab's reading pane is left alone");
+            check(!panel.locator("#reading-body").textContent().isBlank(), "and a message of its turn can be read");
+
+            // The version shown is read again without anything else on the page changing.
+            page.locator("#tab-panel-log-search .panel-reload").click();
+            page.waitForTimeout(2_000);
+            check(page.locator("#tab-panel-log-search .panel-error").count() == 0, "Reload reads the jar again: "
+                    + page.locator("#tab-panel-log-search .panel-state").textContent());
+            check(panel.locator("#q").isVisible(), "and the screen is there again");
+
+            // Open puts a conversation that still exists in the centre pane.
+            panel.locator("#q").fill(QUERY);
+            panel.locator("#go").click();
+            panel.locator(".card.conversation").first().waitFor(new Locator.WaitForOptions().setTimeout(20_000));
+            Locator open = panel.locator(".card.conversation:has(.open)").first();
+            if (open.count() > 0) {
+                String name = open.getAttribute("data-name");
+                open.locator(".open").click();
+                page.waitForTimeout(1_000);
+                String shown = String.valueOf(page.evaluate(
+                        "() => { const a = window.chatUiGetActiveChat(); return a.projectId + '/chat-' + a.chatId; }"));
+                check(name.equals(shown), "Open shows " + name + " in the centre pane: " + shown);
+            }
 
             check(errors.isEmpty(), "no JavaScript errors: " + errors);
         } finally {

@@ -17,6 +17,7 @@ import com.scivicslab.chatui.openaicompat.OpenAiCompatProvider;
 import com.scivicslab.chatui.suggestprompt.PromptSuggestion;
 import com.scivicslab.chatui.translation.TranslationLanguages;
 import com.scivicslab.chatui.translation.TranslationPrompt;
+import com.scivicslab.pojoactor.action.ActionResult;
 import com.scivicslab.pojoactor.core.ActorRef;
 import com.scivicslab.turingworkflow.plugins.logoutput.MultiplexerAccumulator;
 import com.scivicslab.turingworkflow.plugins.logoutput.MultiplexerAccumulatorActor;
@@ -24,6 +25,8 @@ import com.scivicslab.turingworkflow.plugins.logoutput.MultiplexerLogHandler;
 import com.scivicslab.turingworkflow.plugins.promptbuilder.PromptBuilderActor;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
+import com.scivicslab.chatui.core.panels.Panels;
+import com.scivicslab.chatui.core.panels.PanelsIIAR;
 import com.scivicslab.pojoactor.action.schema.ActionCatalog;
 import com.scivicslab.pojoactor.action.schema.ActionSchemaRegistry;
 import com.scivicslab.turingworkflow.workflow.RootIIAR;
@@ -127,11 +130,25 @@ public class ChatUiActorSystem implements ConversationControls {
     @ConfigProperty(name = "chat-ui.workflow-plugins")
     Optional<List<String>> workflowPlugins = Optional.empty();
 
+    /**
+     * Screens of the right pane read from jars ({@code ReloadablePanels_261227_oo01}), as comma-separated
+     * {@code <name>=<path of the jar>}. These are the only jars {@code POST /api/panels/<name>/reload} can read.
+     */
+    @ConfigProperty(name = "chat-ui.panels")
+    Optional<List<String>> panelJars = Optional.empty();
+
+    /** The actor that owns the right pane's screens read from jars. */
+    private PanelsIIAR panels;
+
     @Inject
     IoLogStore ioLogStore;
 
     @Inject
     IoLogView ioLogView;
+
+    /** Pins go away with their conversation ({@code PinnedBubbles_261227_oo01}); {@code null} without CDI. */
+    @Inject
+    com.scivicslab.chatui.core.pins.PinRepository pinRepository;
 
     @Inject
     com.scivicslab.chatui.audittrail.ActivityWork activityWork;
@@ -225,6 +242,28 @@ public class ChatUiActorSystem implements ConversationControls {
             if (e.getCause() instanceof Error cause) throw cause;
             throw e;
         }
+    }
+
+    /** @return the actor that owns the right pane's screens read from jars */
+    public ActorRef<Panels> panels() {
+        return panels;
+    }
+
+    /**
+     * Calls one action of a right-pane screen's actor ({@link Panels#call}).
+     *
+     * @param panel  the screen's name in {@code chat-ui.panels}
+     * @param action {@code describe}, {@code page} or {@code query}
+     * @param arg    the action's argument
+     * @return what it answered; false with the reason when it cannot be asked
+     */
+    public ActionResult callPanel(String panel, String action, String arg) {
+        return Panels.call(actorSystem, panel, action, arg);
+    }
+
+    /** @return the I/O log database's JDBC URL, once what was recorded so far can be read there */
+    public String ioLogUrlForReading() {
+        return ioLogStore.urlForReading();
     }
 
     /** One {@link Project} grouping actor per project id. Purely an actor-tree grouping plus a
@@ -361,6 +400,17 @@ public class ChatUiActorSystem implements ConversationControls {
         LOG.info(allowedPlugins.isEmpty()
                 ? "Workflow plugins: none (chat-ui.workflow-plugins is unset); loadJar refuses everything"
                 : "Workflow plugins: jobs may load " + loader.allowed());
+
+        // The right pane's screens read from jars (ReloadablePanels_261227_oo01). They have a loader of their own,
+        // not the "loader" above, so no workflow reaches it. A jar that cannot be read does not stop start-up: its
+        // place in the right pane shows the reason, and the Reload button reads it again.
+        panels = new PanelsIIAR(new Panels(actorSystem, panelJars.orElse(List.of())), actorSystem);
+        adopt(HOUSEKEEPER, panels);
+        actorSystem.addIIActor(panels);
+        panels.ask(p -> {
+            p.loadAll();
+            return null;
+        }).join();
 
         // Provider kinds and plugin tools (ProviderAndToolPlugins_260912_oo01): the body's own
         // openai-compat kind, then whatever the jars named in chat-ui.plugins add. Built here, once,
@@ -811,6 +861,16 @@ public class ChatUiActorSystem implements ConversationControls {
         return inStructure(() -> deleteChatInStructure(projectId, chatId));
     }
 
+    /** A conversation made later under the same name must not show these. A failure here does not stop the deletion. */
+    private void forgetPins(String conversation) {
+        if (pinRepository == null) return;
+        try {
+            pinRepository.deleteConversation(conversation);
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "Could not delete the pins of " + conversation, e);
+        }
+    }
+
     private ChatDeletion deleteChatInStructure(String projectId, String chatId) {
         if (DEFAULT_PROJECT_ID.equals(projectId) && "01".equals(chatId)) {
             return ChatDeletion.refused(ChatDeletion.Kind.DEFAULT_CHAT,
@@ -863,6 +923,7 @@ public class ChatUiActorSystem implements ConversationControls {
         }
         actorSystem.removeActorRecursively(name);
         chats.remove(name);
+        forgetPins(name);
         chatSessions.remove(name);
         toolRunners.remove(name);
         closeLogBuffer(chatLogBuffers.remove(name));
@@ -977,6 +1038,7 @@ public class ChatUiActorSystem implements ConversationControls {
         actorSystem.removeActorRecursively(projectId);
         for (String name : conversations) {
             chats.remove(name);
+            forgetPins(name);
             chatSessions.remove(name);
             toolRunners.remove(name);
             closeLogBuffer(chatLogBuffers.remove(name));
@@ -1998,13 +2060,14 @@ public class ChatUiActorSystem implements ConversationControls {
      * turn with neither never finished, and comes back as its user line only.
      */
     static void restoreTurnInto(ChatSession c, IoLogView.Turn t) {
-        c.restoreHistory("user", t.question());
+        c.restoreHistory("user", t.question(), null, null, null, t.turnId(), t.requestId());
         if (t.error() != null) {
             // A failed turn comes back as the failure it was, not as an empty answer
             // (TurnErrorInConversation_260913_oo01).
             c.restoreHistory("error", "Error: " + t.error(), t.at(), null, null);
         } else if (t.answer() != null) {
-            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs());
+            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs(), t.turnId(),
+                    t.requestId());
         }
     }
 
