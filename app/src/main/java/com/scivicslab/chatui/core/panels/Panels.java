@@ -1,7 +1,9 @@
 package com.scivicslab.chatui.core.panels;
 
 import com.scivicslab.pojoactor.action.ActionResult;
+import com.scivicslab.pojoactor.action.CallableByActionName;
 import com.scivicslab.pojoactor.core.ActorClosedException;
+import com.scivicslab.turingworkflow.workflow.ActorSystemAware;
 import com.scivicslab.turingworkflow.workflow.DynamicActorLoaderActor;
 import com.scivicslab.turingworkflow.workflow.IIActorRef;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
@@ -10,8 +12,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -114,6 +120,7 @@ public class Panels {
         String jarTime = LocalDateTime.ofInstant(Files.getLastModifiedTime(jar).toInstant(), ZoneId.systemDefault())
                 .truncatedTo(ChronoUnit.SECONDS).toString().replace('T', ' ');
         String actorClass = actorClassOf(jar);
+        tryOut(jar, actorClass);
         need(loader.callByActionName("reloadJar", new JSONArray().put(jar.toString()).toString()));
         String actor = actorName(panel.name());
         if (system.getIIActor(actor) == null) {
@@ -121,6 +128,38 @@ public class Panels {
         }
         JSONObject said = new JSONObject(need(call(system, panel.name(), "describe", "")));
         return new Panel(panel.name(), said.getString("title"), said.optString("description"), panel.jar(), jarTime, "");
+    }
+
+    /**
+     * Makes the jar's actor once in a class loader of its own and asks it {@code describe} and {@code page}, before
+     * {@code reloadJar} puts it in the place of the version in use: once that is done there is no way back. The actor
+     * made here is in no actor system, and neither it nor its classes outlive this method.
+     *
+     * @throws IOException with the reason, when the class cannot be made or one of the two actions does not succeed
+     */
+    private void tryOut(Path jar, String actorClass) throws IOException {
+        // A copy, so that the configured path is never held open.
+        Path copy = Files.createTempFile("panel-try-", ".jar");
+        try {
+            Files.copy(jar, copy, StandardCopyOption.REPLACE_EXISTING);
+            try (URLClassLoader classes = new URLClassLoader(new URL[]{copy.toUri().toURL()},
+                    DynamicActorLoaderActor.class.getClassLoader())) {
+                Object actor = classes.loadClass(actorClass).getDeclaredConstructor().newInstance();
+                if (!(actor instanceof CallableByActionName callable)) {
+                    throw new IOException(actorClass + " does not implement CallableByActionName");
+                }
+                if (actor instanceof ActorSystemAware aware) aware.setActorSystem(system);
+                new JSONObject(need(callable.callByActionName("describe", ""))).getString("title");
+                need(callable.callByActionName("page", ""));
+            }
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception | LinkageError e) {
+            Throwable cause = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+            throw new IOException("the new version does not work: " + cause, e);
+        } finally {
+            Files.deleteIfExists(copy);
+        }
     }
 
     private static String actorClassOf(Path jar) throws IOException {

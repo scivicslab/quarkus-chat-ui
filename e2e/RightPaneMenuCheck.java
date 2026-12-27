@@ -252,8 +252,8 @@ public class RightPaneMenuCheck {
             describes(page, "Settings", "after ArrowDown");
             page.keyboard().press("End");
             page.waitForTimeout(300);
-            check(selected(page).equals("Tokens") && shown(page).equals(List.of("tab-tokens")),
-                    "End on the focused menu moves to the last chat entry, Tokens, not to a project entry: "
+            check(selected(page).equals("Workflow") && shown(page).equals(List.of("tab-convworkflow")),
+                    "End on the focused menu moves to the last chat entry, Workflow, not to a project entry: "
                             + selected(page) + " " + shown(page));
 
             // Narrower still, the menu stays one line.

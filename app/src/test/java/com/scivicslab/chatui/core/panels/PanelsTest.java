@@ -96,6 +96,43 @@ class PanelsTest {
     }
 
     @Test
+    void aVersionWhoseDescribeThrowsIsNotTakenIntoUse() throws Exception {
+        assertVersionOneStays("screens.Hello",
+                screen("two").replace("return new ActionResult", "if (action.equals(\"describe\")) "
+                        + "throw new IllegalStateException(\"describe is broken\");\n        return new ActionResult"),
+                "describe is broken");
+    }
+
+    @Test
+    void aVersionWhosePageFailsIsNotTakenIntoUse() throws Exception {
+        assertVersionOneStays("screens.Hello",
+                screen("two").replace("return new ActionResult", "if (action.equals(\"page\")) "
+                        + "return new ActionResult(false, \"page is broken\");\n        return new ActionResult"),
+                "page is broken");
+    }
+
+    @Test
+    void aVersionWithoutTheClassItsManifestNamesIsNotTakenIntoUse() throws Exception {
+        assertVersionOneStays("screens.Missing", screen("two"), "screens.Missing");
+    }
+
+    /** Reloads a jar that cannot work and expects the reason, with the version read before still answering. */
+    private void assertVersionOneStays(String actorClass, String source, String reason) throws Exception {
+        Path jar = dir.resolve("hello.jar");
+        writeJar(jar, "screens.Hello", screen("one"));
+        Panels panels = started("hello=" + jar);
+        String jarTime = panels.list().get(0).jarTime();
+
+        writeJar(jar, actorClass, source);
+        Panel after = panels.reload("hello");
+
+        assertTrue(after.error().contains(reason), after.error());
+        assertEquals("Title one", after.title());
+        assertEquals(jarTime, after.jarTime());
+        assertEquals("<p>one</p>", answer("page", ""));
+    }
+
+    @Test
     void aJarThatIsNotThereAtTheStartCanBeReadLater() throws Exception {
         Path jar = dir.resolve("hello.jar");
         Panels panels = started("hello=" + jar);

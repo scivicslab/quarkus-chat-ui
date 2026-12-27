@@ -60,7 +60,8 @@ A screen of the right pane can live in a jar of its own. `chat-ui.panels` lists 
 
 Each is an entry of the right pane's menu. After the jar was built again, its **Reload** button (or
 `POST /api/panels/<name>/reload`) shows the new version; the process, and every conversation in it, goes
-on. When the new jar cannot be read, the reason is shown and the version in use stays.
+on. When the new jar cannot be read, or its `describe` or `page` does not succeed, the reason is shown and
+the version in use stays.
 
 The jar's manifest names a class in `Panel-Actor`. It implements `CallableByActionName`, has a
 constructor without arguments, and answers three actions:
