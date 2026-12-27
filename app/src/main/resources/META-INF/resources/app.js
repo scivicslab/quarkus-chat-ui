@@ -1746,15 +1746,12 @@
         return localStorage.getItem(viewModeKey()) === "person" ? "person" : "all";
     }
 
-    // Shows the stored choice of the chat now on screen: the class on the chat area and which of the two buttons is
-    // pressed.
+    // Shows the stored choice of the chat now on screen: the class on the chat area and the entry of the View menu.
     function applyViewMode() {
         var mode = currentViewMode();
         if (chatArea) chatArea.classList.toggle("person-only", mode === "person");
-        var buttons = document.querySelectorAll(".view-mode-btn");
-        for (var i = 0; i < buttons.length; i++) {
-            buttons[i].setAttribute("aria-pressed", buttons[i].getAttribute("data-view") === mode ? "true" : "false");
-        }
+        var select = el("view-select");
+        if (select) select.value = mode;
     }
 
     function setViewMode(mode) {
@@ -1955,9 +1952,8 @@
         if (clearChatBtn) clearChatBtn.addEventListener("click", clearChatDisplay);
         var saveChatBtn = el("save-chat-btn");
         if (saveChatBtn) saveChatBtn.addEventListener("click", saveChatAsMarkdown);
-        document.querySelectorAll(".view-mode-btn").forEach(function (b) {
-            b.addEventListener("click", function () { setViewMode(b.getAttribute("data-view")); });
-        });
+        var viewSelect = el("view-select");
+        if (viewSelect) viewSelect.addEventListener("change", function () { setViewMode(viewSelect.value); });
         applyViewMode();
 
         if (sendBtn) sendBtn.addEventListener("click", function () { sendPrompt(); });

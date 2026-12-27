@@ -248,7 +248,7 @@ header h1[contenteditable]:focus {
     white-space: nowrap;
 }
 
-#save-chat-btn, #clear-chat-btn, .view-mode-btn {
+#save-chat-btn, #clear-chat-btn {
     background: var(--bg-tertiary);
     color: var(--text-secondary);
     border: 1px solid var(--control-border);
@@ -259,7 +259,7 @@ header h1[contenteditable]:focus {
     font-family: inherit;
 }
 
-#save-chat-btn:hover, #clear-chat-btn:hover, .view-mode-btn:hover {
+#save-chat-btn:hover, #clear-chat-btn:hover {
     color: var(--text-primary);
     border-color: var(--accent-blue);
 }
@@ -273,17 +273,19 @@ header h1[contenteditable]:focus {
     align-items: center;
     gap: 4px;
 }
+#view-select {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius);
+    padding: 2px 8px;
+    font-size: 12px;
+    font-family: inherit;
+}
+#view-select:hover { border-color: var(--accent-blue); }
 .view-mode-label {
     font-size: 12px;
     color: var(--text-secondary);
-}
-.view-mode-btn[aria-pressed="true"] {
-    color: var(--text-primary);
-    border-color: var(--accent-blue);
-    background: var(--bg-tertiary);
-    box-shadow: inset 0 0 0 1px var(--accent-blue);
-    font-weight: 600;
-    cursor: default;
 }
 #chat-area.person-only .turn-other:not(.turn-answer),
 #chat-area.person-only .turn-other.answer-to-asker {

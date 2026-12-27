@@ -192,7 +192,13 @@ public class ResponsiveCheck {
 
     static void press(Page page, Size s, String selector) {
         if (s.touch) page.locator(selector).first().tap(); else page.locator(selector).first().click();
-        page.waitForTimeout(250);
+        settle(page, 250);
+    }
+
+    /** Waits, then until nothing on the page is still moving: on a busy machine a pane takes longer to slide than its 0.2 s. */
+    static void settle(Page page, int ms) {
+        page.waitForTimeout(ms);
+        page.waitForFunction("() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity)");
     }
 
     static void pane(Page page, Size s, String pane) {
@@ -202,6 +208,13 @@ public class ResponsiveCheck {
     static void openList(Page page, Size s) {
         if (s.phone()) pane(page, s, "list");
         else if (s.overlay()) press(page, s, "#dock-toggle");
+    }
+
+    /** Whether the list comes to be shown, or hidden, within 5 s: on a busy machine a tap itself arrives late. */
+    static boolean listBecomes(Page page, boolean shown) {
+        for (int i = 0; i < 50 && onScreen(page, "#left-dock") != shown; i++) page.waitForTimeout(100);
+        settle(page, 0);
+        return onScreen(page, "#left-dock") == shown;
     }
 
     static boolean onScreen(Page page, String selector) {
@@ -288,20 +301,21 @@ public class ResponsiveCheck {
             });
             step(at + " choose a conversation", () -> {
                 openList(page, s);
-                check(onScreen(page, "#left-dock"), at + ": the list opens");
+                check(listBecomes(page, true), at + ": the list opens");
                 shot(page, s.name + "-2-list");
                 inside(page, at + " list");
                 if (s.overlay()) {
                     page.touchscreen().tap(s.width - 20, s.height / 2.0);
-                    page.waitForTimeout(600);
-                    check(!onScreen(page, "#left-dock"), at + ": pressing outside closes the list");
+                    settle(page, 600);
+                    check(listBecomes(page, false), at + ": pressing outside closes the list");
                     openList(page, s);
+                    listBecomes(page, true);
                 }
                 press(page, s, node("project1/chat-02"));
-                page.waitForTimeout(500);
+                settle(page, 500);
                 check(page.locator("#chat-identity-id").innerText().contains("chat-02") && onScreen(page, "#prompt-input"),
                         at + ": choosing chat-02 shows it");
-                if (s.width < 1100) check(!onScreen(page, "#left-dock"), at + ": the list is out of the way after the choice");
+                if (s.width < 1100) check(listBecomes(page, false), at + ": the list is out of the way after the choice");
             });
             step(at + " send", () -> {
                 page.fill("#prompt-input", "WIDE-SHOW at " + s.name);
@@ -513,6 +527,100 @@ public class ResponsiveCheck {
         });
     }
 
+    /**
+     * The conversation's header on phones, with a model name as long as the real ones: the conversation and its model
+     * at the left, and rows of controls of one height that all begin and end at the same two edges.
+     */
+    static final String HEADER = """
+        () => {
+          document.getElementById('chat-identity-provider').textContent = 'Local LLM';
+          document.getElementById('chat-identity-model').textContent = 'google/gemma-4-26B-A4B-it';
+          document.getElementById('chat-identity-window').textContent = '\u00b7 131K';
+          const out = [], h = document.querySelector('#main-panel header'), box = h.getBoundingClientRect();
+          const rect = id => document.getElementById(id).getBoundingClientRect();
+          const ids = ['chat-identity-settings', 'save-chat-btn', 'clear-chat-btn', 'view-select'];
+          const rows = new Map();
+          for (const id of ids) {
+            const r = rect(id), y = Math.round(r.top + r.height / 2);
+            const k = [...rows.keys()].find(v => Math.abs(v - y) <= 2) ?? y;
+            rows.set(k, (rows.get(k) || []).concat([r]));
+            const e = document.getElementById(id);
+            if (e.scrollWidth > e.clientWidth + 1) out.push(id + ' is cut');
+          }
+          const pad = parseFloat(getComputedStyle(h).paddingLeft), left = box.left + pad, right = box.right - pad;
+          const first = rect('chat-identity-settings');
+          for (const [y, r] of rows) {
+            const l = Math.min(...r.map(q => q.left)), e = Math.max(...r.map(q => q.right));
+            if (Math.abs(e - right) > 1) out.push('row at ' + y + ' ends at ' + Math.round(e) + ', not ' + Math.round(right));
+            if (r[0].top !== first.top && Math.abs(l - left) > 1) out.push('row at ' + y + ' begins at ' + Math.round(l));
+          }
+          if (rows.size > (innerWidth < 360 ? 3 : 2)) out.push(rows.size + ' rows of controls');
+          const line = ['provider', 'model', 'window'].map(x => rect('chat-identity-' + x));
+          if (Math.max(...line.map(r => r.bottom)) - Math.min(...line.map(r => r.top)) > 26) out.push('the model is on more than one line');
+          for (const x of ['id', 'provider']) if (Math.abs(rect('chat-identity-' + x).left - left) > 1) out.push(x + ' is not at the left edge');
+          if (Math.max(...line.map(r => r.right), rect('chat-identity-id').right) > first.left) out.push('the model runs under Settings');
+          return out;
+        }""";
+
+    /** The same header on a phone on its side and on a tablet: nothing hangs over the edge, and the model stays on one line. */
+    static final String HEADER_WIDE = """
+        () => {
+          const out = [], h = document.querySelector('#main-panel header'), box = h.getBoundingClientRect();
+          const rect = id => document.getElementById(id).getBoundingClientRect();
+          if (h.scrollWidth > h.clientWidth + 1) out.push('scrolls sideways by ' + (h.scrollWidth - h.clientWidth));
+          const mids = [];
+          for (const id of ['chat-identity-settings', 'save-chat-btn', 'clear-chat-btn', 'view-select']) {
+            const r = rect(id), y = r.top + r.height / 2;
+            if (r.right > box.right + 1 || r.left < box.left - 1) out.push(id + ' is outside');
+            if (!mids.some(v => Math.abs(v - y) <= 2)) mids.push(y);
+          }
+          if (mids.length > (innerHeight < 500 ? 1 : 2)) out.push(mids.length + ' rows of controls');
+          const line = ['model', 'window'].map(x => rect('chat-identity-' + x));
+          if (Math.abs(line[0].top - line[1].top) > 6 || line[0].height > 26) out.push('the model is on more than one line');
+          if (line[0].width < 60) out.push('only ' + Math.round(line[0].width) + 'px of the model name');
+          if (line[1].right > rect('chat-identity-settings').left) out.push('the model runs under Settings');
+          return out;
+        }""";
+
+    /** Which messages are shown: one menu on every screen, and one stored choice. */
+    static void view(Page page, String what) {
+        check(page.locator("#view-select").isVisible() && page.locator("#view-mode button").count() == 0, what + ": the view is chosen by one menu");
+        for (String mode : List.of("person", "all")) {
+            page.selectOption("#view-select", mode);
+            page.waitForTimeout(100);
+            String at = (String) page.evaluate("() => document.getElementById('view-select').value + ' '"
+                    + " + (document.getElementById('chat-area').classList.contains('person-only') ? 'person' : 'all')");
+            check((mode + " " + mode).equals(at), what + ": choosing " + mode + " shows it: " + at);
+        }
+    }
+
+    static void header(Browser browser) {
+        for (int i : new int[] {0, 1, 2, 3, 4, 5}) {
+            Size s = SIZES.get(i);
+            try (BrowserContext ctx = context(browser, s)) {
+                Page page = open(ctx, new ArrayList<>());
+                view(page, s.name);
+                page.evaluate(HEADER);
+                if (s.width >= 700 && s.width < 1100 || s.height < 500) {
+                    Object found = page.evaluate(HEADER_WIDE);
+                    check(((List<?>) found).isEmpty(), s.name + ": the whole header is in view: " + found);
+                }
+                shot(page, "header-" + s.name);
+            }
+        }
+        for (int w : new int[] {320, 360, 390, 414, 600}) {
+            try (BrowserContext ctx = context(browser, new Size("header-" + w, w, 844, true))) {
+                Page page = open(ctx, new ArrayList<>());
+                Object found = page.evaluate(HEADER);
+                check(((List<?>) found).isEmpty(), w + ": the header's rows are even: " + found);
+                List<String> out = (List<String>) page.evaluate(OUTSIDE);
+                check(out.isEmpty(), w + ": nothing sticks out with a long model name: " + out);
+                shot(page, "header-" + w);
+                view(page, String.valueOf(w));
+            }
+        }
+    }
+
     static Object theme(Page page) { return page.evaluate("() => document.documentElement.getAttribute('data-theme')"); }
 
     static void saved(Page page, String old, String expected) {
@@ -544,6 +652,7 @@ public class ResponsiveCheck {
             if (parts == null || parts.contains("geometry")) geometry(browser, geometry);
             for (Size s : SIZES) if (parts == null || parts.contains(s.name)) walk(browser, s);
             if (parts == null || parts.contains("themes")) themes(browser);
+            if (parts == null || parts.contains("header")) header(browser);
             browser.close();
         }
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILED");

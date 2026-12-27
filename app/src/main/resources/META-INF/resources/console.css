@@ -500,7 +500,7 @@ body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: 
 #main-panel header { gap: 12px; }
 .left-pane-actions { display: flex; align-items: center; gap: 8px; }
 #main-panel header .left-pane-actions { flex-shrink: 0; }
-#save-chat-btn, #clear-chat-btn, .view-mode-btn, .view-mode-label { white-space: nowrap; }
+#save-chat-btn, #clear-chat-btn, .view-mode-label { white-space: nowrap; }
 #app-header #connection-status { font-size: 12px; }
 #app-header input[type=number] { background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--control-border); border-radius: var(--radius); padding: 3px 6px; font-size: 12px; width: 64px; }
 #app-header #cfg-status { color: var(--accent-blue); font-size: 12px; }
@@ -1059,8 +1059,8 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary); font-style: i
     #app-title { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     #status-bar { margin-left: auto; min-width: 0; gap: 8px; white-space: nowrap; }
     #session-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    #main-panel header { flex-wrap: wrap; gap: 6px 12px; }
     #app-body { position: relative; }
+    .view-mode-label { display: none; }
 }
 
 @media (min-width: 700px) and (max-width: 1099px) {
@@ -1114,9 +1114,6 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary); font-style: i
     #pane-tabs button:focus-visible { outline-offset: -3px; }
     .keyboard-open #pane-tabs { display: none; }
 
-    #main-panel header { padding: 6px 8px; }
-    #main-panel header .left-pane-actions { flex-shrink: 1; flex-wrap: wrap; gap: 4px; }
-    .view-mode-label { display: none; }
     .message, .message.assistant, .message.prompt { max-width: 100%; }
     .message { padding: 10px 12px; }
     #chat-area { padding: 10px 8px; }
@@ -1133,20 +1130,58 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary); font-style: i
     .projectprop-chats input[type="text"] { flex-basis: 8em; }
 }
 
+/* The conversation's header on narrow screens: its name over its model with Settings at the right, then the controls,
+   beside it where they fit and otherwise as a row of their own from edge to edge. */
+@media (max-width: 1099px) {
+    #main-panel header { flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    #main-panel header .chat-identity {
+        flex: 100 1 320px; display: grid; gap: 2px 6px; align-items: center;
+        grid-template-columns: auto minmax(0, max-content) auto 1fr auto;
+    }
+    #chat-identity > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #chat-identity > #chat-identity-id { grid-column: 1 / 5; grid-row: 1; }
+    #chat-identity > #chat-identity-provider, #chat-identity > #chat-identity-model,
+    #chat-identity > #chat-identity-window { grid-row: 2; font-size: 12px; }
+    #chat-identity > #chat-identity-id::after { content: none; }
+    #chat-identity > #chat-identity-provider::after { margin-left: 6px; }
+    #chat-identity > #chat-identity-settings { grid-column: 5; grid-row: 1 / 3; font-size: 12px; padding: 2px 10px; }
+
+    #main-panel header .left-pane-actions { flex: 1 0 auto; gap: 8px; }
+    #save-chat-btn, #clear-chat-btn { flex: 1 0 auto; }
+    .view-mode-group { flex: 1 0 auto; display: flex; }
+    #view-select { flex: 1; }
+}
+/* An upright phone: always two rows. Under 360px the controls take two rows themselves. */
+@media (max-width: 699px) and (min-height: 500px) {
+    #main-panel header { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 8px 12px; }
+    #main-panel header .chat-identity { flex: 0 0 auto; }
+    #main-panel header .left-pane-actions { flex-wrap: wrap; }
+}
+@media (max-width: 389px) and (min-height: 500px) {
+    #main-panel header { padding-left: 8px; padding-right: 8px; }
+}
+
 /* Little height as well: a phone on its side. */
 @media (max-width: 1099px) and (max-height: 499px) {
     #app-header { padding-top: 1px; padding-bottom: 1px; }
-    /* One row that scrolls sideways, and a queue of one row. */
-    #main-panel header { flex-wrap: nowrap; padding: 2px 8px; overflow-x: auto; overscroll-behavior: contain; }
-    #main-panel header > * { flex: 0 0 auto !important; white-space: nowrap; }
+    /* One row, in which the model name gives way, and a queue of one row. */
+    #main-panel header { flex-wrap: nowrap; padding: 2px 8px; gap: 8px; }
+    #main-panel header .chat-identity { flex: 1 1 0; row-gap: 0; }
     #queue-area { max-height: 48px; padding: 2px 8px; }
     #chat-area { padding: 8px; }
     footer { padding: 4px 8px; }
     #input-area { gap: 4px; }
     #prompt-input { max-height: 40dvh; min-height: 40px; padding: 6px 10px; }
     #right-tab-desc { -webkit-line-clamp: 1; line-clamp: 1; }
-    #main-panel header .left-pane-actions { flex-wrap: nowrap; }
+    #main-panel header .left-pane-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+    #view-select { width: 150px; text-overflow: ellipsis; }
     #pane-tabs button { min-height: 40px; padding: 2px 0; flex-direction: row; gap: 8px; }
+}
+
+/* On its side with two panes: no room for the provider, which Settings shows. */
+@media (min-width: 700px) and (max-width: 1099px) and (max-height: 499px) {
+    #chat-identity > #chat-identity-provider { display: none; }
+    #chat-identity > #chat-identity-model { grid-column: 1 / 3; }
 }
 
 @media (pointer: coarse) {
