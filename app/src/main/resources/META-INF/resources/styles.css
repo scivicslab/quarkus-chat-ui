@@ -11,8 +11,8 @@
     color: var(--accent-yellow);
 }
 
-/* Mist and Dusk (ResponsiveLayout_261227_oo01): two themes of middle brightness instead of a light and a dark
-   screen. Every text colour below is at least 4.5 to 1 against every background below; keep that when changing one. */
+/* Mist and Dusk (ResponsiveLayout_261227_oo01): two themes of middle brightness. Every text colour of the
+   four themes below is at least 4.5 to 1 against every background below; keep that when changing one. */
 :root, [data-theme="mist"] {
     color-scheme: light;
     --bg-primary:     #c4c9d2;
@@ -58,7 +58,52 @@
     --backdrop:       rgba(12, 16, 26, 0.55);
 }
 
-/* What is the same in both themes. */
+/* Light Clean and Light Warm: the backgrounds these two had before 3.1, with text colours dark enough to read. */
+[data-theme="light-clean"] {
+    color-scheme: light;
+    --bg-primary:     #ffffff;
+    --bg-secondary:   #f0f2f5;
+    --bg-tertiary:    #e4e6eb;
+    --user-bg:        #e7f3ff;
+    --code-bg:        #f6f8fa;
+    --text-primary:   #1c1e21;
+    --text-secondary: #5e656e;
+    --accent-blue:    #0260ce;
+    --accent-green:   #03742b;
+    --accent-red:     #c90632;
+    --accent-yellow:  #825e00;
+    --accent-mauve:   #7542db;
+    --accent-cyan:    #026e85;
+    --on-accent:      #ffffff;
+    --control-border: #7e8185;
+    --border-color:   #ced0d4;
+    --shadow:         rgba(28, 30, 33, 0.22);
+    --backdrop:       rgba(28, 30, 33, 0.45);
+}
+
+[data-theme="light-warm"] {
+    color-scheme: light;
+    --bg-primary:     #faf6f0;
+    --bg-secondary:   #f0ebe3;
+    --bg-tertiary:    #e6dfd5;
+    --user-bg:        #eee8de;
+    --code-bg:        #ede7dd;
+    --text-primary:   #3d3529;
+    --text-secondary: #695f50;
+    --accent-blue:    #34667f;
+    --accent-green:   #45693a;
+    --accent-red:     #a53e40;
+    --accent-yellow:  #7c5b01;
+    --accent-mauve:   #725393;
+    --accent-cyan:    #226b67;
+    --on-accent:      #ffffff;
+    --control-border: #867b6d;
+    --border-color:   #d5cec4;
+    --shadow:         rgba(61, 53, 41, 0.22);
+    --backdrop:       rgba(61, 53, 41, 0.45);
+}
+
+/* What is the same in every theme. */
 :root {
     /* Type system (Cobalt): geometric-grotesk display, Inter body, mono for code/logs/traces */
     --font-display: "Space Grotesk", system-ui, sans-serif;

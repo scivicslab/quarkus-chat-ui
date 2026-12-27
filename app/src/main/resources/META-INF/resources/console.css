@@ -1086,6 +1086,9 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary); font-style: i
     body { height: var(--app-height, 100dvh); }
     #dock-toggle, #app-version, #theme-label > span, #splitter { display: none; }
     #app-header { padding-left: 12px; padding-right: 12px; gap: 8px; }
+    /* The program's name gives way first, so that the Theme and the connection stay readable. */
+    #app-title { flex-shrink: 1000; min-width: 4em; }
+    #session-label:empty { display: none; }
 
     /* One pane fills the width. !important: against the widths dragged on a wide screen, which are kept for it. */
     #left-dock, #console-root, #right-panel { display: none; }

@@ -782,8 +782,10 @@
 
     var THEME_KEY = "chat-ui-theme";
 
-    // The themes there were before Mist and Dusk, which a browser may still have saved. The dark ones become Dusk. All
-    // the others become Mist, "dark-catppuccin" too: it had no colours of its own and showed the light ones.
+    var THEMES = ["mist", "dusk", "light-clean", "light-warm"];
+
+    // Themes of versions before 3.1, which a browser may still have saved. The dark ones become Dusk. All the others
+    // that are no longer offered become Mist, "dark-catppuccin" too: it had no colours of its own and showed the light ones.
     var OLD_DARK_THEMES = ["dark-nord", "dark-blue", "dark-green", "dark-red"];
 
     function initTheme() {
@@ -795,7 +797,7 @@
             if (bar) bar.content = getComputedStyle(document.documentElement).getPropertyValue("--bg-secondary").trim();
         }
         var saved = localStorage.getItem(THEME_KEY);
-        var theme = saved === "dusk" || OLD_DARK_THEMES.indexOf(saved) >= 0 ? "dusk" : "mist";
+        var theme = THEMES.indexOf(saved) >= 0 ? saved : OLD_DARK_THEMES.indexOf(saved) >= 0 ? "dusk" : "mist";
         apply(theme);
         themeSelect.value = theme;
         themeSelect.addEventListener("change", function () {

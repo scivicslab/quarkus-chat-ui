@@ -14,10 +14,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Browser check of the responsive screen and of the two themes (ResponsiveLayout_261227_oo01). It opens the console at
+ * Browser check of the responsive screen and of the four themes (ResponsiveLayout_261227_oo01). It opens the console at
  * a phone's, a tablet's and a PC's size and uses it by touch: chooses a conversation, sends a message, reads an answer
  * with a wide table and a long code line, opens every entry of the right pane, and drags the borders. It then
- * measures the contrast of every text shown, in both themes. Run against a throwaway instance whose database is empty and that talks to
+ * measures the contrast of every text shown, in every theme. Run against a throwaway instance whose database is empty and that talks to
  * e2e/ScriptedModelServer.java. Java Playwright, outside the Maven build.
  *
  * <pre>
@@ -43,9 +43,9 @@ public class ResponsiveCheck {
             new Size("pc", 1440, 900, false),
             new Size("small-landscape", 667, 375, true));
 
+    static final List<String> THEMES = List.of("mist", "dusk", "light-clean", "light-warm");
     static final List<String> OLD_DARK = List.of("dark-nord", "dark-blue", "dark-green", "dark-red");
-    static final List<String> OLD_OTHER = List.of("dark-catppuccin", "light-clean", "light-warm", "light-blue",
-            "light-green", "light-red", "no-such-theme");
+    static final List<String> OLD_OTHER = List.of("dark-catppuccin", "light-blue", "light-green", "light-red", "no-such-theme");
 
     static String base = "http://localhost:28979";
     static String browserName = "chromium";
@@ -478,13 +478,14 @@ public class ResponsiveCheck {
             try (BrowserContext ctx = context(browser, pc)) {
                 Page page = open(ctx, new ArrayList<>());
                 Object names = page.evaluate("() => Array.from(document.querySelectorAll('#theme-select option')).map(o => o.textContent)");
-                check(List.of("Mist", "Dusk").equals(names), "the menu offers Mist and Dusk: " + names);
+                check(List.of("Mist", "Dusk", "Light Clean", "Light Warm").equals(names), "the menu offers the four themes: " + names);
                 check("mist".equals(theme(page)), "the first visit is in Mist: " + theme(page));
                 for (String old : OLD_DARK) saved(page, old, "dusk");
                 for (String old : OLD_OTHER) saved(page, old, "mist");
+                for (String kept : THEMES) saved(page, kept, kept);
             }
         });
-        for (String t : List.of("mist", "dusk")) step(t, () -> {
+        for (String t : THEMES) step(t, () -> {
             try (BrowserContext ctx = context(browser, pc)) {
                 Page page = open(ctx, new ArrayList<>());
                 page.selectOption("#theme-select", t);
