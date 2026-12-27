@@ -1988,13 +1988,14 @@ public class ChatUiActorSystem implements ConversationControls {
      * turn with neither never finished, and comes back as its user line only.
      */
     static void restoreTurnInto(ChatSession c, IoLogView.Turn t) {
-        c.restoreHistory("user", t.question(), null, null, null, t.turnId());
+        c.restoreHistory("user", t.question(), null, null, null, t.turnId(), t.requestId());
         if (t.error() != null) {
             // A failed turn comes back as the failure it was, not as an empty answer
             // (TurnErrorInConversation_260913_oo01).
             c.restoreHistory("error", "Error: " + t.error(), t.at(), null, null);
         } else if (t.answer() != null) {
-            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs(), t.turnId());
+            c.restoreHistory("assistant", t.answer(), t.at(), t.model(), t.durationMs(), t.turnId(),
+                    t.requestId());
         }
     }
 

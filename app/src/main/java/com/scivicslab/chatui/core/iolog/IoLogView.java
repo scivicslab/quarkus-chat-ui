@@ -93,13 +93,13 @@ public class IoLogView {
      * existed.</p>
      */
     public record Turn(String question, String answer, String error, Long at, String model, Long durationMs,
-                       String turnId) {
+                       String turnId, String requestId) {
         public Turn(String question, String answer, String error, Long at, String model, Long durationMs) {
-            this(question, answer, error, at, model, durationMs, null);
+            this(question, answer, error, at, model, durationMs, null, null);
         }
 
-        Turn withTurnId(String id) {
-            return new Turn(question, answer, error, at, model, durationMs, id);
+        Turn withIds(String turnId, String requestId) {
+            return new Turn(question, answer, error, at, model, durationMs, turnId, requestId);
         }
 
         public Turn(String question, String answer, String error) { this(question, answer, error, null, null, null); }
@@ -672,8 +672,8 @@ public class IoLogView {
             if (e.getLabel() == null) continue;
             java.util.regex.Matcher m = IDS_LABEL.matcher(e.getLabel());
             if (!m.matches() || e.getMessage() == null) continue;
-            String turnId = parseIds(e.getMessage())[0];
-            byTurn.computeIfPresent(Integer.parseInt(m.group(1)), (n, t) -> t.withTurnId(turnId));
+            String[] ids = parseIds(e.getMessage());
+            byTurn.computeIfPresent(Integer.parseInt(m.group(1)), (n, t) -> t.withIds(ids[0], ids[1]));
         }
         List<Turn> turns = new java.util.ArrayList<>(byTurn.values());
         return turns.size() <= maxTurns ? turns : turns.subList(turns.size() - maxTurns, turns.size());

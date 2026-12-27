@@ -695,7 +695,9 @@
         div.className = "message " + role;
         // A user bubble opens a turn: the assistant, info and error bubbles after it belong to it.
         if (role === "user") {
-            turnFromPerson = !origin || origin === "screen";
+            // A line restored after a restart has no origin; a request id then shows that another
+            // conversation asked, because a turn typed on the screen is recorded without one.
+            turnFromPerson = origin ? origin === "screen" : !(ids && ids.requestId);
             turnAnswersAsker = answersAsker(origin);
         }
         if (role === "user" && origin && origin !== "screen") {

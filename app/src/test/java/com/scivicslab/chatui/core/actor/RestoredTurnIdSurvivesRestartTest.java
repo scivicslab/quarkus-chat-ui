@@ -41,4 +41,32 @@ class RestoredTurnIdSurvivesRestartTest {
                     history.stream().map(h -> h.role() + "=" + h.turnId()).toList());
         }
     }
+
+    @Test
+    @DisplayName("依頼のターンの質問と回答は REQUEST_ID も持ち、画面からのターンは持たない")
+    void restoredLinesCarryTheRecordedRequestId(@TempDir Path dir) throws Exception {
+        String name = ChatUiActorSystem.chatActorName("project1", "01");
+        try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("restored-request-ids"))) {
+            long session = systems.log.ensureSession(name);
+            String request = "project1/chat-02:s9:t1:r1";
+            systems.log.record(session, "agent", "turn1/ids",
+                    ChatSession.TURN_ID_MARKER + " " + name + ":s" + session + ":t1");
+            systems.log.record(session, "agent", "turn1/conversation",
+                    ChatSession.CONVERSATION_QUESTION_MARKER + "\nq1\n\n"
+                            + ChatSession.CONVERSATION_ANSWER_MARKER + "\na1");
+            systems.log.record(session, "agent", "turn2/ids",
+                    ChatSession.TURN_ID_MARKER + " " + name + ":s" + session + ":t2\n"
+                            + ChatSession.REQUEST_ID_MARKER + " " + request);
+            systems.log.record(session, "agent", "turn2/conversation",
+                    ChatSession.CONVERSATION_QUESTION_MARKER + "\nq2\n\n"
+                            + ChatSession.CONVERSATION_ANSWER_MARKER + "\na2");
+
+            ChatUiActorSystem restarted = systems.start();
+            ChatSessionIIAR chat = restarted.getChatSession("project1", "01");
+            chat.tell(a -> { }).get(10, TimeUnit.SECONDS);
+
+            assertEquals(List.of("user=null", "assistant=null", "user=" + request, "assistant=" + request),
+                    chat.getHistorySnapshotDirect().stream().map(h -> h.role() + "=" + h.requestId()).toList());
+        }
+    }
 }
