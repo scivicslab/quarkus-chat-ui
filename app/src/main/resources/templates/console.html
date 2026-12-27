@@ -265,7 +265,6 @@
                     <option value="logdb" data-perspective="chat" data-default selected>Sessions</option>
                     <option value="syslog" data-perspective="chat">System Log</option>
                     <option value="agentloop" data-perspective="chat">Agent Loop</option>
-                    <option value="logsearch" data-perspective="chat">Log Search</option>
                     <option value="tokens" data-perspective="chat">Tokens</option>
                     <option value="narrate" data-perspective="chat">Narrate turn</option>
                     <option value="suggest" data-perspective="chat">Suggest prompt</option>
@@ -391,21 +390,6 @@
                          (WorkflowBranchLoopParamsAndInputDataSurvey_261217_oo01). -->
                     <div id="cwf-params" hidden></div>
                     <div id="cwf-steps"></div>
-                </section>
-
-                <section id="tab-logsearch" class="rtab-content" data-perspective="chat">
-                    <div class="tab-toolbar">
-                        <input id="lsearch-q" type="search" placeholder="Find in every conversation" spellcheck="false">
-                        <button id="lsearch-go" type="button">Search</button>
-                        <span id="lsearch-status"></span>
-                    </div>
-                    <!-- Same two regions as the Sessions tab: the hits above, the one message being
-                         read below, so reading a request never pushes the hit list off the top. -->
-                    <div id="lsearch-hits"></div>
-                    <div id="lsearch-reading">
-                        <div id="lsearch-reading-head">Pick a message above to read it here.</div>
-                        <div id="lsearch-reading-body"></div>
-                    </div>
                 </section>
 
                 <!-- Tokens: what the block a conversation's first request starts with is made of, and how

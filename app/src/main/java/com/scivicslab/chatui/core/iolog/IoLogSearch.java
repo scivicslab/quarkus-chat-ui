@@ -15,20 +15,13 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Searches every conversation this instance has recorded at once
- * ({@code CrossConversationLogSearch_260913_oo01}).
- *
- * <p>The Sessions tab shows one conversation: the tab that is open. This reads the whole database
- * instead, and a conversation whose actor was removed is in it on the same terms as one that is
- * still on the screen — {@code loader.removeChild} takes the actor out of the registry and leaves
- * what it said in H2. Once the ConversationSquad is gone, this is the only way back to what was said in it.</p>
+ * Searches what one conversation said ({@code SearchChatLogsThenReadAround_261128_oo01}), for the tool a conversation
+ * reads its own log with. Searching every conversation at once is the right pane's Log Search, a panel in a jar of its
+ * own ({@code ReloadablePanels_261227_oo01}).
  *
  * <p>The match is a substring of the message, not a word. Japanese text has no spaces to split on,
  * and a morphological analyser drops proper nouns its dictionary does not carry, so a substring
- * match is what finds a program name typed mid-sentence. Modelled on
- * {@code quarkus-AI-workspace}'s {@code ConversationLogSearch}, which reads the same schema; that
- * one searches several instances' databases merged into one file, this one searches the database
- * this process is writing.</p>
+ * match is what finds a program name typed mid-sentence.</p>
  */
 @ApplicationScoped
 public class IoLogSearch {
@@ -78,90 +71,6 @@ public class IoLogSearch {
      * @param error   what went wrong, or {@code ""} when nothing did
      */
     public record Result(List<Hit> hits, boolean limited, String error) {}
-
-    /**
-     * What the database holds, for the screen to say what was searched.
-     *
-     * @param present       whether the log database could be read at all
-     * @param conversations how many sessions it holds
-     * @param entries       how many log entries it holds
-     * @param newest        the most recent entry's time, or {@code ""} when there are none
-     * @param error         what went wrong, or {@code ""} when nothing did
-     */
-    public record Overview(boolean present, long conversations, long entries, String newest,
-                           String error) {}
-
-    /** @return how much there is to search, for the screen to show */
-    public Overview overview() {
-        String sql = """
-                SELECT (SELECT COUNT(*) FROM sessions) AS conversations,
-                       (SELECT COUNT(*) FROM logs) AS entries,
-                       (SELECT MAX(timestamp) FROM logs) AS newest
-                """;
-        try (Connection c = open();
-             PreparedStatement ps = c.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                return new Overview(true, rs.getLong("conversations"), rs.getLong("entries"),
-                        text(rs.getTimestamp("newest")), "");
-            }
-            return new Overview(true, 0, 0, "", "");
-        } catch (Exception e) {
-            LOG.log(Level.WARNING, "Could not read the I/O log database", e);
-            return new Overview(false, 0, 0, "", String.valueOf(e.getMessage()));
-        }
-    }
-
-    /**
-     * Finds the entries whose text contains {@code query}.
-     *
-     * @param query what to look for; blank finds nothing rather than everything
-     * @param limit how many entries to return at most
-     * @return the matching entries, newest first
-     */
-    public Result search(String query, int limit) {
-        if (query == null || query.isBlank()) {
-            return new Result(List.of(), false, "");
-        }
-        // One row over the limit, so that "there are more" is known without counting every match.
-        String sql = """
-                SELECT l.id, l.session_id, l.timestamp, l.node_id, l.label, l.message,
-                       s.workflow_name
-                FROM logs l JOIN sessions s ON s.id = l.session_id
-                WHERE LOWER(l.message) LIKE ?
-                ORDER BY l.timestamp DESC
-                LIMIT ?
-                """;
-        List<Hit> hits = new ArrayList<>();
-        boolean limited = false;
-        try (Connection c = open();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, "%" + query.toLowerCase() + "%");
-            ps.setInt(2, limit + 1);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    if (hits.size() == limit) {
-                        limited = true;
-                        break;
-                    }
-                    String label = nz(rs.getString("label"));
-                    hits.add(new Hit(
-                            rs.getLong("id"),
-                            rs.getLong("session_id"),
-                            text(rs.getTimestamp("timestamp")),
-                            conversationOf(rs.getString("workflow_name")),
-                            nz(rs.getString("node_id")),
-                            label,
-                            turnOf(label),
-                            snippet(rs.getString("message"), query)));
-                }
-            }
-        } catch (Exception e) {
-            LOG.log(Level.WARNING, "I/O log search failed", e);
-            return new Result(List.of(), false, String.valueOf(e.getMessage()));
-        }
-        return new Result(List.copyOf(hits), limited, "");
-    }
 
     /**
      * Finds the entries of one conversation whose text contains {@code query}

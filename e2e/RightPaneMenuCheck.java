@@ -26,7 +26,8 @@ import java.util.List;
 public class RightPaneMenuCheck {
 
     /** The entries of each view, alphabetical by label without regard to case. The chat view has no Actions. */
-    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Sessions", "Settings", "System Log", "Tokens");
+    static final List<String> CHAT_ENTRIES = List.of("Agent Loop", "Log Search", "Narrate turn", "Sessions",
+            "Settings", "Suggest prompt", "System Log", "Tokens", "Workflow");
     static final List<String> PROJECT_ENTRIES =
             List.of("Actions", "Batch Jobs", "Job Log", "Method Search", "Project Property", "Run");
 
@@ -194,7 +195,7 @@ public class RightPaneMenuCheck {
 
             // Opened from elsewhere: outputMultiplexer in the actor tree opens Log Search.
             clickTreeNode(page, "Search every recorded conversation");
-            check(selected(page).equals("Log Search") && shown(page).equals(List.of("tab-logsearch")),
+            check(selected(page).equals("Log Search") && shown(page).equals(List.of("tab-panel-log-search")),
                     "clicking outputMultiplexer opens Log Search: " + selected(page) + " " + shown(page));
             describes(page, "Log Search", "after clicking outputMultiplexer");
 

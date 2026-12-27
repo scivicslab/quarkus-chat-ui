@@ -61,6 +61,14 @@ class WorkflowPluginLoaderTest {
     }
 
     @Test
+    void aWorkflowCannotReloadAJar_notEvenAnAllowedOne() {
+        ActionResult result = loader.callByActionName("reloadJar", "[\"" + ALLOWED + "\"]");
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getResult().contains("refused"), result.getResult());
+    }
+
+    @Test
     void theCheckIgnoresSurroundingSpaceAndCase() {
         assertTrue(loader.allows("  " + ALLOWED.toUpperCase(java.util.Locale.ROOT) + "  "));
         assertFalse(loader.allows(""));

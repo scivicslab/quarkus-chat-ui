@@ -281,10 +281,19 @@ public class IoLogStore {
 
     /**
      * The same JDBC URL H2LogStore uses, for a short-lived connection of one's own. Used by {@link IoLogSearch}, which
-     * reads across every session in the file rather than through the store's one-conversation-at-a-time view.
+     * reads every session a conversation was recorded under rather than through the store's one-conversation-at-a-time view.
      */
     String jdbcUrl() {
         return IoLogSessions.jdbcUrl(new IoLogSessions.Settings(dbPath + "-" + httpPort, compress, appVersion));
+    }
+
+    /**
+     * @return the database's JDBC URL for a connection of the caller's own, once everything told to this log before
+     *         the call can be read there
+     */
+    public String urlForReading() {
+        flush();
+        return jdbcUrl();
     }
 
     /**
