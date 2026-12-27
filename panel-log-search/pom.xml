@@ -6,10 +6,10 @@
   <parent>
     <groupId>com.scivicslab.chatui</groupId>
     <artifactId>quarkus-chat-ui-parent</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
   </parent>
   <artifactId>quarkus-chat-ui-panel-log-search</artifactId>
-  <version>3.0.0-SNAPSHOT</version>
+  <version>4.0.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <!-- The right pane's Log Search, in a jar the running program can read again (ReloadablePanels_261227_oo01). Named in
