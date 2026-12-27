@@ -3,6 +3,7 @@ package com.scivicslab.chatui.panel.logsearch;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -21,13 +22,15 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Searches the I/O log database, by conversation and by message ({@code ReloadablePanels_261227_oo01}).
  *
  * <p>A query is one or more words with blanks between them, and all of them have to occur. A word is looked for as a
  * substring, without regard to case: Japanese text has no blanks to split on, and a morphological analyser drops the
- * proper nouns its dictionary does not carry.</p>
+ * proper nouns its dictionary does not carry. By message looks it up in {@link LogIndex}; reading every entry took half a
+ * minute for a word that hardly occurs.</p>
  *
  * <p>By conversation reads only what a person would call the conversation: the question and the final answer of each
  * turn. A request to the model repeats the whole history, so searching those too would find a word in every turn after
@@ -55,6 +58,9 @@ final class LogSearch {
 
     /** How much of one entry is sent to the page: a request to a model can be megabytes. */
     private static final int ENTRY_CHARS = 200_000;
+
+    /** About how long one call may go on indexing. */
+    private static final long INDEXING_MILLIS = 1000;
 
     private static final Pattern TURN = Pattern.compile("turn(\\d+)/.*", Pattern.DOTALL);
 
@@ -272,52 +278,59 @@ final class LogSearch {
     // ── By message ──────────────────────────────────────────────────────────
 
     /**
-     * The entries whose text contains the query, of every kind the log holds.
+     * The entries whose text contains the query, of every kind the log holds; of a call to a model, only what the model
+     * answered is searched.
      *
-     * @return {@code hits}, newest first, and {@code limited}, true when there were more than {@code limit}
+     * @return {@code hits}, newest first, {@code limited}, true when there were more than {@code limit}, and how far the
+     *         index is, as {@link #index} returns it: until it is complete the newest entries are not found
      */
-    JSONObject messages(String query, int limit) throws SQLException {
+    JSONObject messages(String query, int limit) throws SQLException, IOException {
         List<String> words = words(query);
         JSONArray hits = new JSONArray();
-        boolean limited = false;
-        if (!words.isEmpty()) {
-            // One row over the limit, so that "there are more" is known without counting every match. The session's name
-            // is looked up per row: with a join, H2 goes through the sessions and reads every entry before it sorts,
-            // instead of going down the index on timestamp until it has enough (34 s against 1 s on 190,000 entries).
-            String sql = """
-                    SELECT l.id, l.session_id, l.timestamp, l.node_id, l.label, l.message,
-                           (SELECT s.workflow_name FROM sessions s WHERE s.id = l.session_id) AS workflow_name
-                    FROM logs l
-                    WHERE %s
-                    ORDER BY l.timestamp DESC
-                    LIMIT ?
-                    """.formatted(String.join(" AND ", java.util.Collections.nCopies(words.size(),
-                    "LOCATE(?, LOWER(l.message)) > 0")));
-            try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
-                int i = 1;
-                for (String word : words) ps.setString(i++, word);
-                ps.setInt(i, limit + 1);
+        JSONObject result = new JSONObject().put("hits", hits).put("limited", false);
+        if (words.isEmpty()) return result;
+        LogIndex index = new LogIndex(jdbcUrl);
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement("""
+                SELECT l.id, l.session_id, l.timestamp, l.node_id, l.label, l.message, s.workflow_name
+                FROM logs l LEFT JOIN sessions s ON s.id = l.session_id
+                WHERE l.id = ?
+                """)) {
+            put(result, index.catchUp(c, INDEXING_MILLIS));
+            LogIndex.Hits found = index.search(words, limit);
+            for (long id : found.ids()) {
+                ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        if (hits.length() == limit) {
-                            limited = true;
-                            break;
-                        }
-                        String label = nz(rs.getString("label"));
-                        hits.put(new JSONObject()
-                                .put("id", rs.getLong("id"))
-                                .put("session", rs.getLong("session_id"))
-                                .put("when", text(rs.getTimestamp("timestamp")))
-                                .put("conversation", conversationOf(rs.getString("workflow_name")))
-                                .put("agent", nz(rs.getString("node_id")))
-                                .put("label", label)
-                                .put("turn", turnOf(label))
-                                .put("snippet", snippet(nz(rs.getString("message")), words)));
-                    }
+                    if (!rs.next()) continue;
+                    String label = nz(rs.getString("label"));
+                    hits.put(new JSONObject()
+                            .put("id", id)
+                            .put("session", rs.getLong("session_id"))
+                            .put("when", text(rs.getTimestamp("timestamp")))
+                            .put("conversation", conversationOf(rs.getString("workflow_name")))
+                            .put("agent", nz(rs.getString("node_id")))
+                            .put("label", label)
+                            .put("turn", turnOf(label))
+                            .put("snippet", snippet(LogIndex.searchable(label, rs.getString("message")), words)));
                 }
             }
+            return result.put("limited", found.more());
         }
-        return new JSONObject().put("hits", hits).put("limited", limited);
+    }
+
+    /**
+     * Goes on indexing for about a second. The first time there is too much for one call, and a call holds up the others.
+     *
+     * @return {@code indexed} of {@code entries}, and {@code complete}
+     */
+    JSONObject index() throws SQLException, IOException {
+        try (Connection c = open()) {
+            return put(new JSONObject(), new LogIndex(jdbcUrl).catchUp(c, INDEXING_MILLIS));
+        }
+    }
+
+    private static JSONObject put(JSONObject result, LogIndex.Progress progress) {
+        return result.put("indexed", progress.indexed()).put("entries", progress.entries())
+                .put("complete", progress.complete());
     }
 
     /** Every entry of one turn, in the order they were recorded: {@code id}, {@code label}, {@code chars}, {@code head}. */
@@ -394,12 +407,13 @@ final class LogSearch {
 
     /** @return the text around the first of the words that occurs, on one line */
     static String snippet(String message, List<String> words) {
-        String flat = flat(message);
-        String lower = flat.toLowerCase(Locale.ROOT);
-        int at = words.stream().mapToInt(lower::indexOf).filter(i -> i >= 0).min().orElse(0);
+        // A text can be millions of characters, so it is read no further than the word, and only what is shown is copied.
+        Matcher first = Pattern.compile(words.stream().map(Pattern::quote).collect(Collectors.joining("|")),
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(message);
+        int at = first.find() ? first.start() : 0;
         int from = Math.max(0, at - SNIPPET_MARGIN);
-        int to = Math.min(flat.length(), at + SNIPPET_MARGIN);
-        return (from > 0 ? "…" : "") + flat.substring(from, to) + (to < flat.length() ? "…" : "");
+        int to = Math.min(message.length(), at + SNIPPET_MARGIN);
+        return (from > 0 ? "…" : "") + flat(message.substring(from, to)) + (to < message.length() ? "…" : "");
     }
 
     private static String flat(String text) {

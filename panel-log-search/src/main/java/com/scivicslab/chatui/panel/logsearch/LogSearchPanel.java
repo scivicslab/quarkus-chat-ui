@@ -18,7 +18,7 @@ import java.nio.charset.StandardCharsets;
  * <p>{@code query} takes {@code {"jdbcUrl": ..., "params": {"view": ..., ...}}}. The views are those of
  * {@link LogSearch}: {@code conversations} and {@code messages} take {@code q}; {@code turns} takes {@code q} and
  * {@code conversation}; {@code turn} and {@code trace} take {@code session} and {@code turn}; {@code entry} takes
- * {@code id}; {@code overview} takes nothing.</p>
+ * {@code id}; {@code overview} and {@code index} take nothing.</p>
  */
 public class LogSearchPanel implements CallableByActionName {
 
@@ -57,6 +57,7 @@ public class LogSearchPanel implements CallableByActionName {
             case "turn" -> search.turn(p.getLong("session"), p.getInt("turn"));
             case "messages" -> search.messages(p.optString("q"),
                     Math.min(Math.max(p.optInt("limit", MESSAGES), 1), MOST_MESSAGES));
+            case "index" -> search.index();
             case "trace" -> search.trace(p.getLong("session"), p.getInt("turn"));
             case "entry" -> search.entry(p.getLong("id"));
             default -> throw new IllegalArgumentException("unknown view: " + view);

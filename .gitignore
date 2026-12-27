@@ -14,3 +14,4 @@ chat-ui-iolog-*.db
 chat-ui-iolog-*.mv.db
 chat-ui-iolog-*.trace.db
 chat-ui-iolog-*.lock.db
+chat-ui-iolog-*.lucene-*/

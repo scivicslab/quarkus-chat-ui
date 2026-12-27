@@ -64,6 +64,7 @@ mark { background: var(--accent-yellow); color: #111; border-radius: 2px; paddin
     <button type="button" data-mode="messages" aria-pressed="false">By message</button>
   </div>
   <span id="status" role="status"></span>
+  <span id="indexing" role="status"></span>
 </form>
 <div id="results"></div>
 <div id="reading" hidden>
@@ -323,7 +324,35 @@ mark { background: var(--accent-yellow); color: #111; border-radius: 2px; paddin
     function showMessages(o) {
         o.hits.forEach(function (h) { $("results").appendChild(hitCard(h)); });
         status(o.limited ? "the newest " + o.hits.length + "; there are more" : o.hits.length + (o.hits.length === 1 ? " message" : " messages"));
+        if (!o.complete) index(true);
         return o.hits.length;
+    }
+
+    // Each request goes on for about a second, so that other searches get their turn in between. It stops when the page
+    // is closed and goes on from there the next time.
+    var indexing = false;
+    var searchAgain = false;
+    function index(again) {
+        searchAgain = searchAgain || again;
+        if (indexing) return;
+        indexing = true;
+        var before = -1;
+        var next = function () {
+            return ask({ view: "index" }).then(function (o) {
+                if (o.complete) return;
+                // No further than before: the version of the panel that is being replaced is still writing the index.
+                var pause = o.indexed === before ? 1000 : 0;
+                before = o.indexed;
+                $("indexing").textContent = "Indexing " + o.indexed.toLocaleString("en") + " of " + o.entries.toLocaleString("en");
+                return new Promise(function (go) { setTimeout(go, pause); }).then(next);
+            });
+        };
+        next().then(function () {
+            $("indexing").textContent = "";
+            indexing = false;
+            if (searchAgain && mode === "messages") run();
+            searchAgain = false;
+        }).catch(function (e) { indexing = false; searchAgain = false; $("indexing").textContent = "indexing stopped: " + e.message; });
     }
 
     // ── Searching ───────────────────────────────────────────────────────
@@ -340,7 +369,7 @@ mark { background: var(--accent-yellow); color: #111; border-radius: 2px; paddin
         Promise.all([ask({ view: mode, q: q }), readSquads().catch(function () { squads = null; })]).then(function (both) {
             if (mine !== search) return;
             var found = mode === "messages" ? showMessages(both[0]) : showConversations(both[0], q);
-            if (!found) $("results").appendChild(el("div", "none", "Nothing in any conversation contains " + q + "."));
+            if (!found) $("results").appendChild(el("div", "none", (both[0].complete === false ? "Nothing indexed so far contains " : "Nothing in any conversation contains ") + q + "."));
         }).catch(function (e) { if (mine === search) status("error: " + e.message); });
     }
 
@@ -360,6 +389,7 @@ mark { background: var(--accent-yellow); color: #111; border-radius: 2px; paddin
     $("reading-close").addEventListener("click", function () { $("reading").hidden = true; });
     followTheme();
     overview(search);
+    index(false);
 })();
 </script>
 </body>
