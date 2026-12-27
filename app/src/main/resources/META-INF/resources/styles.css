@@ -59,7 +59,7 @@
 }
 
 /* Five darker themes. Black is for a screen that shows black by staying off, Zenburn is low in contrast after the
-   Emacs theme, Dracula follows the palette of that name, Forest is the green of a school blackboard and Wine is a
+   Emacs theme, Dracula follows the palette of that name, Chalkboard is the green of a school blackboard and Wine is a
    very deep red. */
 [data-theme="black"] {
     color-scheme: dark;
@@ -127,7 +127,7 @@
     --backdrop:       rgba(0, 0, 0, 0.6);
 }
 
-[data-theme="forest"] {
+[data-theme="chalkboard"] {
     color-scheme: dark;
     --bg-primary:     #1a4534;
     --bg-secondary:   #153a2b;
