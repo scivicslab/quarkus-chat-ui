@@ -51,6 +51,7 @@ import java.util.regex.Pattern;
  * image that came with it is kept in {@code judged-<n>.txt} of the directory given as the second argument
  * (ImageReviewLoopCheck, ImageReviewLoop_261223_oo01).</li>
  * <li>{@code IMG-SHOW}: an answer that refers to nine pictures and carries raw html with event handlers by path and address (LocalImageCheck).</li>
+ * <li>{@code WIDE-SHOW}: an answer with a wide table, a long code line, a long address and a quotation (ResponsiveCheck).</li>
  * <li>A prediction request from the Suggest prompt button: six prompts {@code PREDICT-ONE} to {@code PREDICT-SIX} in a
  * fenced JSON array, or a sentence that is no list when the conversation holds {@code PREDICT-BAD} (SuggestPromptCheck).</li>
  * <li>A work frame update request from the keeper (\"You keep a work frame ...\"): a patch with two open topics, the first with two steps.</li>
@@ -81,6 +82,23 @@ public class ScriptedModelServer {
     static volatile boolean rereadAnswered;
 
     static final ObjectMapper JSON = new ObjectMapper();
+
+    static final String WIDE_ANSWER = """
+            ## Wide content
+
+            WIDE-DONE with `inline code` and a [link](https://example.org/a/very/long/path/that/does/not/break/anywhere/in/the/middle/of/a/phone/screen).
+
+            | Name | Host | Path | State | Started | Owner | Remarks |
+            |---|---|---|---|---|---|---|
+            | first-long-name | host-0001.example.org | /var/lib/service/first/data | running | 2026-12-27T10:00:00 | operator | nothing to add |
+            | second-long-name | host-0002.example.org | /var/lib/service/second/data | stopped | 2026-12-27T11:00:00 | operator | nothing to add |
+
+            ```java
+            public static final String A_LONG_LINE = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+            ```
+
+            > A quotation, and https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            """;
 
     static final String CALLS_A = """
             <function_calls>
@@ -389,6 +407,7 @@ public class ScriptedModelServer {
         if (last.contains("ASK-BADFOLLOW")) return "PQ-BADFOLLOW Should I continue?";
         if (last.contains("ASK-BAD")) return "PQ-BAD hmm.";
         if (last.contains("HELLO-ONLY")) return "Hello.";
+        if (last.contains("WIDE-SHOW")) return WIDE_ANSWER;
         if (last.contains("SCENARIO-A")) return CALLS_A;
         if (last.contains("SCENARIO-G4")) return GRAPH_G4;
         if (last.contains("SCENARIO-G3")) return GRAPH_G3;

@@ -112,7 +112,10 @@
         sel.addEventListener("change", function () { showRightTab(sel.value); });
         // The centre header's Settings button opens the conversation's settings, so they can be found without knowing the menu.
         var settingsButton = document.getElementById("chat-identity-settings");
-        if (settingsButton) settingsButton.addEventListener("click", function () { showRightTab("settings"); });
+        if (settingsButton) settingsButton.addEventListener("click", function () {
+            showRightTab("settings");
+            window.ChatPanes.show("panel");
+        });
     }
 
     // ── Screens read from jars (ReloadablePanels_261227_oo01) ───────────────
@@ -1109,30 +1112,15 @@
         if (!box || !handle) return;
         var saved = parseInt(localStorage.getItem(ACT_ACTORS_HEIGHT_KEY), 10);
         if (saved && saved > 0) box.style.height = saved + "px";
-        var dragging = false, startY = 0, startHeight = 0;
-        handle.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startY = e.clientY;
-            startHeight = box.offsetHeight;
-            handle.classList.add("dragging");
-            document.body.style.cursor = "row-resize";
-            document.body.style.userSelect = "none";
-        });
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var room = box.parentElement ? box.parentElement.clientHeight : 0;
-            var most = room > 0 ? Math.max(80, room - 120) : 2000;
-            box.style.height = Math.max(60, Math.min(startHeight + (e.clientY - startY), most)) + "px";
-        });
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            handle.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            localStorage.setItem(ACT_ACTORS_HEIGHT_KEY, String(box.offsetHeight));
-        });
+        var startHeight = 0;
+        window.ChatPanes.drag(handle, "row-resize",
+            function () { startHeight = box.offsetHeight; },
+            function (dx, dy) {
+                var room = box.parentElement ? box.parentElement.clientHeight : 0;
+                var most = room > 0 ? Math.max(80, room - 120) : 2000;
+                box.style.height = Math.max(60, Math.min(startHeight + dy, most)) + "px";
+            },
+            function () { localStorage.setItem(ACT_ACTORS_HEIGHT_KEY, String(box.offsetHeight)); });
     }
 
     function actOnShow() {
@@ -1271,6 +1259,7 @@
         var dock = document.getElementById("left-dock");
         if (!toggle || !dock) return;
         toggle.addEventListener("click", function () {
+            if (window.ChatPanes.toggleList()) return;   // a tablet lays the list over the other panes
             var collapsed = dock.classList.toggle("collapsed");
             if (!collapsed) refreshActors();   // refresh when re-opening
         });
@@ -1287,36 +1276,17 @@
         var saved = parseInt(localStorage.getItem(LEFT_DOCK_WIDTH_KEY), 10);
         if (saved && saved > 0) dock.style.width = saved + "px";
 
-        var dragging = false;
-        var startX = 0;
         var startWidth = 0;
-
-        handle.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startX = e.clientX;
-            startWidth = dock.offsetWidth;
-            dock.classList.add("resizing");
-            handle.classList.add("dragging");
-            document.body.style.cursor = "ew-resize";
-            document.body.style.userSelect = "none";
-        });
-
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var newWidth = Math.max(120, Math.min(startWidth + (e.clientX - startX), 600));
-            dock.style.width = newWidth + "px";
-        });
-
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            dock.classList.remove("resizing");
-            handle.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            localStorage.setItem(LEFT_DOCK_WIDTH_KEY, dock.offsetWidth);
-        });
+        window.ChatPanes.drag(handle, "ew-resize",
+            function () {
+                startWidth = dock.offsetWidth;
+                dock.classList.add("resizing");
+            },
+            function (dx) { dock.style.width = Math.max(120, Math.min(startWidth + dx, 600)) + "px"; },
+            function () {
+                dock.classList.remove("resizing");
+                localStorage.setItem(LEFT_DOCK_WIDTH_KEY, dock.offsetWidth);
+            });
     }
 
     // ── Centre/right splitter (drag handle, persisted like the left dock) ────
@@ -1342,40 +1312,21 @@
         var saved = parseFloat(localStorage.getItem(CENTRE_WIDTH_KEY));
         if (saved > 0 && saved < 100) setPct(saved);
 
-        var dragging = false;
-        var startX = 0;
-        var startWidth = 0;
-
         function visiblePane() {
             return panes.filter(function (p) { return p.offsetWidth > 0; })[0] || panes[0];
         }
 
-        splitter.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startX = e.clientX;
-            startWidth = visiblePane().offsetWidth;
-            splitter.classList.add("dragging");
-            document.body.style.cursor = "col-resize";
-            document.body.style.userSelect = "none";
-        });
-
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var total = root.clientWidth;
-            var most = total - splitter.offsetWidth - RIGHT_MIN_PX;
-            var px = Math.max(CENTRE_MIN_PX, Math.min(startWidth + (e.clientX - startX), most));
-            setPct(px / total * 100);
-        });
-
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            splitter.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            localStorage.setItem(CENTRE_WIDTH_KEY, (visiblePane().offsetWidth / root.clientWidth * 100).toFixed(2));
-        });
+        var startWidth = 0;
+        window.ChatPanes.drag(splitter, "col-resize",
+            function () { startWidth = visiblePane().offsetWidth; },
+            function (dx) {
+                var total = root.clientWidth;
+                var most = total - splitter.offsetWidth - RIGHT_MIN_PX;
+                setPct(Math.max(CENTRE_MIN_PX, Math.min(startWidth + dx, most)) / total * 100);
+            },
+            function () {
+                localStorage.setItem(CENTRE_WIDTH_KEY, (visiblePane().offsetWidth / root.clientWidth * 100).toFixed(2));
+            });
     }
 
     // ── Project pane: the line between the workflow catalog and the one being read ────
@@ -1397,35 +1348,15 @@
         var saved = parseInt(localStorage.getItem(PROJECT_WF_LIST_HEIGHT_KEY), 10);
         if (saved && saved > 0) setHeight(saved);
 
-        var dragging = false;
-        var startY = 0;
         var startHeight = 0;
-
-        handle.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            dragging = true;
-            startY = e.clientY;
-            startHeight = list.offsetHeight;
-            handle.classList.add("dragging");
-            document.body.style.cursor = "row-resize";
-            document.body.style.userSelect = "none";
-        });
-
-        document.addEventListener("mousemove", function (e) {
-            if (!dragging) return;
-            var room = list.parentElement ? list.parentElement.clientHeight : 0;
-            var most = room > 0 ? Math.max(80, room - 120) : 2000;
-            setHeight(Math.max(60, Math.min(startHeight + (e.clientY - startY), most)));
-        });
-
-        document.addEventListener("mouseup", function () {
-            if (!dragging) return;
-            dragging = false;
-            handle.classList.remove("dragging");
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-            localStorage.setItem(PROJECT_WF_LIST_HEIGHT_KEY, list.offsetHeight);
-        });
+        window.ChatPanes.drag(handle, "row-resize",
+            function () { startHeight = list.offsetHeight; },
+            function (dx, dy) {
+                var room = list.parentElement ? list.parentElement.clientHeight : 0;
+                var most = room > 0 ? Math.max(80, room - 120) : 2000;
+                setHeight(Math.max(60, Math.min(startHeight + dy, most)));
+            },
+            function () { localStorage.setItem(PROJECT_WF_LIST_HEIGHT_KEY, list.offsetHeight); });
     }
 
     // ── Perspective: what the centre and right panes show (ProjectPerspective_260911_oo01) ──
@@ -2154,6 +2085,7 @@
     // (ProjectPerspective_260911_oo01). A Project in the Actor Tree and a project's name in the Graph both call this.
     function showProject(projectId) {
         switchPerspective("project", projectId);
+        window.ChatPanes.show("chat");
         refreshActors(); // re-render so the tab-active highlight moves immediately
     }
 
@@ -2162,6 +2094,7 @@
     // two cannot drift apart (ProjectPropertyChatLinks_261114_oo01).
     function showConversation(projectId, chatId) {
         window.chatUiSwitchChat(projectId, chatId);
+        window.ChatPanes.show("chat");
         // A conversation is shown in the chat perspective; leave the project one if in it
         // (ProjectPerspective_260911_oo01).
         switchPerspective("chat");
@@ -2295,6 +2228,7 @@
             name.addEventListener("click", function (e) {
                 e.stopPropagation(); // don't also trigger the fold/unfold toggle on the label
                 switchPerspective("timekeeper", tkMatch[1], tkMatch[2]);
+                window.ChatPanes.show("chat");
                 refreshActors(); // re-render so the tab-active highlight moves immediately
             });
         }
@@ -2308,6 +2242,7 @@
                 e.stopPropagation(); // don't also trigger the fold/unfold toggle on the label
                 switchPerspective("chat");
                 showRightTab(LOG_SEARCH_TAB);
+                window.ChatPanes.show("panel");
             });
         }
         // externalProxy.log holds ARTEX's (and any other external caller's) relayed calls. Each
@@ -2635,7 +2570,7 @@
             var y = 28 + li * 15;
             items.forEach(function (it, ci) {
                 var x = 4 + ci * COL;
-                var room = Math.max(4, Math.floor((COL - 24) / 6.2));
+                var room = Math.max(4, Math.floor((COL - 24) / 7.2));
                 var names = it.names.length > room ? it.names.substring(0, room - 1) + "…" : it.names;
                 var t = svgEl("text", { x: x, y: y, "class": "cg-legend-item", "data-emoji": it.emoji }, legend);
                 svgEl("tspan", { "class": "cg-roles" }, t).textContent = it.emoji;
@@ -2711,14 +2646,14 @@
             var idAttrs = { "class": "cg-id" };
             if (idX !== null) idAttrs.x = idX;
             svgEl("tspan", idAttrs, label).textContent = idText;
-            var room = Math.floor((W - 8 - (p.x + 10)) / 7.2) - idText.length - prefixLen;
+            // The tag stands on the row, after the id: above the row it ran into the superior's row.
+            var tag = r.node && r.node.liaison ? " liaison" : "";
+            if (tag) svgEl("tspan", { "class": "cg-tag" }, label).textContent = tag;
+            var room = Math.floor((W - 8 - (p.x + 10)) / 7.2) - idText.length - prefixLen - tag.length;
             var extra = r.external ? (r.remoteNode ? "" : " (not on this instance)") : ((r.node && r.node.name) ? " " + r.node.name : "");
             if (extra && room > 2) {
                 svgEl("tspan", { "class": "cg-name" }, label).textContent =
                     extra.length > room ? extra.substring(0, room - 1) + "…" : extra;
-            }
-            if (r.node && r.node.liaison) {
-                svgEl("text", { x: p.x + 10, y: p.y - 7, "class": "cg-tag" }, gEl).textContent = "liaison";
             }
             var tip = (r.external ? idText : r.project + "/" + idText) + (r.node && r.node.name ? " — " + r.node.name : "")
                 + (r.node && r.node.liaison ? " (liaison)" : "")
@@ -2802,6 +2737,11 @@
         });
         applyLeftView();
         if (leftView !== "tree") refreshLeftDock();
+        // Auto pauses while a narrow screen hides the list, and the graph is drawn to the width it is given.
+        document.addEventListener("chat-ui:list-shown", function () {
+            graphLastSig = null;
+            Promise.resolve(refreshLeftDock()).then(scrollActiveActorIntoView);
+        });
     }
 
     function initActors() {
@@ -2817,9 +2757,8 @@
             if (auto && auto.checked) {
                 if (!timer) {
                     timer = setInterval(function () {
-                        var dock = document.getElementById("left-dock");
                         // The Extensions view is read when it is shown and by Refresh, not every few seconds.
-                        if (dock && !dock.classList.contains("collapsed") && leftView !== "extensions") refreshLeftDock();
+                        if (window.ChatPanes.listVisible() && leftView !== "extensions") refreshLeftDock();
                     }, 3000);
                 }
             } else if (timer) {
@@ -2861,6 +2800,7 @@
         // Sessions belongs to the chat perspective; from the project one it would not be shown.
         switchPerspective("chat");
         showRightTab("logdb");
+        window.ChatPanes.show("panel");
         var el = document.getElementById("io-sessions");
         if (!el) return;
         fetch("api/sessions")

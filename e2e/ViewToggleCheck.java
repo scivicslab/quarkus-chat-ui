@@ -84,9 +84,9 @@ public class ViewToggleCheck {
         return String.valueOf(page.evaluate(ANSWER_KINDS));
     }
 
-    /** @return {@code all} or {@code person}: the button of the View control that is pressed */
+    /** @return {@code all} or {@code person}: the entry the View menu shows */
     static String viewMode(Page page) {
-        return "true".equals(page.getAttribute("#view-person-btn", "aria-pressed")) ? "person" : "all";
+        return page.inputValue("#view-select");
     }
 
     static int visible(Page page, String selector) {
@@ -143,23 +143,15 @@ public class ViewToggleCheck {
             check(page.querySelectorAll(OTHER_ANSWERS).size() == page.querySelectorAll("#chat-area .message.assistant.turn-other").size(),
                     "and each of those answers is marked as its turn's final answer (turn-answer)");
             check("View:".equals(page.textContent("#view-mode .view-mode-label").strip()), "the control is labelled 'View:'");
-            check("All messages".equals(page.textContent("#view-all-btn").strip())
-                            && "Person-facing only".equals(page.textContent("#view-person-btn").strip()),
-                    "the two buttons read 'All messages' and 'Person-facing only'");
-            check("true".equals(page.getAttribute("#view-all-btn", "aria-pressed"))
-                            && "false".equals(page.getAttribute("#view-person-btn", "aria-pressed")),
-                    "'All messages' is pressed and 'Person-facing only' is not");
-            check(visible(page, "#chat-area .message") == allBubbles, "with 'All messages' pressed every bubble is visible");
+            check(List.of("All messages", "Person-facing only").equals(page.locator("#view-select option").allTextContents()),
+                    "the menu offers 'All messages' and 'Person-facing only'");
+            check("all".equals(viewMode(page)), "'All messages' is chosen at first");
+            check(visible(page, "#chat-area .message") == allBubbles, "with 'All messages' chosen every bubble is visible");
             page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("/tmp/uitest/1-all.png")));
 
-            // Press "Person-facing only".
-            page.click("#view-person-btn");
-            check("person".equals(viewMode(page)), "the 'Person-facing only' button is now pressed");
-            check("true".equals(page.getAttribute("#view-person-btn", "aria-pressed"))
-                            && "false".equals(page.getAttribute("#view-all-btn", "aria-pressed")), "aria-pressed is true on it only");
-            // Clicking the pressed button again changes nothing.
-            page.click("#view-person-btn");
-            check("person".equals(viewMode(page)), "clicking the pressed button keeps the choice");
+            // Choose "Person-facing only".
+            page.selectOption("#view-select", "person");
+            check("person".equals(viewMode(page)), "the menu now shows 'Person-facing only'");
             check(page.querySelectorAll(HIDDEN).size() >= 2 && visible(page, HIDDEN) == 0,
                     "no input or step of another actor's turn is visible");
             int otherAnswers = page.querySelectorAll(OTHER_ANSWERS).size();
@@ -235,7 +227,7 @@ public class ViewToggleCheck {
             page.reload();
             page.waitForLoadState(LoadState.DOMCONTENTLOADED);
             page.waitForSelector("#chat-area .message.user", ATTACHED);
-            check("person".equals(viewMode(page)), "after reload 'Person-facing only' is still pressed");
+            check("person".equals(viewMode(page)), "after reload 'Person-facing only' is still chosen");
             check(page.querySelectorAll("#chat-area .message.user.turn-person").size() == 2
                             && page.querySelectorAll("#chat-area .message.user.turn-other").size() == otherUsersBeforeReload,
                     "restored history marks the turns the same way");
@@ -253,16 +245,16 @@ public class ViewToggleCheck {
             // Another chat has its own choice.
             page.evaluate("window.chatUiSwitchChat('project1','03')");
             page.waitForSelector("#chat-area .message.user", ATTACHED);
-            check("all".equals(viewMode(page)), "chat-03 has its own choice: 'All messages' is pressed");
+            check("all".equals(viewMode(page)), "chat-03 has its own choice: 'All messages' is chosen");
             check(visible(page, "#chat-area .message.turn-other") >= 2, "chat-03 shows its job turn");
             page.evaluate("window.chatUiSwitchChat('project1','02')");
             page.waitForSelector("#chat-area .message.user", ATTACHED);
-            check("person".equals(viewMode(page)), "back on chat-02 'Person-facing only' is pressed");
+            check("person".equals(viewMode(page)), "back on chat-02 'Person-facing only' is chosen");
             check(visible(page, HIDDEN) == 0, "and its other turns' inputs are hidden");
 
             // Back to All.
-            page.click("#view-all-btn");
-            check("all".equals(viewMode(page)), "'All messages' pressed again");
+            page.selectOption("#view-select", "all");
+            check("all".equals(viewMode(page)), "'All messages' chosen again");
             check(visible(page, "#chat-area .message") == page.querySelectorAll("#chat-area .message").size(), "everything is visible again");
             check(kind(page, "asker") >= 1 && kind(page, "askerShown") == kind(page, "asker"),
                     "with the filter off, the final answers of the job's requests are visible again: " + kinds(page));
@@ -278,8 +270,8 @@ public class ViewToggleCheck {
             check(kind(page, "asker") >= 2 && kind(page, "askerShown") == kind(page, "asker")
                             && kind(page, "askerFooterShown") == kind(page, "asker"),
                     "chat-03 with the filter off: the answers to the job's and chat-02's requests are visible, with their Request footer");
-            page.click("#view-person-btn");
-            check("person".equals(viewMode(page)), "chat-03 now has 'Person-facing only' pressed");
+            page.selectOption("#view-select", "person");
+            check("person".equals(viewMode(page)), "chat-03 now has 'Person-facing only' chosen");
             check(kind(page, "asker") >= 2 && kind(page, "askerShown") == 0 && kind(page, "askerFooterShown") == 0,
                     "the answers to the requests are hidden from history, their Request footer with them: " + kinds(page));
             int askerBefore = kind(page, "asker");
@@ -324,8 +316,8 @@ public class ViewToggleCheck {
             check(kind(page, "kept") >= 1 && kind(page, "keptShown") == kind(page, "kept"),
                     "after reload, the other answers (the API turn) are visible");
 
-            page.click("#view-all-btn");
-            check("all".equals(viewMode(page)), "chat-03 'All messages' pressed again");
+            page.selectOption("#view-select", "all");
+            check("all".equals(viewMode(page)), "chat-03 'All messages' chosen again");
             check(visible(page, "#chat-area .message") == page.querySelectorAll("#chat-area .message").size()
                             && kind(page, "askerFooterShown") == kind(page, "asker"),
                     "with the filter off everything on chat-03 is visible again, the answers to requests and their footers too");

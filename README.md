@@ -34,14 +34,14 @@ rm -rf target */target
 mvn install
 ```
 
-This produces `app/target/quarkus-chat-ui-3.0.0-SNAPSHOT.jar`, the plugin jars under
-`plugin-*/target/`, and `ssh-connector/target/ssh-connector-3.0.0-SNAPSHOT.jar`.
+This produces `app/target/quarkus-chat-ui-4.0.0-SNAPSHOT.jar`, the plugin jars under
+`plugin-*/target/`, and `ssh-connector/target/ssh-connector-4.0.0-SNAPSHOT.jar`.
 
 ## Run
 
 ```
 java -Dchat-ui.servers=http://localhost:8000 -Dchat-ui.default-model=<model> \
-     -jar app/target/quarkus-chat-ui-3.0.0-SNAPSHOT.jar
+     -jar app/target/quarkus-chat-ui-4.0.0-SNAPSHOT.jar
 ```
 
 Then open `http://localhost:28030/`. `chat-ui.servers` lists the OpenAI-compatible servers, and
@@ -55,7 +55,7 @@ A screen of the right pane can live in a jar of its own. `chat-ui.panels` lists 
 `<name>=<path of the jar>`, separated by commas:
 
 ```
--Dchat-ui.panels=log-search=panel-log-search/target/quarkus-chat-ui-panel-log-search-3.0.0-SNAPSHOT.jar
+-Dchat-ui.panels=log-search=panel-log-search/target/quarkus-chat-ui-panel-log-search-4.0.0-SNAPSHOT.jar
 ```
 
 Each is an entry of the right pane's menu. After the jar was built again, its **Reload** button (or
