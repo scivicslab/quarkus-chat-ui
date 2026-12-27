@@ -782,7 +782,7 @@
 
     var THEME_KEY = "chat-ui-theme";
 
-    var THEMES = ["mist", "dusk", "black", "zenburn", "dracula", "forest", "wine", "light-clean", "light-warm"];
+    var THEMES = ["mist", "dusk", "black", "zenburn", "dracula", "chalkboard", "wine", "light-clean", "light-warm"];
 
     // Themes of versions before 3.1, which a browser may still have saved. The dark ones become Dusk. All the others
     // that are no longer offered become Mist, "dark-catppuccin" too: it had no colours of its own and showed the light ones.
@@ -797,6 +797,7 @@
             if (bar) bar.content = getComputedStyle(document.documentElement).getPropertyValue("--bg-secondary").trim();
         }
         var saved = localStorage.getItem(THEME_KEY);
+        if (saved === "forest") saved = "chalkboard"; // the name Chalkboard had at first
         var theme = THEMES.indexOf(saved) >= 0 ? saved : OLD_DARK_THEMES.indexOf(saved) >= 0 ? "dusk" : "mist";
         apply(theme);
         themeSelect.value = theme;
