@@ -92,7 +92,16 @@ public class IoLogView {
      * {@code answer-meta} entry and are {@code null} for a turn recorded before that entry
      * existed.</p>
      */
-    public record Turn(String question, String answer, String error, Long at, String model, Long durationMs) {
+    public record Turn(String question, String answer, String error, Long at, String model, Long durationMs,
+                       String turnId, String requestId) {
+        public Turn(String question, String answer, String error, Long at, String model, Long durationMs) {
+            this(question, answer, error, at, model, durationMs, null, null);
+        }
+
+        Turn withIds(String turnId, String requestId) {
+            return new Turn(question, answer, error, at, model, durationMs, turnId, requestId);
+        }
+
         public Turn(String question, String answer, String error) { this(question, answer, error, null, null, null); }
         public Turn(String question, String answer) { this(question, answer, null); }
     }
@@ -336,7 +345,7 @@ public class IoLogView {
         java.util.TreeSet<Integer> turns = rows().turnNumbers(sessionId, CONVERSATION_OR_QUESTION_LABEL);
         List<Integer> last = new java.util.ArrayList<>(turns);
         if (last.size() > maxTurns) last = last.subList(last.size() - maxTurns, last.size());
-        return conversationOf(rows().ofKinds(sessionId, last, "conversation", "question", "answer-meta"), maxTurns);
+        return conversationOf(rows().ofKinds(sessionId, last, "conversation", "question", "answer-meta", "ids"), maxTurns);
     }
 
     /**
@@ -657,6 +666,14 @@ public class IoLogView {
             Long at = e.getTimestamp() == null ? null
                     : e.getTimestamp().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
             byTurn.put(turn, new Turn(question, null, null, at, null, null));
+        }
+        // The id each turn was given, so that a restored bubble is the same one it was (PinnedBubbles_261227_oo01).
+        for (LogEntry e : raw) {
+            if (e.getLabel() == null) continue;
+            java.util.regex.Matcher m = IDS_LABEL.matcher(e.getLabel());
+            if (!m.matches() || e.getMessage() == null) continue;
+            String[] ids = parseIds(e.getMessage());
+            byTurn.computeIfPresent(Integer.parseInt(m.group(1)), (n, t) -> t.withIds(ids[0], ids[1]));
         }
         List<Turn> turns = new java.util.ArrayList<>(byTurn.values());
         return turns.size() <= maxTurns ? turns : turns.subList(turns.size() - maxTurns, turns.size());
