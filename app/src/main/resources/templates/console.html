@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="mist">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#b9bfca">
     <title>quarkus-chat-ui {buildVersion}</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <!-- Hallmark redesign (modern-minimal · Cobalt): Space Grotesk display, Inter body, JetBrains Mono code. -->
@@ -24,10 +25,9 @@
     <div id="login-screen" style="display:none">
         <form id="login-form" style="text-align:center;">
             <h2 id="login-title" style="margin-bottom:16px;">Quarkus Chat UI</h2>
-            <input id="login-user" type="text" placeholder="Username" autocomplete="username"
-                   style="padding:8px 12px;font-size:16px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#eee;width:220px;">
+            <input id="login-user" type="text" placeholder="Username" autocomplete="username" aria-label="Username">
             <br><br>
-            <button type="submit" style="padding:8px 24px;font-size:16px;border-radius:4px;cursor:pointer;">Login</button>
+            <button type="submit">Login</button>
         </form>
     </div>
 
@@ -42,21 +42,15 @@
     <!-- Global header bar (chat-ui3-style): app-wide controls span the full width above the panes.
          Settings of one chat live in that chat's header below. -->
     <div id="app-header">
-        <button id="dock-toggle" title="Toggle the actor panel">&#9776;</button>
+        <button id="dock-toggle" type="button" title="Show or hide the actor panel" aria-label="Show or hide the actor panel" aria-controls="left-dock">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
+        </button>
         <h1 id="app-title">quarkus-chat-ui <span id="app-version" title="The version this chat-ui was built as, and the git commit it was built from">{buildVersion}</span></h1>
         <div id="status-bar">
-            <label id="theme-label">Theme:
+            <label id="theme-label"><span>Theme:</span>
                 <select id="theme-select">
-                    <option value="dark-catppuccin">Dark Catppuccin</option>
-                    <option value="dark-nord">Dark Nord</option>
-                    <option value="dark-blue">Dark Blue</option>
-                    <option value="dark-green">Dark Green</option>
-                    <option value="dark-red">Dark Red</option>
-                    <option value="light-clean">Light Clean</option>
-                    <option value="light-warm">Light Warm</option>
-                    <option value="light-blue">Light Blue</option>
-                    <option value="light-green">Light Green</option>
-                    <option value="light-red">Light Red</option>
+                    <option value="mist">Mist</option>
+                    <option value="dusk">Dusk</option>
                 </select>
             </label>
             <span id="session-label"></span>
@@ -66,7 +60,7 @@
         </div>
     </div>
 
-    <div id="app-body">
+    <div id="app-body" data-pane="chat">
         <!-- (2) Collapsible left dock: the actor tree (html-saurus-style). -->
         <aside id="left-dock">
             <!-- Row 1: what the dock shows (the menu names the view, so there is no title), then the controls.
@@ -79,8 +73,8 @@
                     <option value="graph" title="Every project's conversations: superior to subordinate, and the roles set with set_collaborator">Graph</option>
                     <option value="extensions" title="The skill catalog, and the working directory of the project of the conversation shown">Extensions</option>
                 </select>
-                <button id="new-project-btn" type="button" title="Create a new project">+</button>
-                <button id="actors-refresh" type="button" title="Refresh">&#x21bb;</button>
+                <button id="new-project-btn" type="button" title="Create a new project" aria-label="Create a new project">+</button>
+                <button id="actors-refresh" type="button" title="Refresh" aria-label="Refresh">&#x21bb;</button>
                 <label class="tab-auto"><input type="checkbox" id="actors-auto" checked> Auto</label>
             </div>
             <!-- Row 2: how much the view shows, small and muted. -->
@@ -100,6 +94,8 @@
                 </div>
             </div>
         </aside>
+        <!-- Behind the list when a tablet lays it over the other panes; pressing it closes the list (panes.js). -->
+        <div id="dock-curtain"></div>
         <div id="left-dock-resize-handle" title="Drag to resize the actor panel"></div>
 
         <!-- (3) Main pane: (3-1) centre sub-pane | (3-2) right sub-pane (tabs).
@@ -128,7 +124,7 @@
                         <span id="chat-identity-window"></span>
                         <button id="chat-identity-settings" type="button" title="Open Settings in the right pane: provider, model, temperature and effort of this conversation.">Settings</button>
                     </div>
-                    <div class="left-pane-actions" style="display:flex;align-items:center;gap:8px">
+                    <div class="left-pane-actions">
                         <button id="save-chat-btn" title="Save conversation as Markdown">Save Chat</button>
                         <button id="clear-chat-btn" title="Clear chat display (session continues)">Clear</button>
                         <span id="view-mode" class="view-mode-group" role="group" aria-label="View">
@@ -151,18 +147,18 @@
                     <div id="input-area" style="position:relative">
                         <div id="skill-suggest" style="display:none"></div>
                         <div id="image-attachments" style="display:none"></div>
-                        <textarea id="prompt-input" placeholder="Type a message… (Shift+Enter to send, Ctrl+Shift+Enter to send with thinking, Tab to suggest, /btw question for side questions, paste or drop an image to attach it)" rows="5"></textarea>
+                        <textarea id="prompt-input" aria-label="Message" placeholder="Type a message… (Shift+Enter to send, Ctrl+Shift+Enter to send with thinking, Tab to suggest, /btw question for side questions, paste or drop an image to attach it)" rows="5"></textarea>
                         <input type="file" id="image-file-input" accept="image/*" multiple style="display:none">
                         <div id="input-toolbar">
                             <div id="input-toolbar-left">
-                                <button id="attach-btn" class="icon-btn" title="Attach image">📎</button>
-                                <button id="queue-btn" class="icon-btn" title="Add to queue">⏱</button>
+                                <button id="attach-btn" class="icon-btn" title="Attach image" aria-label="Attach image">📎</button>
+                                <button id="queue-btn" class="icon-btn" title="Add to queue" aria-label="Add to queue">⏱</button>
                                 <span id="activity-label"></span>
                             </div>
                             <div id="send-cancel-slot">
                                 <button id="cancel-btn" title="Cancel" disabled>Cancel</button>
                                 <!-- A button cannot hold a control, so the checkbox sits over the button's right end inside one box. -->
-                                <span id="send-group"><button id="send-btn" title="Send (Shift+Enter). With the box ticked the message is sent with thinking on, otherwise the model is asked not to think. Ctrl+Shift+Enter sends this one message with thinking on whatever the box says (local LLM only; Claude Code and Codex think as their effort says).">Send</button><input id="send-think-check" type="checkbox"></span>
+                                <span id="send-group"><button id="send-btn" title="Send (Shift+Enter). With the box ticked the message is sent with thinking on, otherwise the model is asked not to think. Ctrl+Shift+Enter sends this one message with thinking on whatever the box says (local LLM only; Claude Code and Codex think as their effort says).">Send</button><input id="send-think-check" type="checkbox" aria-label="Send with thinking"></span>
                             </div>
                         </div>
                     </div>
@@ -177,7 +173,7 @@
              steps; this is the pane they go into. -->
         <div id="project-panel">
             <header>
-                <div class="left-pane-actions" style="display:flex;align-items:center;gap:8px">
+                <div class="left-pane-actions">
                     <span id="project-panel-title" class="project-panel-title">Project</span>
                 </div>
             </header>
@@ -223,7 +219,7 @@
              (TimekeeperViewInTheActorTree_261115_oo01). -->
         <div id="timekeeper-panel">
             <header>
-                <div class="left-pane-actions" style="display:flex;align-items:center;gap:8px">
+                <div class="left-pane-actions">
                     <span id="timekeeper-panel-title" class="project-panel-title">Timekeeper</span>
                     <button id="timekeeper-refresh" type="button">Refresh</button>
                     <span id="timekeeper-status"></span>
@@ -231,7 +227,7 @@
             </header>
             <main id="timekeeper-body">
                 <section class="tk-section">
-                    <h3>Limits</h3>
+                    <h2>Limits</h2>
                     <dl class="tk-limits">
                         <dt>urgentWaitMinutes</dt><dd id="tk-urgent-wait"></dd>
                         <dt>childReplyWarnMinutes</dt><dd id="tk-warn"></dd>
@@ -239,15 +235,15 @@
                     </dl>
                 </section>
                 <section class="tk-section">
-                    <h3>Urgent item at the front of the queue</h3>
+                    <h2>Urgent item at the front of the queue</h2>
                     <div id="tk-urgent"></div>
                 </section>
                 <section class="tk-section">
-                    <h3>Requests sent, no reply yet</h3>
+                    <h2>Requests sent, no reply yet</h2>
                     <div id="tk-sent"></div>
                 </section>
                 <section class="tk-section">
-                    <h3>Promised reports</h3>
+                    <h2>Promised reports</h2>
                     <div id="tk-promised"></div>
                 </section>
             </main>
@@ -301,7 +297,7 @@
                                 <!-- Populated dynamically from /api/models -->
                             </select>
                             <span id="model-window" title="The context window this model runs with: 1M or 200K for Claude, the server's own length for others, ? when the provider does not report one."></span>
-                            <button id="refresh-models-btn" title="Refresh model list">&#x21bb;</button>
+                            <button id="refresh-models-btn" title="Refresh model list" aria-label="Refresh model list">&#x21bb;</button>
                         </label>
                         <label id="temperature-label" title="What this conversation asks the server to sample at. Empty asks for nothing and leaves the server on its own default (ConversationTemperature_260914_oo01).">Temp:
                             <input id="temperature-input" type="number" min="0" max="2" step="0.1" placeholder="server">
@@ -433,19 +429,19 @@
                     </div>
                     <div id="tokens-body">
                         <div class="tk-section">
-                            <h3>What fills the window (unit: tokens; 'estimated' rows are characters / 3.5)</h3>
+                            <h2>What fills the window (unit: tokens; 'estimated' rows are characters / 3.5)</h2>
                             <div id="tokens-breakdown"></div>
                         </div>
                         <div class="tk-section">
-                            <h3>Special topics</h3>
+                            <h2>Special topics</h2>
                             <div id="tokens-topics"></div>
                         </div>
                         <div class="tk-section">
-                            <h3>Parts of the head block</h3>
+                            <h2>Parts of the head block</h2>
                             <div id="tokens-parts"></div>
                         </div>
                         <div class="tk-section">
-                            <h3>First request of each turn</h3>
+                            <h2>First request of each turn</h2>
                             <div id="tokens-turns"></div>
                         </div>
                     </div>
@@ -614,11 +610,21 @@
     </div>
     </div>
 
+    <!-- A phone shows one pane at a time; these choose which (panes.js, console.css). -->
+    <nav id="pane-tabs" aria-label="Panes">
+        <button type="button" data-pane="list" aria-pressed="false">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/></svg>List</button>
+        <button type="button" data-pane="chat" aria-pressed="true">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4h14v10H9l-4 3v-3H3z"/></svg>Chat</button>
+        <button type="button" data-pane="panel" aria-pressed="false">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4h14v12H3zM11 4v12"/></svg>Panel</button>
+    </nav>
+
     <!-- BTW Overlay (side question while LLM is processing) -->
     <div id="btw-overlay" style="display:none">
         <div id="btw-header">
             <span class="btw-label">BTW</span>
-            <button id="btw-close" title="Close (Escape)">&#x00D7;</button>
+            <button id="btw-close" title="Close (Escape)" aria-label="Close">&#x00D7;</button>
         </div>
         <div id="btw-question"></div>
         <div id="btw-response"></div>
@@ -630,7 +636,7 @@
             <p>Claude CLI was not found on this system. Please enter your Anthropic API key to continue.</p>
             <input type="password" id="api-key-input" placeholder="sk-ant-…" autocomplete="off">
             <button id="auth-submit-btn">Submit</button>
-            <p id="auth-error" style="color:var(--error-text,#f44);display:none"></p>
+            <p id="auth-error" style="display:none"></p>
         </div>
     </div>
     <!-- Extensions content dialog -->
@@ -638,11 +644,12 @@
         <div id="ext-dialog">
             <div id="ext-dialog-header">
                 <span id="ext-dialog-title"></span>
-                <button id="ext-dialog-close" title="Close">&#x00D7;</button>
+                <button id="ext-dialog-close" title="Close" aria-label="Close">&#x00D7;</button>
             </div>
             <div id="ext-dialog-body"></div>
         </div>
     </div>
+    <script src="panes.js?v={assetVersion}"></script>
     <script src="pins.js?v={assetVersion}"></script>
     <script src="app.js?v={assetVersion}"></script>
     <script src="console.js?v={assetVersion}"></script>
