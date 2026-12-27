@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Searches the I/O log database, by conversation and by message ({@code ReloadablePanels_261227_oo01}).
@@ -406,12 +407,13 @@ final class LogSearch {
 
     /** @return the text around the first of the words that occurs, on one line */
     static String snippet(String message, List<String> words) {
-        String flat = flat(message);
-        String lower = flat.toLowerCase(Locale.ROOT);
-        int at = words.stream().mapToInt(lower::indexOf).filter(i -> i >= 0).min().orElse(0);
+        // A text can be millions of characters, so it is read no further than the word, and only what is shown is copied.
+        Matcher first = Pattern.compile(words.stream().map(Pattern::quote).collect(Collectors.joining("|")),
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(message);
+        int at = first.find() ? first.start() : 0;
         int from = Math.max(0, at - SNIPPET_MARGIN);
-        int to = Math.min(flat.length(), at + SNIPPET_MARGIN);
-        return (from > 0 ? "…" : "") + flat.substring(from, to) + (to < flat.length() ? "…" : "");
+        int to = Math.min(message.length(), at + SNIPPET_MARGIN);
+        return (from > 0 ? "…" : "") + flat(message.substring(from, to)) + (to < message.length() ? "…" : "");
     }
 
     private static String flat(String text) {

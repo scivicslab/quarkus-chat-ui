@@ -276,6 +276,21 @@ class LogSearchPanelTest {
     }
 
     @Test
+    void theSnippetIsTheTextAroundTheWordOnOneLine() throws Exception {
+        IoLogStore lengthy = storeAt("long");
+        try {
+            long session = lengthy.ensureSession("project1/chat-01");
+            lengthy.record(session, "agent", "turn1/question", "before\n".repeat(500) + "the Blue\n\n Heron" + "\nafter".repeat(500));
+            String snippet = hitsIn(lengthy, "heron").getJSONObject(0).getString("snippet");
+            assertTrue(snippet.contains("before the Blue Heron after"), snippet);
+            assertTrue(snippet.startsWith("…") && snippet.endsWith("…"), snippet);
+            assertTrue(snippet.length() <= 282, snippet);
+        } finally {
+            lengthy.close();
+        }
+    }
+
+    @Test
     void aMessageOutsideAnyTurnIsFoundToo() {
         JSONObject hit = ask(Map.of("view", "messages", "q", "names no turn")).getJSONArray("hits").getJSONObject(0);
         assertEquals(-1, hit.getInt("turn"));
