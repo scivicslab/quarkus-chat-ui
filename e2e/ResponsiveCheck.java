@@ -43,7 +43,7 @@ public class ResponsiveCheck {
             new Size("pc", 1440, 900, false),
             new Size("small-landscape", 667, 375, true));
 
-    static final List<String> THEMES = List.of("mist", "dusk", "black", "zenburn", "forest", "wine", "light-clean", "light-warm");
+    static final List<String> THEMES = List.of("mist", "dusk", "black", "zenburn", "dracula", "forest", "wine", "light-clean", "light-warm");
     static final List<String> OLD_DARK = List.of("dark-nord", "dark-blue", "dark-green", "dark-red");
     static final List<String> OLD_OTHER = List.of("dark-catppuccin", "light-blue", "light-green", "light-red", "no-such-theme");
 
@@ -478,7 +478,7 @@ public class ResponsiveCheck {
             try (BrowserContext ctx = context(browser, pc)) {
                 Page page = open(ctx, new ArrayList<>());
                 Object names = page.evaluate("() => Array.from(document.querySelectorAll('#theme-select option')).map(o => o.textContent)");
-                check(List.of("Mist", "Dusk", "Black", "Zenburn", "Forest", "Wine", "Light Clean", "Light Warm").equals(names), "the menu offers the eight themes: " + names);
+                check(List.of("Mist", "Dusk", "Black", "Zenburn", "Dracula", "Forest", "Wine", "Light Clean", "Light Warm").equals(names), "the menu offers the nine themes: " + names);
                 check("mist".equals(theme(page)), "the first visit is in Mist: " + theme(page));
                 for (String old : OLD_DARK) saved(page, old, "dusk");
                 for (String old : OLD_OTHER) saved(page, old, "mist");
