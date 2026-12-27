@@ -262,6 +262,7 @@
                      (ProjectPerspective_260911_oo01). The value names the section to show (tab-<value>). -->
                 <select id="right-tab-select" aria-label="Right pane">
                     <option value="settings" data-perspective="chat">Settings</option>
+                    <option value="pinned" data-perspective="chat">Pinned</option>
                     <option value="logdb" data-perspective="chat" data-default selected>Sessions</option>
                     <option value="syslog" data-perspective="chat">System Log</option>
                     <option value="agentloop" data-perspective="chat">Agent Loop</option>
@@ -420,6 +421,11 @@
                     </div>
                     <div id="narrate-list"></div>
                 </section>
+                <section id="tab-pinned" class="rtab-content" data-perspective="chat">
+                    <div id="pinned-status" class="pinned-status"></div>
+                    <div id="pinned-list" class="pinned-list"></div>
+                </section>
+
                 <section id="tab-tokens" class="rtab-content" data-perspective="chat">
                     <div class="tab-toolbar">
                         <button id="tokens-refresh" type="button">Refresh</button>
@@ -637,6 +643,7 @@
             <div id="ext-dialog-body"></div>
         </div>
     </div>
+    <script src="pins.js?v={assetVersion}"></script>
     <script src="app.js?v={assetVersion}"></script>
     <script src="console.js?v={assetVersion}"></script>
 </body>

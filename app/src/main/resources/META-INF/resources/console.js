@@ -26,6 +26,7 @@
     // (the section tab-<value>). Shown in the line under the menu (#right-tab-desc) and as each
     // entry's tooltip.
     var RIGHT_TAB_DESCRIPTIONS = {
+        pinned: "To compare an important question or answer with the ongoing conversation, tick Pin on its bubble and read it here.",
         logdb: "To see exactly what this conversation sent to its model and what came back, open a recorded session and follow its turns step by step.",
         syslog: "When a turn of this conversation went wrong, read its log here; set Level to WARN or ERROR to find the failure.",
         agentloop: "This conversation runs each of its turns by the agent loop shown here; choose another one to change how it works.",
@@ -84,6 +85,8 @@
         if (tab === "methodsearch") msOnShow();
         if (tab === "convworkflow") cwfOnShow();
     }
+
+    window.chatUiShowRightTab = showRightTab;   // pins.js shows its section when a bubble is pinned
 
     // The entries are listed by their label, alphabetically and without regard to case, whatever order the markup
     // has them in: a new entry added anywhere lands in its place. A perspective opens on its data-default entry,
