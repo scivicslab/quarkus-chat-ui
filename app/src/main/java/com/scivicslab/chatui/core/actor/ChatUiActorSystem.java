@@ -3,6 +3,7 @@ package com.scivicslab.chatui.core.actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scivicslab.chatui.agent.FileAccessScope;
 import com.scivicslab.chatui.agent.ToolSet;
+import com.scivicslab.chatui.core.options.StartupOptions;
 import com.scivicslab.chatui.core.iolog.IoLogHistory;
 import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.plugin.OpenAiCompatProviderFactory;
@@ -73,14 +74,14 @@ public class ChatUiActorSystem implements ConversationControls {
 
     private static final Logger LOG = Logger.getLogger(ChatUiActorSystem.class.getName());
 
-    // Field initializers (not just @ConfigProperty defaultValue) so plain `new ChatUiActorSystem()`
+    // Field initializers, from the same list the configuration takes its defaults from, so plain `new ChatUiActorSystem()`
     // in a pure unit test — no CDI container, per this project's testing policy — still has usable
     // values; CDI overwrites these when the bean is actually managed.
     @ConfigProperty(name = "chat-ui.servers")
-    List<String> servers = List.of("http://localhost:8000");
+    List<String> servers = List.of(StartupOptions.defaultOf("chat-ui.servers"));
 
-    @ConfigProperty(name = "chat-ui.default-model", defaultValue = "default")
-    String defaultModel = "default";
+    @ConfigProperty(name = "chat-ui.default-model")
+    String defaultModel = StartupOptions.defaultOf("chat-ui.default-model");
 
     // Optional, not a defaultValue: an unset property and an empty one must both mean "use the
     // built-in default" (see the Quarkus empty-string trap). Adding a root here grants whoever can
@@ -105,15 +106,15 @@ public class ChatUiActorSystem implements ConversationControls {
     // conservative 2.0 chars/token, half of that is a turn's share, and a turn holds at most its
     // own step limit's worth of raw observations because finished turns are collapsed to their
     // question and answer.
-    @ConfigProperty(name = "chat-ui.max-observation-chars", defaultValue = "20000")
-    int maxObservationChars = 20000;
+    @ConfigProperty(name = "chat-ui.max-observation-chars")
+    int maxObservationChars = Integer.parseInt(StartupOptions.defaultOf("chat-ui.max-observation-chars"));
 
     /** Registry name of the actor that answers what may be called here. */
     static final String ACTION_CATALOG = "actionCatalog";
 
     /** This application's own HTTP port, part of the per-instance files a provider keeps. */
-    @ConfigProperty(name = "quarkus.http.port", defaultValue = "8080")
-    int httpPort = 8080;
+    @ConfigProperty(name = "quarkus.http.port")
+    int httpPort = Integer.parseInt(StartupOptions.defaultOf(StartupOptions.HTTP_PORT));
 
     /**
      * Plugin jars to load at start-up ({@code ProviderAndToolPlugins_260912_oo01}), comma-separated
@@ -159,7 +160,7 @@ public class ChatUiActorSystem implements ConversationControls {
     com.scivicslab.chatui.suggestprompt.SuggestRepository suggestRepository;
 
     /** How often a conversation's work frame is brought up to date, in minutes; 0 or less means no prompting. */
-    static final long DEFAULT_SUGGEST_UPDATE_MINUTES = 10;
+    public static final long DEFAULT_SUGGEST_UPDATE_MINUTES = 10;
 
     /**
      * How many recorded turns a restarted conversation gets back. The pane's own limit
@@ -417,7 +418,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // openai-compat kind, then whatever the jars named in chat-ui.plugins add. Built here, once,
         // and never changed afterwards. A missing jar stops start-up rather than yield an instance
         // that silently lacks what it was asked for.
-        pluginRegistry = new PluginRegistry();
+        pluginRegistry = new PluginRegistry(ChatUiActorSystem::configValue);
         pluginRegistry.register(new OpenAiCompatProviderFactory(servers, defaultModel));
         pluginRegistry.loadJars(pluginJars.orElse(List.of()).stream()
                 .map(String::trim).filter(p -> !p.isEmpty()).map(Path::of).toList());
@@ -597,7 +598,7 @@ public class ChatUiActorSystem implements ConversationControls {
             int actorPort = configValue("chat-ui.actor-port").map(String::strip).filter(v -> !v.isEmpty())
                     .map(Integer::parseInt)
                     .orElseGet(() -> com.scivicslab.pojoactor.distributed.DistributedIIActorSystem.publicationPortFor(httpPort));
-            String dbPath = configValue("chat-ui.iolog.db-path").orElse("chat-ui-iolog");
+            String dbPath = configValue("chat-ui.iolog.db-path").orElse(StartupOptions.defaultOf("chat-ui.iolog.db-path"));
             String workspaceUrl = configValue("chat-ui.workspace-url").orElse("");
             remoteNodes = com.scivicslab.chatui.core.remote.RemoteNodes.start(actorSystem, peers, workspaceUrl, name, actorPort,
                     java.nio.file.Path.of(dbPath + "-" + httpPort + "-remote-message-ids.txt"));
@@ -633,7 +634,8 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     /** @return a timekeeper limit in minutes from its configuration key, or the default */
-    private static long minutesSetting(String key, long fallback) {
+    private static long minutesSetting(String key) {
+        long fallback = Long.parseLong(StartupOptions.defaultOf(key));
         try {
             return configValue(key).map(String::trim).filter(v -> !v.isEmpty()).map(Long::parseLong).orElse(fallback);
         } catch (NumberFormatException e) {
@@ -1969,10 +1971,8 @@ public class ChatUiActorSystem implements ConversationControls {
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).
         ActorRef<Timekeeper> timekeeperRef = conversationSquadRef.createChild(conversationSquadRef.getName() + ".timekeeper",
                 new Timekeeper(qualifiedName, chatSessionIIAR, promptQueueRef, event -> sseRef.tell(c -> c.emit(event)),
-                        TimeUnit.MINUTES.toMillis(minutesSetting("chat-ui.timekeeper.urgent-wait-minutes",
-                                Timekeeper.DEFAULT_URGENT_WAIT_MINUTES)),
-                        TimeUnit.MINUTES.toMillis(minutesSetting("chat-ui.timekeeper.child-reply-warn-minutes",
-                                Timekeeper.DEFAULT_CHILD_REPLY_WARN_MINUTES)),
+                        TimeUnit.MINUTES.toMillis(minutesSetting("chat-ui.timekeeper.urgent-wait-minutes")),
+                        TimeUnit.MINUTES.toMillis(minutesSetting("chat-ui.timekeeper.child-reply-warn-minutes")),
                         target -> {
                             // What the notice says about the conversation the request went to, read without
                             // waiting for its turn. A conversation of another instance is asked over the remote path.
@@ -2057,7 +2057,7 @@ public class ChatUiActorSystem implements ConversationControls {
                 () -> suggestUpdateStopped(projectId, chatId));
         ActorRef<com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper> keeperRef = squadRef.createChild(keeperName, keeper);
         keeperRef.tell(k -> k.bind(keeperRef::tell));
-        long minutes = minutesSetting("chat-ui.suggest-prompt.update-interval-minutes", DEFAULT_SUGGEST_UPDATE_MINUTES);
+        long minutes = minutesSetting("chat-ui.suggest-prompt.update-interval-minutes");
         ActorRef<Timekeeper> clock = actorSystem.getActor(qualifiedName + ".timekeeper");
         if (clock != null && minutes > 0) {
             long armedAt = System.currentTimeMillis();
@@ -3299,7 +3299,7 @@ public class ChatUiActorSystem implements ConversationControls {
                 key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
-    /** One configuration value, for a plugin's own keys; empty outside a CDI-managed process. */
+    /** One configuration value, for a plugin's own keys; empty when it is unset or blank. */
     private static Optional<String> configValue(String key) {
         try {
             return org.eclipse.microprofile.config.ConfigProvider.getConfig().getOptionalValue(key, String.class);

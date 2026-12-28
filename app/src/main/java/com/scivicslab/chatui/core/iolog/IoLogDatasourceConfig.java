@@ -1,5 +1,7 @@
 package com.scivicslab.chatui.core.iolog;
 
+import com.scivicslab.chatui.core.options.StartupOptions;
+
 import io.smallrye.config.ConfigSourceInterceptor;
 import io.smallrye.config.ConfigSourceInterceptorContext;
 import io.smallrye.config.ConfigValue;
@@ -22,11 +24,6 @@ public class IoLogDatasourceConfig implements ConfigSourceInterceptor {
     private static final String IOLOG_COMPRESS = "chat-ui.iolog.compress";
     private static final String HTTP_PORT = "quarkus.http.port";
 
-    // The defaults IoLogStore declares for the same properties.
-    private static final String DEFAULT_IOLOG_DB_PATH = "chat-ui-iolog";
-    private static final int DEFAULT_PORT = 8080;
-    private static final boolean DEFAULT_COMPRESS = true;
-
     @Override
     public ConfigValue getValue(ConfigSourceInterceptorContext context, String name) {
         ConfigValue value = context.proceed(name);
@@ -34,9 +31,7 @@ public class IoLogDatasourceConfig implements ConfigSourceInterceptor {
         String path = valueOf(context, IOLOG_DB_PATH);
         String port = valueOf(context, HTTP_PORT);
         String compress = valueOf(context, IOLOG_COMPRESS);
-        String url = IoLogDbUrl.forPort(path == null ? DEFAULT_IOLOG_DB_PATH : path,
-                port == null ? DEFAULT_PORT : Integer.parseInt(port),
-                compress == null ? DEFAULT_COMPRESS : Boolean.parseBoolean(compress));
+        String url = IoLogDbUrl.forPort(path, Integer.parseInt(port), Boolean.parseBoolean(compress));
         return ConfigValue.builder().withName(name).withValue(url).build();
     }
 
@@ -48,10 +43,10 @@ public class IoLogDatasourceConfig implements ConfigSourceInterceptor {
         return names.iterator();
     }
 
-    /** @return the stripped value, or {@code null} when it is not set or blank */
+    /** @return the stripped value, or the option's default when it is not set or blank */
     private static String valueOf(ConfigSourceInterceptorContext context, String key) {
         ConfigValue v = context.proceed(key);
-        return v == null || v.getValue() == null || v.getValue().isBlank() ? null : v.getValue().strip();
+        return v == null || v.getValue() == null || v.getValue().isBlank() ? StartupOptions.defaultOf(key) : v.getValue().strip();
     }
 
     static boolean isUrlKey(String name) {

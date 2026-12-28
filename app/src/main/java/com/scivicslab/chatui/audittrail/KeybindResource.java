@@ -20,7 +20,7 @@ import jakarta.ws.rs.core.MediaType;
 @Path("/api/keybind")
 public class KeybindResource {
 
-    @ConfigProperty(name = "chat-ui.keybind", defaultValue = "default")
+    @ConfigProperty(name = "chat-ui.keybind")
     String keybind;
 
     @GET

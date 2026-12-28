@@ -57,7 +57,7 @@ public class HeadBlockResource {
     @Inject
     ChatUiMcpScopes mcpScopes;
 
-    @ConfigProperty(name = "quarkus.http.port", defaultValue = "28030")
+    @ConfigProperty(name = "quarkus.http.port")
     int httpPort;
 
     /** Where a conversation's CLI works when its project has no working directory: the write root of the file tools. */
