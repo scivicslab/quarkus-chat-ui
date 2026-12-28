@@ -42,10 +42,10 @@ public class Timekeeper {
     private static final Logger LOG = Logger.getLogger(Timekeeper.class.getName());
 
     /** Default for how long an urgent request may wait at the front before the running turn is paused. */
-    static final long DEFAULT_URGENT_WAIT_MINUTES = 10;
+    public static final long DEFAULT_URGENT_WAIT_MINUTES = 10;
 
     /** Default for how long a request may go without a reply before the conversation is told. */
-    static final long DEFAULT_CHILD_REPLY_WARN_MINUTES = 10;
+    public static final long DEFAULT_CHILD_REPLY_WARN_MINUTES = 10;
 
     /**
      * Default wait for a reminder the end-of-turn step registers when the answer states no time of its own

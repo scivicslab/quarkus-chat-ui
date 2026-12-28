@@ -30,17 +30,21 @@ public class HarnessPlugin implements ChatUiPlugin {
         return List.of(new ClaudeCodeFactory(), new CodexFactory());
     }
 
+    /** The settings of every harness provider. The defaults are the body's: its list of options is the only one. */
     static HarnessSettings settings(ProviderCreationContext ctx) {
-        Path sessionDir = Path.of(ctx.configOr("chat-ui.harness.session-dir",
-                Path.of(System.getProperty("user.home"), ".chat-ui-with-audit-trail", "harness-sessions").toString()));
         return new HarnessSettings(
-                ctx.configOr("chat-ui.harness.permission-mode", "bypassPermissions"),
-                sessionDir,
+                required(ctx, "chat-ui.harness.permission-mode"),
+                Path.of(required(ctx, "chat-ui.harness.session-dir")),
                 ctx.httpPort(),
-                ctx.configOr("chat-ui.harness.claude-model", "sonnet"),
-                ctx.config().apply("chat-ui.harness.codex-model").filter(v -> !v.isBlank()).orElse(null),
-                Path.of(ctx.configOr("chat-ui.harness.claude-projects-dir",
-                        Path.of(System.getProperty("user.home"), ".claude", "projects").toString())));
+                required(ctx, "chat-ui.harness.claude-model"),
+                ctx.configOr("chat-ui.harness.codex-model", null),
+                Path.of(required(ctx, "chat-ui.harness.claude-projects-dir")));
+    }
+
+    private static String required(ProviderCreationContext ctx, String option) {
+        String value = ctx.configOr(option, null);
+        if (value == null) throw new IllegalArgumentException(option + " is empty");
+        return value;
     }
 
     /** {@code claude}: with its own tools (harness set), or with them switched off (full set). */

@@ -1,6 +1,8 @@
 package com.scivicslab.chatui.plugin;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * The entry point of one plugin jar ({@code ProviderAndToolPlugins_260912_oo01}).
@@ -15,6 +17,16 @@ public interface ChatUiPlugin {
 
     /** @return a short identifier shown in the start-up log and {@code GET /api/plugins} */
     String id();
+
+    /**
+     * Hands the plugin the options the instance was started with, once, before any other method but {@link #id()}. A
+     * plugin reads its own options here and not from the system properties, so that an option counts wherever it was
+     * written: the command line, the environment or the YAML file.
+     *
+     * @param config reads an option by its name; empty when the option is unset
+     */
+    default void configure(Function<String, Optional<String>> config) {
+    }
 
     /** @return the provider kinds this plugin adds; empty if none */
     default List<LlmProviderFactory> providerFactories() {

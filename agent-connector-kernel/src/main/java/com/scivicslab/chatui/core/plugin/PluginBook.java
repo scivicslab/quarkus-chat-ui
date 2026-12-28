@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.function.Function;
 import java.util.logging.Logger;
 
 /**
@@ -26,9 +27,15 @@ final class PluginBook {
 
     private static final Logger LOG = Logger.getLogger(PluginBook.class.getName());
 
+    private final Function<String, Optional<String>> config;
     private final Map<String, LlmProviderFactory> factories = new LinkedHashMap<>();
     private final Map<String, ConversationTool> tools = new LinkedHashMap<>();
     private final List<PluginRegistry.LoadedPlugin> plugins = new ArrayList<>();
+
+    /** @param config reads an option by its name; handed to every plugin before anything else is asked of it */
+    PluginBook(Function<String, Optional<String>> config) {
+        this.config = config;
+    }
 
     /** Registers one provider kind. A later registration of the same kind replaces the earlier. */
     void register(LlmProviderFactory factory) {
@@ -47,6 +54,7 @@ final class PluginBook {
      * @param source where it came from (a jar path, or {@code built-in})
      */
     void register(ChatUiPlugin plugin, String source) {
+        plugin.configure(config);
         List<String> kinds = new ArrayList<>();
         for (LlmProviderFactory f : plugin.providerFactories()) {
             register(f);

@@ -54,7 +54,7 @@ class IoLogDatasourceConfigTest {
     @Test
     void withNoSettingsItUsesTheDefaultsOfTheIoLogStore() {
         String url = config(Map.of()).getValue("quarkus.datasource.\"iolog\".jdbc.url", String.class);
-        assertEquals(IoLogDbUrl.forPort("chat-ui-iolog", 8080, true), url);
+        assertEquals(IoLogDbUrl.forPort("chat-ui-iolog", 28030, true), url);
     }
 
     @Test

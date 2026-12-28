@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,19 +74,16 @@ class ShellToolTest {
         assertTrue(out.startsWith("exit 0"), out);
     }
 
-    /** The working directory follows the property the body reads for it. */
+    private static ShellPlugin pluginIn(Path dir) {
+        ShellPlugin plugin = new ShellPlugin();
+        plugin.configure(name -> Optional.of(dir.toString()).filter(v -> name.equals("chat-ui.write-root")));
+        return plugin;
+    }
+
+    /** The working directory follows the option the body hands over for it. */
     @Test
-    void takesTheWorkingDirectoryFromTheConfiguredWriteRoot(@TempDir Path dir) {
-        String before = System.getProperty("chat-ui.write-root");
-        try {
-            System.setProperty("chat-ui.write-root", dir.toString());
-            assertEquals(dir.toRealPath(), ShellPlugin.workingDirectory().toRealPath());
-        } catch (IOException e) {
-            throw new AssertionError(e);
-        } finally {
-            if (before == null) System.clearProperty("chat-ui.write-root");
-            else System.setProperty("chat-ui.write-root", before);
-        }
+    void takesTheWorkingDirectoryFromTheConfiguredWriteRoot(@TempDir Path dir) throws IOException {
+        assertEquals(dir.toRealPath(), pluginIn(dir).workingDirectory().toRealPath());
     }
 
     /** The tool the model sees: one name, one argument, described in the same voice as the rest. */
@@ -102,15 +100,8 @@ class ShellToolTest {
 
     @Test
     void runsThroughThePluginsCallShape(@TempDir Path dir) {
-        String before = System.getProperty("chat-ui.write-root");
-        try {
-            System.setProperty("chat-ui.write-root", dir.toString());
-            String out = new ShellPlugin().tools().get(0).execute("{\"command\": \"echo via-plugin\"}");
-            assertTrue(out.contains("via-plugin"), out);
-        } finally {
-            if (before == null) System.clearProperty("chat-ui.write-root");
-            else System.setProperty("chat-ui.write-root", before);
-        }
+        String out = pluginIn(dir).tools().get(0).execute("{\"command\": \"echo via-plugin\"}");
+        assertTrue(out.contains("via-plugin"), out);
     }
 
     /**

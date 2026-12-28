@@ -2967,11 +2967,12 @@ public class ChatSession extends Interpreter {
     }
 
     /**
-     * Whether the end-of-turn step hands answers to the timekeeper to check. On unless {@code -Dchat-ui.reminder-decision=false}, which turns the
+     * Whether the end-of-turn step hands answers to the timekeeper to check. On unless {@code chat-ui.reminder-decision=false}, which turns the
      * model call off for an instance that must not pay it (the test suite does, except where it tests the step).
      */
     private boolean reminderDecisionEnabled =
-            !"false".equalsIgnoreCase(System.getProperty("chat-ui.reminder-decision", "true"));
+            org.eclipse.microprofile.config.ConfigProvider.getConfig()
+                    .getOptionalValue("chat-ui.reminder-decision", Boolean.class).orElse(true);
 
     /** @param enabled whether the end-of-turn step runs on this conversation */
     public void setReminderDecisionEnabled(boolean enabled) {
