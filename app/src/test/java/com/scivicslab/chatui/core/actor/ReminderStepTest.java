@@ -72,8 +72,13 @@ class ReminderStepTest {
         return squad(system, chatId, provider, prompt -> "NONE | nothing promised");
     }
 
+    /** What the judging model says to a prompt. */
+    private interface Reply {
+        String to(String prompt) throws Exception;
+    }
+
     /** @param judge the model the timekeeper asks; what it was asked is kept in {@link Squad#checks} */
-    private static Squad squad(IIActorSystem system, String chatId, Scripted provider, Timekeeper.Judge judge) {
+    private static Squad squad(IIActorSystem system, String chatId, Scripted provider, Reply judge) {
         ChatSessionIIAR iiar = new ChatSessionIIAR("project1/chat-" + chatId + ".chat", provider,
                 Optional.empty(), null, system);
         system.addIIActor(iiar);
@@ -92,7 +97,7 @@ class ReminderStepTest {
         List<String> checks = new CopyOnWriteArrayList<>();
         keeper.tellNow(k -> k.checksPromisesWith(prompt -> {
             checks.add(prompt);
-            return judge.ask(prompt);
+            return new HelperModels.Answer(judge.to(prompt), "judge-model");
         }, call -> caller.tellNow(o -> call.run()), keeper::tell,
                 new ReminderDecisionLog(system, "project1/chat-" + chatId, null))).join();
         return new Squad(iiar, queue, keeper, checks);
@@ -254,13 +259,15 @@ class ReminderStepTest {
         try {
             long session = log.ensureSession("project1/chat-01");
             new ReminderDecisionLog(null, "project1/chat-01", log).write("Timekeeper",
-                    new PromiseCheck.TurnStep(session, 7, 3), "NONE | complete", "the question", "NONE | complete");
+                    new PromiseCheck.TurnStep(session, 7, 3), "NONE | complete", "the question",
+                    new HelperModels.Answer("NONE | complete", "judge-model"));
             log.flush();
             List<com.scivicslab.chatui.core.provider.PersistedLog.Entry> entries =
                     new com.scivicslab.chatui.core.iolog.IoLogHistory(log).read("project1/chat-01", 10, Long.MAX_VALUE).entries();
             assertEquals(1, entries.size(), entries.toString());
             assertTrue(entries.get(0).toString().contains("turn7/step3/tool TOOL: reminder_decision"),
                     entries.toString());
+            assertTrue(entries.get(0).toString().contains("MODEL: judge-model"), entries.toString());
         } finally {
             log.store().close();
         }

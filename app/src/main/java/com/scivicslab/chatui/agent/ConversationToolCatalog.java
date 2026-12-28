@@ -279,8 +279,8 @@ public final class ConversationToolCatalog {
         add(m, "create_chat", """
                 add a new, empty conversation to your own project and return its id (e.g. "06") for the other
                 conversation tools. All parameters are optional. "provider": a value list_providers printed
-                (default claude, Claude Code); "model": one of its models (default the provider's own); a wrong
-                one is refused with the usable names and nothing is created. Name openai-compat (a local LLM)
+                (default the project's Default model, or claude, Claude Code, when the project chose none); "model":
+                one of its models (default the provider's own); a wrong one is refused with the usable names and nothing is created. Name openai-compat (a local LLM)
                 only for workers that repeat one kind of job many times, where calls cost nothing and many run at
                 once. Instead of provider and model you may give "role" (manager, worker or repeater), which
                 decides provider, model, name and timekeeper limits; role with a provider or model is refused.

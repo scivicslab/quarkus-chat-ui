@@ -39,9 +39,10 @@ final class ReminderDecisionLog {
      * @param at       the turn and step the decision is recorded under
      * @param decision what was decided, as one line
      * @param prompt   the question put to the model, or {@code null} when none was
-     * @param reply    the model's reply, or {@code null} when there is none
+     * @param reply    the model and its reply, or {@code null} when there is none
      */
-    void write(String source, PromiseCheck.TurnStep at, String decision, String prompt, String reply) {
+    void write(String source, PromiseCheck.TurnStep at, String decision, String prompt,
+               HelperModels.Answer reply) {
         try {
             IIActorRef<?> log = system == null ? null : system.getIIActor(conversation + ".log");
             if (log != null) {
@@ -55,7 +56,8 @@ final class ReminderDecisionLog {
         try {
             ioLog.record(at.session(), "agent", "turn" + at.turn() + "/step" + at.step() + "/tool",
                     "TOOL: reminder_decision\nINPUT:\n" + (prompt == null ? "(no model call)" : prompt)
-                            + "\nOBSERVATION:\n" + (reply == null ? "" : "MODEL REPLY: " + reply + "\n")
+                            + "\nOBSERVATION:\n" + (reply == null ? "" : "MODEL: " + reply.model() + "\nMODEL REPLY: "
+                            + reply.text() + "\n")
                             + "DECISION: " + decision);
         } catch (Exception e) {
             LOG.log(Level.WARNING, conversation + ": I/O log reminder decision record failed", e);

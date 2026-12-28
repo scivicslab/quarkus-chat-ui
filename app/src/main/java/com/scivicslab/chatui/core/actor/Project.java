@@ -225,6 +225,8 @@ public class Project {
             return;
         }
         name = cleaned(o.isNull("name") ? null : o.optString("name", null));
+        defaultModel = recordedModel(o, "defaultModel");
+        helperModel = recordedModel(o, "helperModel");
         String dir = o.isNull("workingDir") ? null : o.optString("workingDir", null);
         if (dir != null && !dir.isBlank()) {
             String outcome = readWorkingDir(Path.of(dir));
@@ -245,13 +247,52 @@ public class Project {
         if (!java.util.Objects.equals(before, name)) record();
     }
 
+    private ModelChoice recordedModel(org.json.JSONObject settings, String key) {
+        try {
+            return ModelChoice.parse(settings.optString(key, ""));
+        } catch (IllegalArgumentException e) {
+            LOG.warning("Restoring " + key + " of " + projectId + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** What a conversation made in this project from now on starts on; {@code null} for the program's own choice. */
+    private ModelChoice defaultModel;
+
+    /** Which model does the helpers' work for this project's conversations; {@code null} for the program's own choice. */
+    private ModelChoice helperModel;
+
+    /** @return the model new conversations start on, or {@code null} for Auto */
+    public ModelChoice getDefaultModel() {
+        return defaultModel;
+    }
+
+    /** Sets the model new conversations start on, {@code null} for Auto, and records it when it changed. */
+    public void setDefaultModel(ModelChoice choice) {
+        ModelChoice before = defaultModel;
+        defaultModel = choice;
+        if (!java.util.Objects.equals(before, choice)) record();
+    }
+
+    /** @return the model that does the helpers' work, or {@code null} for Auto */
+    public ModelChoice getHelperModel() {
+        return helperModel;
+    }
+
+    /** Sets the model that does the helpers' work, {@code null} for Auto, and records it when it changed. */
+    public void setHelperModel(ModelChoice choice) {
+        ModelChoice before = helperModel;
+        helperModel = choice;
+        if (!java.util.Objects.equals(before, choice)) record();
+    }
+
     private static String cleaned(String newName) {
         return newName == null || newName.isBlank() ? null : newName.strip();
     }
 
     /**
-     * Writes the name and the working directory as one {@code settings} entry: both in one, because the last entry is
-     * the current value, so an entry with only one of them would read back as the other cleared
+     * Writes the name, the working directory and the two models as one {@code settings} entry: all in one, because the
+     * last entry is the current value, so an entry with only one of them would read back as the others cleared
      * ({@code ProjectProperty_260929_oo01}).
      */
     private void record() {
@@ -259,6 +300,8 @@ public class Project {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("name", name == null ? org.json.JSONObject.NULL : name);
         o.put("workingDir", workingDir == null ? org.json.JSONObject.NULL : workingDir.toString());
+        if (defaultModel != null) o.put("defaultModel", defaultModel.toString());
+        if (helperModel != null) o.put("helperModel", helperModel.toString());
         entries.write(com.scivicslab.chatui.core.iolog.IoLogView.SETTINGS_LABEL, o.toString());
     }
 

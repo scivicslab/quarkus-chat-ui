@@ -9,6 +9,8 @@ import com.scivicslab.chatui.openaicompat.client.ChatMessage;
 import com.scivicslab.chatui.openaicompat.client.ContextLengthExceededException;
 import com.scivicslab.chatui.openaicompat.client.OpenAiCompatClient;
 import com.scivicslab.chatui.core.provider.LlmProvider;
+import com.scivicslab.chatui.core.provider.OneOffCall;
+import com.scivicslab.chatui.core.provider.OneOffRequest;
 import com.scivicslab.chatui.core.provider.ProviderCapabilities;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -940,35 +942,39 @@ public class OpenAiCompatProvider implements LlmProvider {
         return response.content();
     }
 
-    /** A completion that is ready to run, and the model it will ask. */
-    public record PreparedCompletion(String model, java.util.function.Supplier<String> run) {}
+    /** Every OpenAI-compatible server answers a request that belongs to no conversation. */
+    @Override
+    public boolean answersOneOffs() { return true; }
 
     /**
-     * As {@link #completeOutsideConversation(String)}, run as a BACKGROUND job on the GPU broker: for a call nobody
-     * waits for (the work-frame update), so it gives way to the calls a person waits for and is not cut off.
-     *
-     * <p>Only the choice of server and model is made here; it is quick, and the caller makes it on the provider's actor.
-     * The returned {@code run} waits for the job, so the caller runs it on its own thread and not on the provider's
-     * actor, which a long wait would block for everything else it serves.</p>
-     *
-     * @param submitterId the {@code X-Submitter-Id} the broker counts the job under
-     * @return the call to run, or {@code null} when no server is available; its {@code run} gives the reply text, or
-     *         {@code null} when the call failed
+     * {@inheritDoc} A question nobody waits for runs as a BACKGROUND job where the server is the GPU broker, so it gives
+     * way to the calls a person waits for and is not cut off; any other server answers it as an ordinary completion.
      */
-    public PreparedCompletion prepareCompletionAsBackgroundJob(String prompt, String submitterId) {
-        OpenAiCompatClient client = clientForCompletionOutsideConversation();
-        if (client == null) {
-            return null;
-        }
-        String model = currentModel();
-        List<ChatMessage> oneShot = List.of(new ChatMessage.User(prompt));
+    @Override
+    public OneOffCall prepareOneOff(OneOffRequest request) {
+        boolean named = request.model() != null && !request.model().isBlank();
+        OpenAiCompatClient client = named ? clientServing(request.model()) : clientForCompletionOutsideConversation();
+        if (client == null) return null;
+        String model = named ? request.model() : currentModel();
+        List<ChatMessage> oneShot = List.of(new ChatMessage.User(request.prompt()));
         int maxTokens = maxTokensFor(client, model, oneShot);
-        return new PreparedCompletion(model, () -> {
-            OpenAiCompatClient.NonStreamingResponse response = client.sendNonStreamingAsBackgroundJob(
-                    model, oneShot, true, maxTokens, submitterId, CancelScope.NEVER);
+        if (request.onDelta() != null) {
+            return new OneOffCall(model, () -> stream(client, model, oneShot, maxTokens, request.onDelta()));
+        }
+        return new OneOffCall(model, () -> {
+            OpenAiCompatClient.NonStreamingResponse response = request.backgroundSubmitter() == null
+                    ? client.sendNonStreaming(model, oneShot, true, maxTokens, List.of(), null, CancelScope.NEVER)
+                    : client.sendNonStreamingAsBackgroundJob(model, oneShot, true, maxTokens,
+                            request.backgroundSubmitter(), CancelScope.NEVER);
             String reason = response.finishReason();
             return reason != null && reason.startsWith("error") ? null : response.content();
         });
+    }
+
+    /** The client of a model named by the caller; the servers are asked for their models when none is known to serve it. */
+    private OpenAiCompatClient clientServing(String model) {
+        if (clients.stream().noneMatch(c -> c.servesModel(model))) getAvailableModels();
+        return selectClient(model);
     }
 
     /**
@@ -1006,30 +1012,22 @@ public class OpenAiCompatProvider implements LlmProvider {
     }
 
     /**
-     * One completion outside the conversation, like {@link #completeOutsideConversation}, with
-     * the reply handed over as it is generated. Used where a person waits for the whole text,
-     * such as a translation of a long message: the first words appear after a fraction of a
-     * second instead of after the last token.
+     * One completion with the reply handed over as it is generated, on the calling thread. Used where a person waits
+     * for the whole text, such as a translation of a long message: the first words appear after a fraction of a second
+     * instead of after the last token.
      *
-     * @param prompt  the whole instruction, standing on its own
-     * @param onDelta receives each piece of the reply, in order, on the calling thread
      * @return the whole reply, or {@code null} when the call failed or the reply was empty
      */
-    public String completeOutsideConversationStreaming(String prompt, Consumer<String> onDelta) {
-        OpenAiCompatClient client = clientForCompletionOutsideConversation();
-        if (client == null) {
-            return null;
-        }
+    private static String stream(OpenAiCompatClient client, String model, List<ChatMessage> messages, int maxTokens,
+                                 Consumer<String> onDelta) {
         try {
-            List<ChatMessage> oneShot = List.of(new ChatMessage.User(prompt));
-            return client.sendPrompt(currentModel(), oneShot, true, maxTokensFor(client, currentModel(), oneShot),
-                    new OpenAiCompatClient.StreamCallback() {
-                        @Override public void onDelta(String content) { onDelta.accept(content); }
-                        @Override public void onComplete(long durationMs, String finishReason) { }
-                        @Override public void onError(String message) {
-                            logger.warning("Completion outside the conversation failed: " + message);
-                        }
-                    });
+            return client.sendPrompt(model, messages, true, maxTokens, new OpenAiCompatClient.StreamCallback() {
+                @Override public void onDelta(String content) { onDelta.accept(content); }
+                @Override public void onComplete(long durationMs, String finishReason) { }
+                @Override public void onError(String message) {
+                    logger.warning("Completion outside the conversation failed: " + message);
+                }
+            });
         } catch (ContextLengthExceededException e) {
             logger.warning("Completion outside the conversation exceeded the context length");
             return null;

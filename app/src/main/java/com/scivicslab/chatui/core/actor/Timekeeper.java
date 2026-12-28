@@ -228,8 +228,8 @@ public class Timekeeper {
     /** A blocking call to a model outside any conversation: the question in, its reply out. */
     @FunctionalInterface
     public interface Judge {
-        /** @return the model's reply, or {@code null} when it gave none */
-        String ask(String prompt) throws Exception;
+        /** @return the model's reply, {@code null} text when it gave none */
+        HelperModels.Answer ask(String prompt) throws Exception;
     }
 
     private Judge judge;
@@ -266,26 +266,27 @@ public class Timekeeper {
             return;
         }
         launcher.accept(() -> {
-            String reply = null;
+            HelperModels.Answer reply = new HelperModels.Answer(null, null);
             String failure = null;
             try {
                 reply = judge.ask(check.prompt());
-                if (reply == null) failure = "the model gave no reply";
+                if (reply.model() == null) failure = "there is no model to ask";
+                else if (reply.text() == null) failure = reply.model() + " gave no reply";
             } catch (Exception e) {
                 failure = String.valueOf(e.getMessage());
             }
-            String got = reply;
+            HelperModels.Answer got = reply;
             String why = failure;
             self.accept(k -> k.promiseChecked(check, got, why));
         });
     }
 
-    private void promiseChecked(PromiseCheck check, String reply, String failure) {
+    private void promiseChecked(PromiseCheck check, HelperModels.Answer reply, String failure) {
         if (failure != null) {
             settle(check, "SKIPPED | the model call failed: " + failure, null);
             return;
         }
-        ReminderDecision decision = ReminderDecision.parse(reply, check.answerText());
+        ReminderDecision decision = ReminderDecision.parse(reply.text(), check.answerText());
         if (decision.kind() != ReminderDecision.Kind.REGISTER) {
             settle(check, decision.describe(), reply);
             return;
@@ -301,7 +302,7 @@ public class Timekeeper {
                 + (decision.minutes() == null ? " | no time in the answer: the default" : ""), reply);
     }
 
-    private void settle(PromiseCheck check, String decision, String reply) {
+    private void settle(PromiseCheck check, String decision, HelperModels.Answer reply) {
         lastPromiseDecision = decision;
         if (decisionLog != null) decisionLog.write("Timekeeper", check.at(), decision, check.prompt(), reply);
     }

@@ -94,6 +94,17 @@ class BackgroundJobCallerTest {
     }
 
     @Test
+    void aServerWithoutAJobQueueIsToldApartFromARefusal() {
+        for (int status : new int[] {200, 404, 405, 501}) {
+            FakeBroker server = new FakeBroker();
+            server.postStatus = status;
+            assertThrows(BackgroundJobCaller.NoJobApi.class,
+                    () -> new BackgroundJobCaller(server, ms -> { }).run("m", "{}", "s"), "status " + status);
+            assertTrue(server.gets.isEmpty());
+        }
+    }
+
+    @Test
     void aJobTheBrokerForgotIsAnError() {
         FakeBroker broker = new FakeBroker();
         broker.getStatus = 404;

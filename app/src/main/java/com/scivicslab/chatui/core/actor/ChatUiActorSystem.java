@@ -11,9 +11,9 @@ import com.scivicslab.chatui.plugin.LlmProviderFactory;
 import com.scivicslab.chatui.plugin.ProviderCreationContext;
 import com.scivicslab.chatui.core.iolog.IoLogView;
 import com.scivicslab.chatui.core.provider.LlmProvider;
+import com.scivicslab.chatui.core.provider.OneOffRequest;
 import com.scivicslab.chatui.logging.ForwardingAccumulator;
 import com.scivicslab.chatui.logging.RecentEntriesAccumulator;
-import com.scivicslab.chatui.openaicompat.OpenAiCompatProvider;
 import com.scivicslab.chatui.suggestprompt.PromptSuggestion;
 import com.scivicslab.chatui.translation.TranslationLanguages;
 import com.scivicslab.chatui.translation.TranslationPrompt;
@@ -39,6 +39,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.io.IOException;
@@ -229,7 +230,7 @@ public class ChatUiActorSystem implements ConversationControls {
 
     /**
      * The one owner of changes to the structure: creating and deleting projects and conversations, changing a conversation's
-     * provider, and building the translator. Each such change is one message to it, so two changes never interleave, as
+     * provider, and building the helpers' providers. Each such change is one message to it, so two changes never interleave, as
      * they did not when the methods held this object's lock. Called from inside a change, it runs at once, in the same turn.
      */
     private final ActorRef<Object> structure = new ActorRef<>("chat-ui.structure", new Object());
@@ -1063,16 +1064,12 @@ public class ChatUiActorSystem implements ConversationControls {
         }
     }
 
-    /** The translation provider, created the first time a message is translated. */
-    private ActorRef<LlmProvider> translatorRef;
-
     /**
      * Translates one message of a conversation ({@code MessageTranslation_261011_oo01}).
      *
-     * <p>Through one Local LLM provider kept for translating, not the conversation's own: a
-     * conversation's provider answers one request at a time, so asking it while it is answering
-     * would wait for the answer to finish, and a conversation on Claude Code or Codex has no
-     * provider to ask. The translation is not added to the conversation; what was sent and what came
+     * <p>Through the project's Helper model ({@link HelperModels}), not the conversation's own provider: that one
+     * answers one request at a time, so asking it while it is answering would wait for the answer to finish, and what
+     * it was asked would enter the conversation. The translation is not added to the conversation; what was sent and what came
      * back are recorded in the conversation's I/O log session under the label {@code translation}.</p>
      *
      * @param projectId    the conversation's project
@@ -1102,27 +1099,23 @@ public class ChatUiActorSystem implements ConversationControls {
             return Translation.refused(Translation.Kind.UNKNOWN_CHAT, "no such conversation: " + conversation);
         }
         String prompt = TranslationPrompt.of(text, language.get().name());
-        String[] answer;
+        HelperModels.Answer answer;
         try {
-            answer = translator().ask(p -> {
-                OpenAiCompatProvider local = (OpenAiCompatProvider) p;
-                return new String[] { local.completeOutsideConversationStreaming(prompt, onDelta),
-                        local.getCurrentModel() };
-            }).get(5, TimeUnit.MINUTES);
+            answer = helpers.ask(helperModel(projectId), OneOffRequest.streaming(prompt, onDelta), Duration.ofMinutes(5));
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Translation of a message in " + conversation + " failed", e);
-            answer = new String[] { null, null };
+            answer = new HelperModels.Answer(null, null);
         }
-        String translation = answer[0] == null ? null : answer[0].strip();
+        String translation = answer.text() == null ? null : answer.text().strip();
         if (ioLogStore != null) {
             ioLogStore.record(ioLogStore.ensureSession(conversation), conversation, "translation",
-                    "LANGUAGE: " + language.get().code() + "\nMODEL: " + answer[1]
+                    "LANGUAGE: " + language.get().code() + "\nMODEL: " + answer.model()
                             + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n" + (translation == null ? "(no answer)" : translation));
         }
         if (translation == null || translation.isEmpty()) {
-            return Translation.refused(Translation.Kind.NO_ANSWER, "the model gave no translation");
+            return Translation.refused(Translation.Kind.NO_ANSWER, helperName(answer) + " gave no translation");
         }
-        return new Translation(Translation.Kind.DONE, translation, answer[1], "");
+        return new Translation(Translation.Kind.DONE, translation, answer.model(), "");
     }
 
     /**
@@ -1143,9 +1136,8 @@ public class ChatUiActorSystem implements ConversationControls {
      * Says in words what a conversation's latest turn is doing, from the steps it has recorded so far
      * ({@code TurnNarration_261221_oo01}).
      *
-     * <p>Through the provider kept for translating, for the reasons {@link #translate} gives: the conversation's own
-     * provider is busy answering the turn being explained, and a Claude Code or Codex conversation has none to ask. The
-     * steps are read from the I/O log, where the agent loop and the CLI harnesses record them as they happen. The
+     * <p>Through the project's Helper model, for the reasons {@link #translate} gives: the conversation's own
+     * provider is busy answering the turn being explained. The steps are read from the I/O log, where the agent loop and the CLI harnesses record them as they happen. The
      * explanation is not added to the conversation; what was sent and what came back are recorded in its session
      * under the label {@code narration}.</p>
      *
@@ -1178,25 +1170,21 @@ public class ChatUiActorSystem implements ConversationControls {
         }
         String prompt = com.scivicslab.chatui.narration.TurnNarrationPrompt.of(material.text(),
                 language.get().name());
-        String[] answer;
+        HelperModels.Answer answer;
         try {
-            answer = translator().ask(p -> {
-                OpenAiCompatProvider local = (OpenAiCompatProvider) p;
-                return new String[] { local.completeOutsideConversationStreaming(prompt, onDelta),
-                        local.getCurrentModel() };
-            }).get(5, TimeUnit.MINUTES);
+            answer = helpers.ask(helperModel(projectId), OneOffRequest.streaming(prompt, onDelta), Duration.ofMinutes(5));
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Narration of " + conversation + " failed", e);
-            answer = new String[] { null, null };
+            answer = new HelperModels.Answer(null, null);
         }
-        String text = answer[0] == null ? null : answer[0].strip();
+        String text = answer.text() == null ? null : answer.text().strip();
         ioLogStore.record(session, conversation, "narration",
-                "TURN: " + material.turn() + "\nMODEL: " + answer[1]
+                "TURN: " + material.turn() + "\nMODEL: " + answer.model()
                         + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n" + (text == null ? "(no answer)" : text));
         if (text == null || text.isEmpty()) {
-            return Narration.refused(Narration.Kind.NO_ANSWER, "the model gave no explanation");
+            return Narration.refused(Narration.Kind.NO_ANSWER, helperName(answer) + " gave no explanation");
         }
-        return new Narration(Narration.Kind.DONE, text, answer[1], material.turn(), material.modelSteps(),
+        return new Narration(Narration.Kind.DONE, text, answer.model(), material.turn(), material.modelSteps(),
                 material.toolCalls(), "");
     }
 
@@ -1228,16 +1216,16 @@ public class ChatUiActorSystem implements ConversationControls {
             return PromptSuggestions.refused(PromptSuggestions.Kind.NO_HISTORY,
                     "this conversation has no assistant message to suggest from");
         }
-        String[] answer = askLocal(conversation, PromptSuggestion.questionPromptFor(last));
-        if (answer[0] == null || answer[0].isBlank()) {
-            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, "the model gave no answer");
+        HelperModels.Answer answer = askHelper(projectId, conversation, PromptSuggestion.questionPromptFor(last));
+        if (answer.text() == null || answer.text().isBlank()) {
+            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, helperName(answer) + " gave no answer");
         }
-        var question = PromptSuggestion.parseQuestion(answer[0]);
+        var question = PromptSuggestion.parseQuestion(answer.text());
         if (question.isEmpty()) {
             return PromptSuggestions.refused(PromptSuggestions.Kind.UNREADABLE,
                     "the model's answer did not say what the assistant asked");
         }
-        return new PromptSuggestions(PromptSuggestions.Kind.DONE, question.get(), java.util.List.of(), answer[1], "");
+        return new PromptSuggestions(PromptSuggestions.Kind.DONE, question.get(), java.util.List.of(), answer.model(), "");
     }
 
     /**
@@ -1255,16 +1243,16 @@ public class ChatUiActorSystem implements ConversationControls {
             return PromptSuggestions.refused(PromptSuggestions.Kind.NO_HISTORY,
                     "this conversation has no messages to suggest from");
         }
-        String[] answer = askLocal(conversation, PromptSuggestion.followupPromptFor(recent, asked, chosen));
-        if (answer[0] == null || answer[0].isBlank()) {
-            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, "the model gave no answer");
+        HelperModels.Answer answer = askHelper(projectId, conversation, PromptSuggestion.followupPromptFor(recent, asked, chosen));
+        if (answer.text() == null || answer.text().isBlank()) {
+            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, helperName(answer) + " gave no answer");
         }
-        java.util.List<String> prompts = PromptSuggestion.parseFollowups(answer[0]);
+        java.util.List<String> prompts = PromptSuggestion.parseFollowups(answer.text());
         if (prompts.size() < PromptSuggestion.MIN_COUNT) {
             return PromptSuggestions.refused(PromptSuggestions.Kind.UNREADABLE,
                     "the model's answer did not hold " + PromptSuggestion.MIN_COUNT + " usable prompts");
         }
-        return new PromptSuggestions(PromptSuggestions.Kind.DONE, asked, prompts, answer[1], "");
+        return new PromptSuggestions(PromptSuggestions.Kind.DONE, asked, prompts, answer.model(), "");
     }
 
     /**
@@ -1380,40 +1368,33 @@ public class ChatUiActorSystem implements ConversationControls {
         }
         String conversation = chatActorName(projectId, chatId);
         java.util.List<PromptSuggestion.Message> recent = recentMessages(conversation);
-        String[] answer = askLocal(conversation, PromptSuggestion.followupPromptForFrame(recent, topic, step, fixedQuestion));
-        if (answer[0] == null || answer[0].isBlank()) {
-            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, "the model gave no answer");
+        HelperModels.Answer answer = askHelper(projectId, conversation, PromptSuggestion.followupPromptForFrame(recent, topic, step, fixedQuestion));
+        if (answer.text() == null || answer.text().isBlank()) {
+            return PromptSuggestions.refused(PromptSuggestions.Kind.NO_ANSWER, helperName(answer) + " gave no answer");
         }
-        java.util.List<String> prompts = PromptSuggestion.parseFollowups(answer[0]);
+        java.util.List<String> prompts = PromptSuggestion.parseFollowups(answer.text());
         if (prompts.size() < PromptSuggestion.MIN_COUNT) {
             return PromptSuggestions.refused(PromptSuggestions.Kind.UNREADABLE,
                     "the model's answer did not hold " + PromptSuggestion.MIN_COUNT + " usable prompts");
         }
         return new PromptSuggestions(PromptSuggestions.Kind.DONE, new PromptSuggestion.Question(fixedQuestion == null ? "" : fixedQuestion, java.util.List.of()),
-                prompts, answer[1], "");
+                prompts, answer.model(), "");
     }
 
     /**
-     * Asks the same Local LLM provider Translate uses ({@link #translator()}), so the model and the
-     * server are the ones configured for Translate and the conversation's own provider is not kept
-     * waiting. Nothing is added to the conversation; the instruction and the reply are recorded in
-     * its I/O log session under the label {@code prompt-suggestion}.
-     *
-     * @return {reply or null, model}
+     * Asks the project's Helper model. Nothing is added to the conversation; the instruction and the reply are recorded
+     * in its I/O log session under the label {@code prompt-suggestion}.
      */
-    private String[] askLocal(String conversation, String prompt) {
-        String[] answer;
+    private HelperModels.Answer askHelper(String projectId, String conversation, String prompt) {
+        HelperModels.Answer answer;
         try {
-            answer = translator().ask(p -> {
-                OpenAiCompatProvider local = (OpenAiCompatProvider) p;
-                return new String[] { local.completeOutsideConversation(prompt), local.getCurrentModel() };
-            }).get(2, TimeUnit.MINUTES);
+            answer = helpers.ask(helperModel(projectId), OneOffRequest.waitedFor(prompt), Duration.ofMinutes(2));
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Prompt prediction in " + conversation + " failed", e);
-            answer = new String[] { null, null };
+            answer = new HelperModels.Answer(null, null);
         }
-        recordPromptSuggestion(conversation, "MODEL: " + answer[1] + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n"
-                + (answer[0] == null ? "(no answer)" : answer[0]));
+        recordPromptSuggestion(conversation, "MODEL: " + answer.model() + "\n\nINPUT:\n" + prompt + "\n\nOUTPUT:\n"
+                + (answer.text() == null ? "(no answer)" : answer.text()));
         return answer;
     }
 
@@ -1433,16 +1414,129 @@ public class ChatUiActorSystem implements ConversationControls {
         return messages;
     }
 
-    private ActorRef<LlmProvider> translator() {
-        return inStructure(() -> translatorInStructure());
+    /** How the helpers ask a model; the providers they ask are the housekeeper's children {@code helper-<kind>}. */
+    private final HelperModels helpers = new HelperModels(OpenAiCompatProviderFactory.KIND,
+            () -> pluginRegistry.kinds(), this::helperProvider);
+
+    /** The helper provider of each kind asked so far; read and changed only inside {@link #inStructure}. */
+    private final Map<String, ActorRef<LlmProvider>> helperProviders = new java.util.HashMap<>();
+
+    private ActorRef<LlmProvider> helperProvider(String kind) {
+        return inStructure(() -> helperProviders.computeIfAbsent(kind, k -> {
+            ToolSet toolSet = pluginRegistry.factory(k).map(LlmProviderFactory::defaultToolSet).orElse(ToolSet.FULL);
+            return housekeeperRef.createChild("helper-" + k, newProvider(k, toolSet, DEFAULT_PROJECT_ID, "helper-" + k));
+        }));
     }
 
-    private ActorRef<LlmProvider> translatorInStructure() {
-        if (translatorRef == null) {
-            translatorRef = housekeeperRef.createChild("translator",
-                    newProvider(OpenAiCompatProviderFactory.KIND, ToolSet.FULL, DEFAULT_PROJECT_ID, "translator"));
+    /** @return the project's Helper model, or {@code null} for Auto */
+    public ModelChoice helperModel(String projectId) {
+        return projectModel(projectId, Project::getHelperModel);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public ModelChoice defaultModel(String projectId) {
+        return projectModel(projectId, Project::getDefaultModel);
+    }
+
+    private ModelChoice projectModel(String projectId, java.util.function.Function<Project, ModelChoice> which) {
+        ActorRef<Project> ref = projects.get(projectId);
+        if (ref == null) return null;
+        try {
+            // Not taken for Auto when it cannot be read: the helpers would send the text to a model nobody chose.
+            return ref.askNow(which).get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("could not read the models of " + projectId, e);
         }
-        return translatorRef;
+    }
+
+    private static String helperName(HelperModels.Answer answer) {
+        return answer.model() == null ? "no model could be asked: the helpers" : "the helper model " + answer.model();
+    }
+
+    /**
+     * Sets the model the project's new conversations start on, or the one that does the helpers' work
+     * ({@code ProjectDefaultAndHelperModel_261228_oo01}).
+     *
+     * @param helper whether the Helper model is set, rather than the Default model
+     * @param choice {@code provider/model}; blank for Auto
+     * @return {@code "ok: ..."}, or {@code "error: ..."} when the choice cannot be taken, and then nothing is changed
+     */
+    public String setProjectModel(String projectId, boolean helper, String choice) {
+        ActorRef<Project> projectRef = projects.get(projectId);
+        if (projectRef == null) return "error: unknown project: " + projectId;
+        String what = helper ? "Helper model" : "Default model";
+        try {
+            ModelChoice c = ModelChoice.parse(choice);
+            if (c != null) {
+                if (pluginRegistry.factory(c.kind()).isEmpty()) return "error: unknown provider: " + c.kind();
+                ActorRef<LlmProvider> provider = helperProvider(c.kind());
+                if (helper && !provider.askNow(LlmProvider::answersOneOffs).get(10, TimeUnit.SECONDS)) {
+                    return "error: " + c.kind() + " cannot do the helpers' work";
+                }
+                if (modelsOf(provider).stream().noneMatch(m -> m.name().equals(c.model()))) {
+                    return "error: " + c.kind() + " has no model " + c.model();
+                }
+            }
+            projectRef.tell(p -> {
+                if (helper) p.setHelperModel(c);
+                else p.setDefaultModel(c);
+            }).get(10, TimeUnit.SECONDS);
+            return "ok: " + what + " set to " + (c == null ? "Auto" : c);
+        } catch (IllegalArgumentException e) {
+            return "error: " + e.getMessage();
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "Failed to set the " + what + " of " + projectId, e);
+            return "error: " + e.getMessage();
+        }
+    }
+
+    /** One model a project can choose. {@code helper} says whether it can do the helpers' work. */
+    public record ModelOption(String value, String label, boolean helper) {}
+
+    /**
+     * What Project Property shows of the two models.
+     *
+     * @param defaultModel the choice, or {@code null} for Auto
+     * @param helperModel  the choice, or {@code null} for Auto
+     * @param helperAuto   the model Auto stands for now, as it is shown, or {@code null} when there is none
+     * @param options      every model of every provider of this instance
+     */
+    public record ProjectModels(String defaultModel, String helperModel, String helperAuto, List<ModelOption> options) {}
+
+    /** Asks every provider for its models, so it may take some seconds; it waits for no running turn or helper. */
+    public ProjectModels projectModels(String projectId) {
+        List<ModelOption> options = new ArrayList<>();
+        Map<String, String> labels = new java.util.LinkedHashMap<>();
+        for (com.scivicslab.chatui.plugin.ProviderChoice c : pluginRegistry.choices()) labels.putIfAbsent(c.kind(), c.label());
+        labels.forEach((kind, label) -> {
+            try {
+                ActorRef<LlmProvider> provider = helperProvider(kind);
+                boolean helper = provider.askNow(LlmProvider::answersOneOffs).get(10, TimeUnit.SECONDS);
+                for (LlmProvider.ModelEntry m : modelsOf(provider)) {
+                    ModelOption option = new ModelOption(new ModelChoice(kind, m.name()).toString(),
+                            label + ": " + (m.label() == null ? m.name() : m.label()), helper);
+                    if (!options.contains(option)) options.add(option);   // one model on two servers is one choice
+                }
+            } catch (Exception e) {
+                LOG.log(Level.WARNING, "Could not list the models of " + kind, e);
+            }
+        });
+        String auto = null;
+        try {
+            ModelChoice now = helpers.auto();
+            if (now != null) auto = labels.getOrDefault(now.kind(), now.kind()) + ": " + now.model();
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "Could not tell which model the helpers of " + projectId + " use", e);
+        }
+        ModelChoice byDefault = defaultModel(projectId);
+        ModelChoice helper = helperModel(projectId);
+        return new ProjectModels(byDefault == null ? null : byDefault.toString(), helper == null ? null : helper.toString(),
+                auto, options);
+    }
+
+    private static List<LlmProvider.ModelEntry> modelsOf(ActorRef<LlmProvider> provider) throws Exception {
+        return provider.askNow(LlmProvider::getAvailableModels).get(20, TimeUnit.SECONDS);
     }
 
     /** Asks an actor for a value, or gives {@code fallback} when it does not answer in 5 seconds. */
@@ -1734,7 +1828,12 @@ public class ChatUiActorSystem implements ConversationControls {
         if (projectRef == null) {
             throw new IllegalArgumentException("Unknown project: " + projectId);
         }
+        String name = chatActorName(projectId, chatId);
+        // Only a conversation that never was starts on the project's Default model; one the log knows comes back as it was.
+        boolean isNew = !chats.containsKey(name)
+                && (ioLogStore == null || !ioLogStore.recordedConversationSquads().contains(name));
         ActorRef<ConversationSquad> made = buildConversation(projectId, chatId, parentChatId, readProjectInstructions(projectRef));
+        if (isNew) startOnDefaultModel(projectId, chatId);
         // In the project's list, with its parent, so it comes back after a restart where it was
         // (EachActorRecordsItsOwnState_261118_oo01). Waited for: a restart right after must find it.
         try {
@@ -1743,6 +1842,22 @@ public class ChatUiActorSystem implements ConversationControls {
             LOG.log(Level.WARNING, "Could not add " + chatActorName(projectId, chatId) + " to its project's list", e);
         }
         return made;
+    }
+
+    /** Puts a new conversation on its project's Default model; Auto leaves it as it was built, on the local LLM. */
+    private void startOnDefaultModel(String projectId, String chatId) {
+        ModelChoice choice = defaultModel(projectId);
+        if (choice == null) return;
+        Optional<LlmProviderFactory> factory = pluginRegistry.factory(choice.kind());
+        if (factory.isEmpty()) {
+            LOG.warning("The Default model of " + projectId + " is " + choice + ", which this instance was not started with; "
+                    + chatActorName(projectId, chatId) + " starts on the local LLM");
+            return;
+        }
+        if (!OpenAiCompatProviderFactory.KIND.equals(choice.kind())) {
+            setProvider(projectId, chatId, choice.kind(), factory.get().defaultToolSet());
+        }
+        setModel(projectId, chatId, choice.model());
     }
 
     /**
@@ -1878,7 +1993,7 @@ public class ChatUiActorSystem implements ConversationControls {
         // (ReminderDecidedAtTheEndOfTheTurn_261114_oo01).
         ActorRef<Object> promiseCaller = conversationSquadRef.createChild(timekeeperRef.getName() + ".call", new Object());
         ReminderDecisionLog decisionLog = new ReminderDecisionLog(actorSystem, qualifiedName, ioLogStore);
-        timekeeperRef.tell(k -> k.checksPromisesWith(prompt -> askLocalAsBackgroundJob(prompt, "promisecheck")[0],
+        timekeeperRef.tell(k -> k.checksPromisesWith(prompt -> askHelperInBackground(projectId, prompt, "promisecheck"),
                 call -> promiseCaller.tellNow(o -> call.run()), timekeeperRef::tell, decisionLog));
 
         // The right-pane Workflow's interpreter and the dispatcher that carries out its actions, both children of this
@@ -1932,7 +2047,10 @@ public class ChatUiActorSystem implements ConversationControls {
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
-                new com.scivicslab.chatui.suggestprompt.RecordedModel(prompt -> askLocalAsBackgroundJob(prompt, "suggestprompt"), this::askLocalOnly,
+                new com.scivicslab.chatui.suggestprompt.RecordedModel(
+                        prompt -> replyAndModel(askHelperInBackground(projectId, prompt, "suggestprompt")),
+                        prompt -> replyAndModel(helpers.ask(helperModel(projectId), OneOffRequest.waitedFor(prompt),
+                                Duration.ofMinutes(2))),
                         text -> recordPromptSuggestion(qualifiedName, text)),
                 call -> caller.tellNow(o -> call.run()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis,
@@ -1952,26 +2070,18 @@ public class ChatUiActorSystem implements ConversationControls {
     }
 
     /**
-     * A call nobody waits for (the work-frame update, the check of an answer for a promise): a BACKGROUND job on the GPU
-     * broker, so it gives way to the calls a person waits for, and has no cutoff.
+     * A call nobody waits for (the work-frame update, the check of an answer for a promise), put to the project's Helper
+     * model. It blocks its caller, not the provider's actor.
      *
-     * @param purpose what the broker counts the job under, after this instance's name
+     * @param purpose what a job queue counts the call under, after this instance's name
      */
-    private String[] askLocalAsBackgroundJob(String prompt, String purpose) throws Exception {
-        String submitter = "chat-ui-" + httpPort + "." + purpose;
-        OpenAiCompatProvider.PreparedCompletion call = translator()
-                .ask(p -> ((OpenAiCompatProvider) p).prepareCompletionAsBackgroundJob(prompt, submitter)).get();
-        if (call == null) return new String[] { null, null };
-        // The wait runs here, on the caller's own thread: the provider's actor serves the translation meanwhile.
-        return new String[] { call.run().get(), call.model() };
+    private HelperModels.Answer askHelperInBackground(String projectId, String prompt, String purpose) throws Exception {
+        return helpers.askInBackground(helperModel(projectId),
+                OneOffRequest.inBackground(prompt, "chat-ui-" + httpPort + "." + purpose));
     }
 
-    /** One completion from the local LLM Translate uses, outside any conversation; gives up after two minutes. */
-    private String[] askLocalOnly(String prompt) throws Exception {
-        return translator().ask(p -> {
-            OpenAiCompatProvider local = (OpenAiCompatProvider) p;
-            return new String[] { local.completeOutsideConversation(prompt), local.getCurrentModel() };
-        }).get(2, TimeUnit.MINUTES);
+    private static String[] replyAndModel(HelperModels.Answer answer) {
+        return new String[] { answer.text(), answer.model() };
     }
 
     /** Writes one request and its raw reply to the conversation's I/O log under the label {@code prompt-suggestion}. */
