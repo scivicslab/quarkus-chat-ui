@@ -197,12 +197,12 @@ steps:
       Before finish, decideReplyAtTurnEnd records accept_reply on the reply this turn began with when the turn recorded
       no decision on it, from facts only, or leaves it open with a warning (AutomaticReplyDecision_261119_oo01).
       No tool was called and no more prompts are queued: the final answer is fixed. Before it is
-      emitted and the turn ends, decideReminder settles whether the timekeeper must remind this
+      emitted and the turn ends, decideReminder has it settled whether the timekeeper must remind this
       conversation (ReminderDecidedAtTheEndOfTheTurn_261114_oo01): when requests sent for a request
       this conversation received are still out, the timekeeper's child-reply watch covers them and no
-      model call is made; otherwise one small model call must answer REGISTER <minutes> | "<quote>" or
-      NONE | <reason>, and either is logged. decideReminder always succeeds, so a failure there never
-      keeps the turn from ending. Then finish emits the final answer already captured in
+      model call is made; otherwise the answer is told to the timekeeper, which asks a model whether it
+      promises a later report, logs the decision and registers the reminder. The turn does not wait for
+      that. decideReminder always succeeds, so a failure there never keeps the turn from ending. Then finish emits the final answer already captured in
       stepExpectingAction and ends the turn. Reached only when think-action, think-continue and
       think-undecided all just failed (tried last, same state).
     actions:

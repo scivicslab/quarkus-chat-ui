@@ -247,7 +247,7 @@ public class OpenAiCompatClient {
     /**
      * As {@link #sendNonStreaming(String, List, boolean, int, List, java.util.function.Consumer, CancelScope)}, but run as a
      * BACKGROUND job on the GPU broker ({@link BackgroundJobCaller}): for a call nobody waits for, so it gives way to the
-     * calls a person waits for and has no cutoff. The server must be the broker. {@code scope} ends the waiting; the job
+     * calls a person waits for and has no cutoff. A server without the job API gets an ordinary completion. {@code scope} ends the waiting; the job
      * already queued at the broker still runs and its result is dropped there after an hour.
      *
      * @param submitterId the {@code X-Submitter-Id} the broker counts the job under
@@ -278,6 +278,9 @@ public class OpenAiCompatClient {
                 }
             }, Thread::sleep);
             return parseNonStreamingResponse(caller.run(model, requestBody, submitterId));
+        } catch (BackgroundJobCaller.NoJobApi e) {
+            logger.fine(() -> baseUrl + ": " + e.getMessage() + "; sent as an ordinary completion");
+            return sendNonStreaming(model, messages, noThink, maxTokens, List.of(), null, scope);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new NonStreamingResponse("Cancelled", List.of(), "error:interrupted");

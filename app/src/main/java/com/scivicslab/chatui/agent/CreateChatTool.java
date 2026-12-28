@@ -3,6 +3,7 @@ package com.scivicslab.chatui.agent;
 import com.scivicslab.chatui.core.actor.ChatUiActorSystem;
 import com.scivicslab.chatui.core.actor.TeamRoles;
 import com.scivicslab.chatui.core.actor.ConversationControls;
+import com.scivicslab.chatui.core.actor.ModelChoice;
 import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
@@ -15,7 +16,9 @@ import java.util.logging.Logger;
  * provider and model the caller names, so a supervising conversation can put its workers on a local
  * LLM and another supervisor on Claude Code ({@code ProviderAndModelChosenAtCreateChat_261107_oo01}).
  *
- * <p>With no provider named, the conversation is made on {@link #DEFAULT_PROVIDER} (Claude Code): the usual
+ * <p>With no provider named, the conversation is made on the project's Default model
+ * ({@code ProjectDefaultAndHelperModel_261228_oo01}), or, in a project that chose none, on {@link #DEFAULT_PROVIDER}
+ * (Claude Code): the usual
  * team is a few Claude Code conversations, and a local LLM is named for many workers that repeat one job. An
  * instance that has no such provider refuses, naming the providers it has, rather than making a local LLM one.</p>
  *
@@ -122,6 +125,13 @@ public final class CreateChatTool {
             }
             provider = roleSettings.provider();
             model = roleSettings.model();
+        }
+        if (roleSettings == null && (provider == null || provider.isBlank())) {
+            ModelChoice byDefault = controls.defaultModel(myProjectId);
+            if (byDefault != null) {
+                provider = byDefault.kind();
+                if (model == null || model.isBlank()) model = byDefault.model();
+            }
         }
         String sup = superiorIdOf(myProjectId, myChatId, superior);
         if (sup != null && sup.startsWith("error:")) return Created.refused(sup);

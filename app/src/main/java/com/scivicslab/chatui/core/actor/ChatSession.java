@@ -2967,32 +2967,7 @@ public class ChatSession extends Interpreter {
     }
 
     /**
-     * One blocking call to this conversation's model, whose streamed text is shown as "thinking" like the agent
-     * loop's own calls.
-     *
-     * @param prompt  what to ask
-     * @param noThink whether to ask the model to skip its thinking phase
-     * @return the model's reply text
-     * @throws Exception when the call fails
-     */
-    private String callModelOnce(String prompt, boolean noThink) throws Exception {
-        StringBuilder buf = new StringBuilder();
-        ProviderContext ctx = new ProviderContext(apiKey, List.of(), noThink, () -> {}).withCancel(cancelScope);
-        providerRef().askNow(p -> {
-            Consumer<ChatEvent> wrapped = event -> {
-                if ("delta".equals(event.type()) && event.content() != null) {
-                    buf.append(event.content());
-                    turnEmitter.accept(ChatEvent.thinking(event.content()));
-                }
-            };
-            p.sendPrompt(prompt, turnModel, wrapped, ctx);
-            return null;
-        }).get();
-        return buf.toString();
-    }
-
-    /**
-     * Whether the end-of-turn step runs. On unless {@code -Dchat-ui.reminder-decision=false}, which turns the
+     * Whether the end-of-turn step hands answers to the timekeeper to check. On unless {@code -Dchat-ui.reminder-decision=false}, which turns the
      * model call off for an instance that must not pay it (the test suite does, except where it tests the step).
      */
     private boolean reminderDecisionEnabled =
@@ -3043,25 +3018,30 @@ public class ChatSession extends Interpreter {
         }
     }
 
-    /** What the end-of-turn step decided last, for the record and for tests; {@code null} before the first turn ends. */
+    /** What the end-of-turn step did last, for the record and for tests; {@code null} before the first turn ends. */
     private String lastReminderDecision;
 
-    /** @return the line the end-of-turn step last wrote to the log, or {@code null} */
+    /**
+     * @return what the end-of-turn step came to: a decision that needed no model, or {@link #PROMISE_CHECK_HANDED_OVER}
+     *         when the timekeeper decides ({@link Timekeeper#lastPromiseDecision}); {@code null} before the first turn ends
+     */
     public String lastReminderDecision() {
         return lastReminderDecision;
     }
 
+    /** What {@link #lastReminderDecision} says when the timekeeper was given the answer to check. */
+    static final String PROMISE_CHECK_HANDED_OVER = "HANDED OVER | the timekeeper checks the answer for a promise";
+
     /**
-     * Agent-loop action at the end of a turn, after the final answer is fixed and before the turn ends: decides
+     * Agent-loop action at the end of a turn, after the final answer is fixed and before the turn ends: has it settled
      * whether the timekeeper must remind this conversation, so that a promised later report does not depend on
      * the model remembering to register one ({@code ReminderDecidedAtTheEndOfTheTurn_261114_oo01}).
      *
      * <ul>
      * <li>Requests this conversation sent for a request it received are still out: the timekeeper's child-reply watch
      * covers them. No model call; the log says so.</li>
-     * <li>Otherwise one small model call must answer {@code REGISTER <minutes or DEFAULT> | "<quote>"} or
-     * {@code NONE | <reason>}. Both are logged. On {@code REGISTER}, a reminder is registered with this
-     * conversation's timekeeper.</li>
+     * <li>Otherwise the answer is told to this conversation's timekeeper, which asks a model and registers the
+     * reminder. This turn does not wait for it: the next message in the queue goes on at once.</li>
      * </ul>
      *
      * @return always {@code success=true}: a failure here must not stop the turn from ending
@@ -3069,29 +3049,34 @@ public class ChatSession extends Interpreter {
     public ActionResult decideReminder() {
         // A turn that ends with a question promises nothing: the answer comes back as a new message.
         if (personQuestion != null) {
-            noteReminderDecision("NONE | the turn ended with a question to the person (ask_person)", null, null);
+            noteReminderDecision("NONE | the turn ended with a question to the person (ask_person)");
             return new ActionResult(true, "asked the person");
         }
         try {
-            decideReminderNow();
+            settleOrHandOverReminder();
         } catch (Exception e) {
             logger.log(Level.WARNING, "The end-of-turn reminder decision failed", e);
-            noteReminderDecision("SKIPPED | the decision failed: " + e.getMessage(), null, null);
+            noteReminderDecision("SKIPPED | the decision failed: " + e.getMessage());
         }
-        return new ActionResult(true, "reminder decided");
+        return new ActionResult(true, "reminder settled or handed over");
     }
 
-    private void decideReminderNow() throws Exception {
+    private void settleOrHandOverReminder() {
         if (!reminderDecisionEnabled) return;
         if (cancelScope.isCancelled() || cancelScope.isPauseRequested() || turnError != null || finalAnswer == null || finalAnswer.isBlank()) {
-            noteReminderDecision("SKIPPED | the turn has no final answer", null, null);
+            noteReminderDecision("SKIPPED | the turn has no final answer");
             return;
         }
         List<OpenRequests.Outstanding> out = openRequests.outstandingChildren();
         if (!out.isEmpty()) {
             noteReminderDecision("COVERED | covered by child-reply watch (" + out.size() + " request(s) still out: "
                     + out.stream().map(OpenRequests.Outstanding::requestId).collect(java.util.stream.Collectors.joining(", "))
-                    + ")", null, null);
+                    + ")");
+            return;
+        }
+        ActorRef<Timekeeper> keeper = system == null ? null : system.getActor(myChatName() + ".timekeeper");
+        if (keeper == null) {
+            noteReminderDecision("SKIPPED | no timekeeper to check the answer");
             return;
         }
         // Who the answer was written to: the conversation that asked, or the person.
@@ -3101,63 +3086,29 @@ public class ChatSession extends Interpreter {
         String asker = reminded != null ? reminded.asker() : turnOriginal != null ? openRequests.askerOf(turnOriginal) : null;
         if (asker == null) request = null;
         String addressee = asker == null ? "the person" : asker;
-        String now = java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEEE) z"));
-        // What finish() will emit: the text written before a decision was asked for, then the final step's.
-        String answerText = answerBeforeDecision != null && !answerBeforeDecision.isBlank()
-                ? answerBeforeDecision + "\n\n" + finalAnswer : finalAnswer;
-        String prompt = ReminderDecision.prompt(answerText, addressee, AskChatTool.unansweredFrom(myChatName()), now);
-        String reply;
-        try {
-            reply = callModelOnce(prompt, true);
-        } catch (Exception e) {
-            noteReminderDecision("SKIPPED | the model call failed: " + e.getMessage(), prompt, null);
-            return;
-        }
-        ReminderDecision decision = ReminderDecision.parse(reply, answerText);
-        if (decision.kind() != ReminderDecision.Kind.REGISTER) {
-            noteReminderDecision(decision.describe(), prompt, reply);
-            return;
-        }
-        long minutes = decision.minutes() != null ? decision.minutes() : Timekeeper.DEFAULT_PROMISE_REMINDER_MINUTES;
-        ActorRef<Timekeeper> keeper = system == null ? null : system.getActor(myChatName() + ".timekeeper");
-        if (keeper == null) {
-            noteReminderDecision("SKIPPED | no timekeeper to register with | " + decision.describe(), prompt, reply);
-            return;
-        }
-        String req = request;
-        String ask = asker;
         // An asker on another instance is reached through the link its request carried, recorded with the promise.
         OpenRequests.RemoteLink link = request == null ? null
                 : reminded != null ? reminded.link() : openRequests.linkOf(request);
-        int number = keeper.ask(k -> k.expectReport(req, ask, minutes, link)).get(5, TimeUnit.SECONDS);
-        noteReminderDecision("REGISTERED " + minutes + " min (reminder " + number + ") for "
-                + (request == null ? "the person" : "request " + request + " from " + asker) + " | \""
-                + decision.quote() + "\""
-                + (decision.minutes() == null ? " | no time in the answer: the default" : ""), prompt, reply);
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+        // What finish() will emit: the text written before a decision was asked for, then the final step's.
+        String answerText = answerBeforeDecision != null && !answerBeforeDecision.isBlank()
+                ? answerBeforeDecision + "\n\n" + finalAnswer : finalAnswer;
+        String prompt = ReminderDecision.prompt(answerText, addressee, AskChatTool.unansweredFrom(myChatName()),
+                now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEEE) z")));
+        PromiseCheck check = new PromiseCheck(prompt, answerText, request, asker, link,
+                new PromiseCheck.TurnStep(ioSession, ioTurnNo, stepCount + 1), now.toInstant().toEpochMilli());
+        keeper.tell(k -> k.checkPromise(check));
+        lastReminderDecision = PROMISE_CHECK_HANDED_OVER;
+        publishStatus();
     }
 
-    /**
-     * Writes the end-of-turn decision where a person can find it: the conversation's log, the screen's thinking
-     * trace, and the turn's record, as a step of its own that is not mistaken for the answer.
-     *
-     * @param decision what was decided, as one line
-     * @param prompt   the question put to the model, or {@code null} when none was
-     * @param reply    the model's reply, or {@code null} when none was asked
-     */
-    private void noteReminderDecision(String decision, String prompt, String reply) {
+    /** Writes a decision this turn made itself, with no model call, to the log, the turn's record and the thinking trace. */
+    private void noteReminderDecision(String decision) {
         lastReminderDecision = decision;
         publishStatus();
-        logToConversationSquad("INFO", "turn" + ioTurnNo + ": reminder decision: " + decision);
         turnEmitter.accept(ChatEvent.thinking("\n→ reminder: " + decision + "\n"));
-        if (prompt != null) { stepCount++; publishStatus(); }   // a model call was made: it is counted like the others
-        if (ioLog == null || ioSession < 0) return;
-        try {
-            String m = "TOOL: reminder_decision\nINPUT:\n" + (prompt == null ? "(no model call)" : prompt)
-                    + "\nOBSERVATION:\n" + (reply == null ? "" : "MODEL REPLY: " + reply + "\n") + "DECISION: " + decision;
-            ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/tool", m);
-        } catch (Exception e) {
-            logger.log(Level.WARNING, "I/O log reminder decision record failed", e);
-        }
+        new ReminderDecisionLog(chatId == null ? null : system, myChatName(), ioLog).write("ChatSession",
+                new PromiseCheck.TurnStep(ioSession, ioTurnNo, stepCount), decision, null, null);
     }
 
     /**

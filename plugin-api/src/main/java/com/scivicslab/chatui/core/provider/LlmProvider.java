@@ -304,6 +304,20 @@ public interface LlmProvider {
      */
     default PersistedLog persistedLog(int limit, long before) { return null; }
 
+    /**
+     * Whether this provider answers a question outside its conversation ({@link #prepareOneOff}), so that a project can
+     * choose one of its models for the helpers ({@code ProjectDefaultAndHelperModel_261228_oo01}).
+     */
+    default boolean answersOneOffs() { return false; }
+
+    /**
+     * Prepares one question outside the conversation: nothing is added to the history or the session, and no
+     * {@link ChatEvent} is emitted.
+     *
+     * @return the call to run, or {@code null} when this provider has no model to ask
+     */
+    default OneOffCall prepareOneOff(OneOffRequest request) { return null; }
+
     /** True if this provider supports interactive user prompts (tool permission dialogs, etc.). */
     default boolean supportsInteractivePrompts() { return false; }
 

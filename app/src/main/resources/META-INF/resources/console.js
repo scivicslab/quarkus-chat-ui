@@ -1558,6 +1558,7 @@
         var chatsOutcome = document.getElementById("projectprop-chats-outcome");
         if (chatsOutcome) chatsOutcome.textContent = "";
         projectPropListChats();
+        projectPropLoadModels();
         fetch("api/projects/" + encodeURIComponent(perspectiveProjectId))
             .then(function (r) {
                 if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1568,6 +1569,64 @@
                 if (dirEl) dirEl.value = body.workingDir || "";
                 projectPropStatus(projectPropNotice);
                 projectPropNotice = "";
+            })
+            .catch(function (err) { projectPropStatus("error: " + err.message); });
+    }
+
+    // The Default model and the Helper model (ProjectDefaultAndHelperModel_261228_oo01): a list each, saved when changed.
+    function projectPropLoadModels() {
+        var projectId = perspectiveProjectId;
+        ["default-model", "helper-model"].forEach(function (which) {
+            var select = document.getElementById("projectprop-" + which);
+            var outcome = document.getElementById("projectprop-" + which + "-outcome");
+            if (outcome) outcome.textContent = "";
+            if (select) { select.disabled = true; select.replaceChildren(new Option("loading...", "")); }
+        });
+        fetch("api/projects/" + encodeURIComponent(projectId) + "/models")
+            .then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+            })
+            .then(function (body) {
+                if (projectId !== perspectiveProjectId) return;   // the tab moved to another project meanwhile
+                projectPropFillModels("default-model", "Auto (Local LLM; Claude Code when an agent adds one)",
+                    body.defaultModel, body.options);
+                projectPropFillModels("helper-model",
+                    body.helperAuto ? "Auto (now: " + body.helperAuto + ")" : "Auto (now: no model available)",
+                    body.helperModel, body.options.filter(function (o) { return o.helper; }));
+            })
+            .catch(function (err) { projectPropStatus("error: " + err.message); });
+    }
+
+    function projectPropFillModels(which, autoLabel, chosen, options) {
+        var select = document.getElementById("projectprop-" + which);
+        if (!select) return;
+        select.replaceChildren(new Option(autoLabel, ""));
+        options.forEach(function (o) { select.add(new Option(o.label, o.value)); });
+        // Still the project's choice though its provider or server is not there now, so it is not shown as Auto.
+        if (chosen && !options.some(function (o) { return o.value === chosen; })) {
+            select.add(new Option(chosen + " (not available now)", chosen));
+        }
+        select.value = chosen || "";
+        select.disabled = false;
+    }
+
+    function projectPropSaveModel(which) {
+        var projectId = perspectiveProjectId;
+        if (!projectId) return;
+        var select = document.getElementById("projectprop-" + which);
+        var outcome = document.getElementById("projectprop-" + which + "-outcome");
+        projectPropStatus("saving...");
+        fetch("api/projects/" + encodeURIComponent(projectId) + "/" + which, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body: select.value
+        })
+            .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+            .then(function (res) {
+                projectPropStatus(res.ok ? "saved" : "error");
+                if (!res.ok) projectPropLoadModels();   // back to what the project still has
+                if (outcome) outcome.textContent = res.body.message || "";
             })
             .catch(function (err) { projectPropStatus("error: " + err.message); });
     }
@@ -1813,6 +1872,10 @@
         if (nameBtn) nameBtn.addEventListener("click", projectPropSaveName);
         if (dirBtn) dirBtn.addEventListener("click", projectPropSaveDir);
         if (addBtn) addBtn.addEventListener("click", projectPropAddChat);
+        ["default-model", "helper-model"].forEach(function (which) {
+            var select = document.getElementById("projectprop-" + which);
+            if (select) select.addEventListener("change", function () { projectPropSaveModel(which); });
+        });
         var deleteBtn = document.getElementById("projectprop-delete");
         if (deleteBtn) deleteBtn.addEventListener("click", projectPropDelete);
         var nameEl = document.getElementById("projectprop-name");

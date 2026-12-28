@@ -807,7 +807,7 @@ body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: 
     color: var(--text-secondary);
 }
 .projectprop-control { display: flex; align-items: center; gap: 8px; }
-.projectprop-control input[type="text"] {
+.projectprop-control input[type="text"], .projectprop-control select {
     flex: 1; min-width: 0; box-sizing: border-box; font-size: 12px; padding: 4px 6px;
     background: var(--bg-tertiary); color: var(--text-primary);
     border: 1px solid var(--control-border); border-radius: var(--radius);
