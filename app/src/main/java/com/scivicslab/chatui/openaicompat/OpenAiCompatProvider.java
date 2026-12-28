@@ -953,9 +953,9 @@ public class OpenAiCompatProvider implements LlmProvider {
     @Override
     public OneOffCall prepareOneOff(OneOffRequest request) {
         boolean named = request.model() != null && !request.model().isBlank();
-        OpenAiCompatClient client = named ? clientServing(request.model()) : clientForCompletionOutsideConversation();
+        String model = named ? request.model() : servedModel();
+        OpenAiCompatClient client = model == null ? null : clientServing(model);
         if (client == null) return null;
-        String model = named ? request.model() : currentModel();
         List<ChatMessage> oneShot = List.of(new ChatMessage.User(request.prompt()));
         int maxTokens = maxTokensFor(client, model, oneShot);
         if (request.onDelta() != null) {
@@ -971,9 +971,26 @@ public class OpenAiCompatProvider implements LlmProvider {
         });
     }
 
+    /**
+     * A model some server really offers: {@link #currentModel} when it is one of them, otherwise the first one offered.
+     * A configured name alone does not count: where no server answers, the caller has to look for another provider.
+     *
+     * @return the model, or {@code null} when no server has offered any
+     */
+    private String servedModel() {
+        if (!isServed(currentModel())) getAvailableModels();
+        String current = currentModel();
+        if (isServed(current)) return current;
+        return clients.stream().flatMap(c -> c.getCachedModels().stream()).findFirst().orElse(null);
+    }
+
+    private boolean isServed(String model) {
+        return model != null && clients.stream().anyMatch(c -> c.servesModel(model));
+    }
+
     /** The client of a model named by the caller; the servers are asked for their models when none is known to serve it. */
     private OpenAiCompatClient clientServing(String model) {
-        if (clients.stream().noneMatch(c -> c.servesModel(model))) getAvailableModels();
+        if (!isServed(model)) getAvailableModels();
         return selectClient(model);
     }
 
