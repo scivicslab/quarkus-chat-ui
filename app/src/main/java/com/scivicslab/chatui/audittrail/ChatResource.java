@@ -572,6 +572,52 @@ public class ChatResource {
     }
 
     /**
+     * The project's Default model and Helper model, and the models each can be set to
+     * ({@code ProjectDefaultAndHelperModel_261228_oo01}).
+     *
+     * @return {@code {"defaultModel", "helperModel", "helperAuto", "options": [{"value", "label", "helper"}]}}; a model
+     *         left to the program (Auto) is null
+     */
+    @GET
+    @Path("/{projectId}/models")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getProjectModels(@PathParam("projectId") String projectId) {
+        if (actorSystem.getProject(projectId) == null) {
+            return Response.status(404).entity(Map.of("type", "error", "message", "no such project")).build();
+        }
+        return Response.ok(actorSystem.projectModels(projectId)).build();
+    }
+
+    /**
+     * Sets the model the project's new conversations start on.
+     *
+     * @param choice {@code provider/model}; an empty body for Auto
+     * @return {@code {"type":"ok","message":...}}, or 400 with the reason
+     */
+    @POST
+    @Path("/{projectId}/default-model")
+    @Consumes(MediaType.TEXT_PLAIN)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response setDefaultModel(@PathParam("projectId") String projectId, String choice) {
+        return outcomeOf(actorSystem.setProjectModel(projectId, false, choice));
+    }
+
+    /** Sets the model that translates, narrates, suggests and checks promises; as {@link #setDefaultModel}. */
+    @POST
+    @Path("/{projectId}/helper-model")
+    @Consumes(MediaType.TEXT_PLAIN)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response setHelperModel(@PathParam("projectId") String projectId, String choice) {
+        return outcomeOf(actorSystem.setProjectModel(projectId, true, choice));
+    }
+
+    private static Response outcomeOf(String outcome) {
+        boolean refused = outcome.startsWith("error:");
+        return Response.status(refused ? 400 : 200)
+                .entity(Map.of("type", refused ? "error" : "ok", "message", outcome)).build();
+    }
+
+    /**
      * Replaces this conversation's agent loop with another workflow — the state machine it runs for
      * one turn.
      *

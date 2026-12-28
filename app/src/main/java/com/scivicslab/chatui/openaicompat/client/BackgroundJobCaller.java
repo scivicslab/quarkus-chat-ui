@@ -35,6 +35,13 @@ public final class BackgroundJobCaller {
         void pause(long millis) throws InterruptedException;
     }
 
+    /** The server has no job API: it is not the broker, and the same request goes to it as an ordinary completion. */
+    public static final class NoJobApi extends IOException {
+        NoJobApi(int status) {
+            super("The server has no job API (it answered " + status + ")");
+        }
+    }
+
     /** How often a job that is not done yet is asked about. */
     public static final long POLL_MILLIS = 2000;
 
@@ -53,6 +60,7 @@ public final class BackgroundJobCaller {
      * @param requestBody the chat completion request, as sent to {@code /v1/chat/completions}
      * @param submitterId the {@code X-Submitter-Id} the broker counts the job under
      * @return the body of the upstream chat completion response
+     * @throws NoJobApi    when the server is not the broker
      * @throws IOException when the broker refuses the job, forgets it, or the job fails
      */
     public String run(String model, String requestBody, String submitterId) throws IOException, InterruptedException {
@@ -60,6 +68,12 @@ public final class BackgroundJobCaller {
         Transport.Reply submitted = transport.post("/jobs/" + queue,
                 Map.of("Content-Type", "application/json", "X-Job-Priority", "background", "X-Submitter-Id", submitterId),
                 requestBody);
+        // The broker accepts a job with 202. An ordinary OpenAI-compatible server does not know the path, or answers every
+        // path with 200.
+        switch (submitted.status()) {
+            case 200, 404, 405, 501 -> throw new NoJobApi(submitted.status());
+            default -> { }
+        }
         if (submitted.status() != 202) {
             throw new IOException("The broker refused the job (" + submitted.status() + "): " + submitted.body());
         }

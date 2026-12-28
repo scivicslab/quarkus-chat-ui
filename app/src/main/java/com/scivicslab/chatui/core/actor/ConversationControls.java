@@ -58,6 +58,9 @@ public interface ConversationControls {
      */
     record ProviderOption(String value, String kind, ToolSet toolSet, String label) {}
 
+    /** @return the model the project's new conversations start on, or {@code null} when it chose none (Auto) */
+    default ModelChoice defaultModel(String projectId) { return null; }
+
     /** @return the providers this instance can put a conversation on, in the order the screen lists them */
     List<ProviderOption> providerOptions();
 

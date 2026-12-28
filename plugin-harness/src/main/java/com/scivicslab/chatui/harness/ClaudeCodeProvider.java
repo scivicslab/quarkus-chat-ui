@@ -2,6 +2,8 @@ package com.scivicslab.chatui.harness;
 
 import com.scivicslab.chatui.agent.ToolSet;
 import com.scivicslab.chatui.core.provider.LlmProvider;
+import com.scivicslab.chatui.core.provider.OneOffCall;
+import com.scivicslab.chatui.core.provider.OneOffRequest;
 import com.scivicslab.chatui.kernel.StateOwner;
 import com.scivicslab.chatui.plugin.ConversationMcp;
 import com.scivicslab.chatui.core.provider.ProviderCapabilities;
@@ -51,6 +53,7 @@ public class ClaudeCodeProvider implements LlmProvider {
     private final Path sessionFile;
     private final ClaudeTranscriptLog transcriptLog;
     private final ToolSet toolSet;
+    private final ClaudeOneOff oneOff;
     private final ConversationMcp mcp;
     /** The ids of the CLI's calls to the conversation's own tools, whose results are not passed on. */
     /**
@@ -96,6 +99,7 @@ public class ClaudeCodeProvider implements LlmProvider {
         this.sessionFile = settings.sessionFile(projectId, chatId, ID);
         this.transcriptLog = new ClaudeTranscriptLog(sessionFile, settings.claudeProjectsDir(),
                 ClaudeTranscriptLog.DEFAULT_TAIL_BYTES);
+        this.oneOff = new ClaudeOneOff("claude", settings.sessionDir());
         CliConfig config = CliConfig.defaults(settings.claudeModel());
         if (settings.permissionMode() != null && !settings.permissionMode().isBlank()) {
             config = config.withPermissionMode(settings.permissionMode().trim());
@@ -132,6 +136,21 @@ public class ClaudeCodeProvider implements LlmProvider {
             throw new IllegalStateException("could not write the MCP configuration " + file + ": " + e.getMessage(), e);
         }
         return file;
+    }
+
+    /** A question outside the conversation is a {@code claude -p} process of its own. */
+    @Override
+    public boolean answersOneOffs() { return true; }
+
+    /** {@inheritDoc} The whole answer is handed over in one piece. */
+    @Override
+    public OneOffCall prepareOneOff(OneOffRequest request) {
+        String model = request.model() == null || request.model().isBlank() ? ClaudeOneOff.DEFAULT_MODEL : request.model();
+        return new OneOffCall(model, () -> {
+            String answer = oneOff.ask(model, request.prompt());
+            if (answer != null && request.onDelta() != null) request.onDelta().accept(answer);
+            return answer;
+        });
     }
 
     /**
