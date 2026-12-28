@@ -114,7 +114,7 @@ public class OpenAiCompatProvider implements LlmProvider {
      * prompt estimate being wrong: a request whose real prompt was 4,700 tokens over the estimate was refused,
      * and every retry was refused again.
      */
-    static final int DEFAULT_MAX_REPLY_TOKENS = 65_536;
+    public static final int DEFAULT_MAX_REPLY_TOKENS = 65_536;
     /** Most tokens a reply is allowed to run to; {@link #DEFAULT_MAX_REPLY_TOKENS} unless set. */
     private int maxReplyTokens = DEFAULT_MAX_REPLY_TOKENS;
     /** The share of the window kept free for the same reason, when that is more than the minimum. */

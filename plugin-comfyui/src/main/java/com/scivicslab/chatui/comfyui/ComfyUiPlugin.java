@@ -5,6 +5,8 @@ import com.scivicslab.chatui.plugin.ImageBackend;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Adds ComfyUI as an image backend ({@code ImageBackendComfyUi_261223_oo01}) when {@code chat-ui.comfyui.url} names
@@ -12,8 +14,15 @@ import java.util.List;
  */
 public final class ComfyUiPlugin implements ChatUiPlugin {
 
-    /** The system property naming the server, such as {@code http://192.168.5.19:8188}. */
+    /** The start-up option naming the server, such as {@code http://192.168.5.19:8188}. */
     public static final String URL_PROPERTY = "chat-ui.comfyui.url";
+
+    private Function<String, Optional<String>> config = name -> Optional.empty();
+
+    @Override
+    public void configure(Function<String, Optional<String>> config) {
+        this.config = config;
+    }
 
     @Override
     public String id() {
@@ -22,7 +31,7 @@ public final class ComfyUiPlugin implements ChatUiPlugin {
 
     @Override
     public List<ImageBackend> imageBackends() {
-        return backendsFor(System.getProperty(URL_PROPERTY));
+        return backendsFor(config.apply(URL_PROPERTY).orElse(null));
     }
 
     /** @return the backend for the server at {@code url}, or none when it is blank */

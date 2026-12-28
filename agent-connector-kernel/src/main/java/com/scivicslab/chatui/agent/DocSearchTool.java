@@ -1,5 +1,7 @@
 package com.scivicslab.chatui.agent;
 
+import org.eclipse.microprofile.config.ConfigProvider;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -50,14 +52,8 @@ public final class DocSearchTool {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static String resolveBaseUrl() {
-        String p = System.getProperty("chatui.docsearch.url");
-        if (p != null && !p.isBlank()) return p.trim();
-        String e = System.getenv("DOCSEARCH_URL");
-        if (e != null && !e.isBlank()) return e.trim();
-        // html-saurus's reserved port per PortConvention_260719_oo01 (28005/28004 are retired).
-        return "http://localhost:28001";
-    }
+    /** html-saurus's reserved port per PortConvention_260719_oo01. */
+    public static final String DEFAULT_BASE_URL = "http://localhost:28001";
 
     /** Searches the internal docs; returns formatted hits, or a clear "unavailable/none" message.
      *  Semantic search is tried first (the RAG path), falling back to full-text, de-duplicated
@@ -234,12 +230,12 @@ public final class DocSearchTool {
     }
 
     /**
-     * The html-saurus base URL both this tool and {@link ReferenceLinkTool} call when no html-saurus node is known:
-     * {@code -Dchatui.docsearch.url}, else {@code $DOCSEARCH_URL}, else {@code http://localhost:28001}, read on the first
-     * call.
+     * The html-saurus base URL both this tool and {@link ReferenceLinkTool} call when no html-saurus node is known: the
+     * option {@code chat-ui.docsearch.url}, else {@value #DEFAULT_BASE_URL}.
      */
     public static String baseUrl() {
-        return resolveBaseUrl();
+        return ConfigProvider.getConfig().getOptionalValue("chat-ui.docsearch.url", String.class)
+                .map(String::strip).filter(url -> !url.isEmpty()).orElse(DEFAULT_BASE_URL);
     }
 
     /**

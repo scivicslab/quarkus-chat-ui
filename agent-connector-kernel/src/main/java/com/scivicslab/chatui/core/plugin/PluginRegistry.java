@@ -35,7 +35,17 @@ public class PluginRegistry {
     /** One loaded plugin, as reported by {@code GET /api/plugins}. */
     public record LoadedPlugin(String id, String source, List<String> providerKinds, List<String> toolNames) {}
 
-    private final ActorRef<PluginBook> owner = new ActorRef<>("plugin-registry", new PluginBook());
+    private final ActorRef<PluginBook> owner;
+
+    /** A registry whose plugins find every option unset. */
+    public PluginRegistry() {
+        this(name -> Optional.empty());
+    }
+
+    /** @param config reads an option by its name; handed to every plugin ({@link ChatUiPlugin#configure}) */
+    public PluginRegistry(Function<String, Optional<String>> config) {
+        owner = new ActorRef<>("plugin-registry", new PluginBook(config));
+    }
 
     private <R> R ask(Function<PluginBook, R> call) {
         try {

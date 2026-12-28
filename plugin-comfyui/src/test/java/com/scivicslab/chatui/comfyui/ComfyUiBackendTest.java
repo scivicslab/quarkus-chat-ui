@@ -173,6 +173,13 @@ class ComfyUiBackendTest {
         assertTrue(ComfyUiPlugin.backendsFor(null).isEmpty());
         assertTrue(ComfyUiPlugin.backendsFor(" ").isEmpty());
         assertEquals("comfyui", ComfyUiPlugin.backendsFor("http://192.168.5.19:8188").get(0).id());
+
+        // The URL comes from the start-up options, which the body reads from the command line, environment or YAML file.
+        ComfyUiPlugin plugin = new ComfyUiPlugin();
+        assertTrue(plugin.imageBackends().isEmpty());
+        plugin.configure(name -> "chat-ui.comfyui.url".equals(name)
+                ? java.util.Optional.of("http://192.168.5.19:8188") : java.util.Optional.empty());
+        assertEquals("comfyui", plugin.imageBackends().get(0).id());
     }
 
     private static void reply(com.sun.net.httpserver.HttpExchange ex, int code, byte[] body) throws java.io.IOException {

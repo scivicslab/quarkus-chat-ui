@@ -40,7 +40,7 @@ public class IoLogStore {
 
     private static final Logger LOG = Logger.getLogger(IoLogStore.class.getName());
 
-    @ConfigProperty(name = "chat-ui.iolog.db-path", defaultValue = "chat-ui-iolog")
+    @ConfigProperty(name = "chat-ui.iolog.db-path")
     String dbPath;
 
     /**
@@ -56,12 +56,12 @@ public class IoLogStore {
     // The instance's HTTP port, appended to the DB path so two instances on different ports never open
     // the same H2 file (H2 opens with AUTO_SERVER=TRUE; without this a second process would connect
     // into the first instance's database and the two would write to one shared store).
-    @ConfigProperty(name = "quarkus.http.port", defaultValue = "8080")
+    @ConfigProperty(name = "quarkus.http.port")
     int httpPort;
 
     // Lossless MVStore compression: the logged content is repetitive, so compression shrinks the
     // .mv.db file with no loss. Applies to newly written data.
-    @ConfigProperty(name = "chat-ui.iolog.compress", defaultValue = "true")
+    @ConfigProperty(name = "chat-ui.iolog.compress")
     boolean compress;
 
     // Recorded on every conversation session so that a database read outside this process can say

@@ -10,6 +10,8 @@ import com.scivicslab.chatui.plugin.ToolParameter;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * The plugin that lets a conversation reach the web ({@code ProviderAndToolPlugins_260912_oo01}):
@@ -20,7 +22,17 @@ import java.util.List;
  */
 public class WebToolsPlugin implements ChatUiPlugin {
 
+    /** The mail address told to OpenAlex with each search; unset means none. */
+    private static final String MAILTO = "chat-ui.openalex.mailto";
+
+    private Function<String, Optional<String>> config = name -> Optional.empty();
+
     @Override public String id() { return "web-tools"; }
+
+    @Override
+    public void configure(Function<String, Optional<String>> config) {
+        this.config = config;
+    }
 
     @Override
     public List<ConversationTool> tools() {
@@ -80,7 +92,7 @@ public class WebToolsPlugin implements ChatUiPlugin {
     }
 
     /** {@code scholar_search(query, sort, year_from, limit)}: works from OpenAlex with abstracts. */
-    static final class ScholarSearch implements ConversationTool {
+    final class ScholarSearch implements ConversationTool {
         @Override public String name() { return "scholar_search"; }
 
         @Override
@@ -108,7 +120,8 @@ public class WebToolsPlugin implements ChatUiPlugin {
         @Override
         public String execute(String argumentsJson) {
             return ScholarSearchTool.search(input(argumentsJson, "query"), input(argumentsJson, "sort"),
-                    input(argumentsJson, "year_from"), input(argumentsJson, "limit"));
+                    input(argumentsJson, "year_from"), input(argumentsJson, "limit"),
+                    config.apply(MAILTO).orElse(null));
         }
     }
 }

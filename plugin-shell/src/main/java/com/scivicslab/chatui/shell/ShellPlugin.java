@@ -7,6 +7,8 @@ import org.json.JSONObject;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * The plugin that gives a conversation a shell ({@code ProviderAndToolPlugins_260912_oo01}).
@@ -22,10 +24,17 @@ import java.util.List;
  */
 public class ShellPlugin implements ChatUiPlugin {
 
-    /** The property the body reads for the directory the conversation calls its own. */
+    /** The option the body reads for the directory the conversation calls its own. */
     private static final String WRITE_ROOT = "chat-ui.write-root";
 
+    private Function<String, Optional<String>> config = name -> Optional.empty();
+
     @Override public String id() { return "shell"; }
+
+    @Override
+    public void configure(Function<String, Optional<String>> config) {
+        this.config = config;
+    }
 
     @Override
     public List<ConversationTool> tools() {
@@ -33,15 +42,12 @@ public class ShellPlugin implements ChatUiPlugin {
     }
 
     /** Where a command starts: the conversation's working directory, or the process's own. */
-    static Path workingDirectory() {
-        String configured = System.getProperty(WRITE_ROOT);
-        return (configured == null || configured.isBlank())
-                ? Path.of("").toAbsolutePath()
-                : Path.of(configured).toAbsolutePath().normalize();
+    Path workingDirectory() {
+        return Path.of(config.apply(WRITE_ROOT).map(String::strip).orElse("")).toAbsolutePath().normalize();
     }
 
     /** {@code bash(command)}: one command through {@code /bin/sh -c}, output and status returned. */
-    static final class Bash implements ConversationTool {
+    final class Bash implements ConversationTool {
         @Override public String name() { return "bash"; }
 
         @Override

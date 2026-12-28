@@ -156,6 +156,13 @@
       <groupId>io.quarkus</groupId>
       <artifactId>quarkus-agroal</artifactId>
     </dependency>
+    <!-- Reads the YAML file named by chat-ui.config (StartupOptionSources). The library alone, not the extension
+         quarkus-config-yaml: the extension also reads config/application.yaml of the directory the process is started
+         in, which may belong to another program. -->
+    <dependency>
+      <groupId>io.smallrye.config</groupId>
+      <artifactId>smallrye-config-source-yaml</artifactId>
+    </dependency>
     <!-- Health probe for Kubernetes, per the project standard -->
     <dependency>
       <groupId>io.quarkus</groupId>

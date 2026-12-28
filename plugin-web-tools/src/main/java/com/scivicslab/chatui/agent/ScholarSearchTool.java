@@ -47,7 +47,6 @@ public final class ScholarSearchTool {
     static final int ABSTRACT_CHARS = 900;
     /** Minimum spacing between two calls to OpenAlex. */
     static final long MIN_INTERVAL_MS = 3_000;
-    static final String MAILTO_PROPERTY = "chat-ui.openalex.mailto";
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -64,13 +63,14 @@ public final class ScholarSearchTool {
      * @param sort     {@code "relevance"} (default) or {@code "cited"} (most cited first)
      * @param yearFrom earliest publication year, or blank for no limit
      * @param limit    how many works to return, 1–{@value #MAX_LIMIT}; blank for {@value #DEFAULT_LIMIT}
+     * @param mailto   the mail address told to OpenAlex, or {@code null} for none
      * @return the formatted works, or a text starting with {@code error: }
      */
-    public static String search(String query, String sort, String yearFrom, String limit) {
+    public static String search(String query, String sort, String yearFrom, String limit, String mailto) {
         if (query == null || query.isBlank()) return "error: query required";
         Integer year = parseYear(yearFrom);
         int n = parseLimit(limit);
-        String url = buildUrl(query, sort, year, n, System.getProperty(MAILTO_PROPERTY));
+        String url = buildUrl(query, sort, year, n, mailto);
         try {
             pace();
             LOG.info("scholar_search: " + url);

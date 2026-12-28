@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,7 +26,11 @@ class HarnessPluginTest {
 
     private static ProviderCreationContext ctx(Path dir, ToolSet toolSet) {
         return new ProviderCreationContext("project1", "01", dir, toolSet, 28039,
-                key -> key.equals("chat-ui.harness.session-dir") ? Optional.of(dir.toString()) : Optional.empty(), null);
+                key -> Optional.ofNullable(Map.of(
+                        "chat-ui.harness.session-dir", dir.toString(),
+                        "chat-ui.harness.claude-projects-dir", dir.toString(),
+                        "chat-ui.harness.permission-mode", "bypassPermissions",
+                        "chat-ui.harness.claude-model", "sonnet").get(key)), null);
     }
 
     private static LlmProviderFactory factory(String kind) {
