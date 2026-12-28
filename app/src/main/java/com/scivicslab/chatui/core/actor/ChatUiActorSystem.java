@@ -1852,7 +1852,7 @@ public class ChatUiActorSystem implements ConversationControls {
 
         // Timekeeper — this conversation's watch over time, deleted with it
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).
-        conversationSquadRef.createChild(conversationSquadRef.getName() + ".timekeeper",
+        ActorRef<Timekeeper> timekeeperRef = conversationSquadRef.createChild(conversationSquadRef.getName() + ".timekeeper",
                 new Timekeeper(qualifiedName, chatSessionIIAR, promptQueueRef, event -> sseRef.tell(c -> c.emit(event)),
                         TimeUnit.MINUTES.toMillis(minutesSetting("chat-ui.timekeeper.urgent-wait-minutes",
                                 Timekeeper.DEFAULT_URGENT_WAIT_MINUTES)),
@@ -1872,6 +1872,14 @@ public class ChatUiActorSystem implements ConversationControls {
                             Long since = c.runningSinceDirect();
                             return new Timekeeper.TargetState(true, since != null, since == null ? 0 : since);
                         }));
+
+        // The check of a finished answer for a promised report blocks on a model, so it runs as a message of an actor of
+        // its own, on the managed pool; its result comes back to the timekeeper as a message
+        // (ReminderDecidedAtTheEndOfTheTurn_261114_oo01).
+        ActorRef<Object> promiseCaller = conversationSquadRef.createChild(timekeeperRef.getName() + ".call", new Object());
+        ReminderDecisionLog decisionLog = new ReminderDecisionLog(actorSystem, qualifiedName, ioLogStore);
+        timekeeperRef.tell(k -> k.checksPromisesWith(prompt -> askLocalAsBackgroundJob(prompt, "promisecheck")[0],
+                call -> promiseCaller.tellNow(o -> call.run()), timekeeperRef::tell, decisionLog));
 
         // The right-pane Workflow's interpreter and the dispatcher that carries out its actions, both children of this
         // conversation, so each conversation runs its own and they go with it (ConversationWorkflowPanel_261215_oo01).
@@ -1924,7 +1932,7 @@ public class ChatUiActorSystem implements ConversationControls {
         var keeper = new com.scivicslab.chatui.suggestprompt.SuggestPromptKeeper(qualifiedName, suggestRepository,
                 new com.scivicslab.chatui.suggestprompt.IoLogTurns(new IoLogHistory(ioLogStore), qualifiedName,
                         chatSessionIIAR::finishedTurnDirect),
-                new com.scivicslab.chatui.suggestprompt.RecordedModel(this::askLocalAsBackgroundJob, this::askLocalOnly,
+                new com.scivicslab.chatui.suggestprompt.RecordedModel(prompt -> askLocalAsBackgroundJob(prompt, "suggestprompt"), this::askLocalOnly,
                         text -> recordPromptSuggestion(qualifiedName, text)),
                 call -> caller.tellNow(o -> call.run()),
                 () -> suggestRelationOf(projectId, chatId), System::currentTimeMillis,
@@ -1943,13 +1951,14 @@ public class ChatUiActorSystem implements ConversationControls {
         }
     }
 
-    /** One completion from the local LLM Translate uses, outside any conversation; gives up after two minutes. */
     /**
-     * The work-frame update's call: a BACKGROUND job on the GPU broker, so it gives way to the calls a person waits for.
-     * Nobody waits for it, so it has no cutoff.
+     * A call nobody waits for (the work-frame update, the check of an answer for a promise): a BACKGROUND job on the GPU
+     * broker, so it gives way to the calls a person waits for, and has no cutoff.
+     *
+     * @param purpose what the broker counts the job under, after this instance's name
      */
-    private String[] askLocalAsBackgroundJob(String prompt) throws Exception {
-        String submitter = "chat-ui-" + httpPort + ".suggestprompt";
+    private String[] askLocalAsBackgroundJob(String prompt, String purpose) throws Exception {
+        String submitter = "chat-ui-" + httpPort + "." + purpose;
         OpenAiCompatProvider.PreparedCompletion call = translator()
                 .ask(p -> ((OpenAiCompatProvider) p).prepareCompletionAsBackgroundJob(prompt, submitter)).get();
         if (call == null) return new String[] { null, null };
@@ -1957,6 +1966,7 @@ public class ChatUiActorSystem implements ConversationControls {
         return new String[] { call.run().get(), call.model() };
     }
 
+    /** One completion from the local LLM Translate uses, outside any conversation; gives up after two minutes. */
     private String[] askLocalOnly(String prompt) throws Exception {
         return translator().ask(p -> {
             OpenAiCompatProvider local = (OpenAiCompatProvider) p;

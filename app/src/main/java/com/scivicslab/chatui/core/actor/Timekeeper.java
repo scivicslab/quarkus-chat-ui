@@ -17,7 +17,7 @@ import com.scivicslab.chatui.core.rest.ChatEvent;
  * One conversation's watch over time ({@code TimekeeperPausesATurnForAnUrgentRequest_261107_oo01}). A child of
  * the conversation, deleted with it, and checked every {@link TimekeeperTicker#TICK_SECONDS} seconds.
  *
- * <p>It does two things, both to its own conversation only:</p>
+ * <p>What it does, all of it to its own conversation only:</p>
  * <ul>
  * <li>When the conversation is running a turn and the urgent item at the front of its queue has waited longer
  * than {@link #urgentWaitMillis}, it pauses that turn ({@link ChatSession#pauseForUrgent}). The urgent request is
@@ -29,6 +29,8 @@ import com.scivicslab.chatui.core.rest.ChatEvent;
  * <li>When a report the conversation promised was registered with {@code expect_report} and its time has come,
  * it puts one reminder into the conversation's queue, naming the request; the answer of the turn the reminder
  * starts goes to the asker as a follow-up ({@code ReplyDecisionAndPromisedReport_261108_oo01}).</li>
+ * <li>When a turn has ended, it finds out whether the answer promises a later report, and registers the reminder
+ * itself ({@link #checkPromise}, {@code ReminderDecidedAtTheEndOfTheTurn_261114_oo01}).</li>
  * </ul>
  *
  * <p>It reads the conversation's state without waiting for a running turn ({@link ChatSessionIIAR#isBusyDirect},
@@ -221,6 +223,92 @@ public class Timekeeper {
         int number = promised.expect(requestId, asker, System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes), link);
         record();
         return number;
+    }
+
+    /** A blocking call to a model outside any conversation: the question in, its reply out. */
+    @FunctionalInterface
+    public interface Judge {
+        /** @return the model's reply, or {@code null} when it gave none */
+        String ask(String prompt) throws Exception;
+    }
+
+    private Judge judge;
+    private Consumer<Runnable> launcher;
+    private Consumer<Consumer<Timekeeper>> self;
+    private ReminderDecisionLog decisionLog;
+    private String lastPromiseDecision;
+
+    /**
+     * Gives this timekeeper what it needs to check answers for promises
+     * ({@code ReminderDecidedAtTheEndOfTheTurn_261114_oo01}).
+     *
+     * @param judge       the model call; it blocks
+     * @param launcher    runs the call away from this actor's mailbox, so that ticks go on while the model works
+     * @param self        puts a message into this actor's own mailbox; the call's result comes back through it
+     * @param decisionLog where each decision is written
+     */
+    void checksPromisesWith(Judge judge, Consumer<Runnable> launcher, Consumer<Consumer<Timekeeper>> self,
+                            ReminderDecisionLog decisionLog) {
+        this.judge = judge;
+        this.launcher = launcher;
+        this.self = self;
+        this.decisionLog = decisionLog;
+    }
+
+    /**
+     * Finds out whether a finished answer promises a later report, and registers the reminder when it does. The model
+     * is asked on another actor and its reply comes back as a message, so neither the conversation's turn nor this
+     * timekeeper waits for it. Nothing is registered when the model cannot be asked; the log says why.
+     */
+    void checkPromise(PromiseCheck check) {
+        if (judge == null) {
+            settle(check, "SKIPPED | this timekeeper has no model to ask", null);
+            return;
+        }
+        launcher.accept(() -> {
+            String reply = null;
+            String failure = null;
+            try {
+                reply = judge.ask(check.prompt());
+                if (reply == null) failure = "the model gave no reply";
+            } catch (Exception e) {
+                failure = String.valueOf(e.getMessage());
+            }
+            String got = reply;
+            String why = failure;
+            self.accept(k -> k.promiseChecked(check, got, why));
+        });
+    }
+
+    private void promiseChecked(PromiseCheck check, String reply, String failure) {
+        if (failure != null) {
+            settle(check, "SKIPPED | the model call failed: " + failure, null);
+            return;
+        }
+        ReminderDecision decision = ReminderDecision.parse(reply, check.answerText());
+        if (decision.kind() != ReminderDecision.Kind.REGISTER) {
+            settle(check, decision.describe(), reply);
+            return;
+        }
+        long minutes = decision.minutes() != null ? decision.minutes() : DEFAULT_PROMISE_REMINDER_MINUTES;
+        // Counted from the answer, not from the model's reply, which may come minutes later.
+        int number = promised.expect(check.requestId(), check.asker(),
+                check.askedAt() + TimeUnit.MINUTES.toMillis(minutes), check.link());
+        record();
+        settle(check, "REGISTERED " + minutes + " min (reminder " + number + ") for "
+                + (check.requestId() == null ? "the person" : "request " + check.requestId() + " from " + check.asker())
+                + " | \"" + decision.quote() + "\""
+                + (decision.minutes() == null ? " | no time in the answer: the default" : ""), reply);
+    }
+
+    private void settle(PromiseCheck check, String decision, String reply) {
+        lastPromiseDecision = decision;
+        if (decisionLog != null) decisionLog.write("Timekeeper", check.at(), decision, check.prompt(), reply);
+    }
+
+    /** @return what the last check of an answer for a promise came to, as one line, or {@code null} before the first */
+    public String lastPromiseDecision() {
+        return lastPromiseDecision;
     }
 
     /** @return the promised reports waiting for their time, soonest first, for the record and for tests */

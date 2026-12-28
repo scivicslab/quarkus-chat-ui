@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The step at the end of every turn that decides whether the timekeeper must remind the conversation, with the
- * model's answer to the question stubbed ({@code ReminderDecidedAtTheEndOfTheTurn_261114_oo01}).
+ * The step at the end of every turn that has the timekeeper find out whether the answer promises a later report, with
+ * the reply of the model the timekeeper asks stubbed ({@code ReminderDecidedAtTheEndOfTheTurn_261114_oo01}).
  */
 class ReminderStepTest {
 
@@ -64,9 +64,16 @@ class ReminderStepTest {
         }
     }
 
-    private record Squad(ChatSessionIIAR chat, ActorRef<PromptQueue> queue, ActorRef<Timekeeper> keeper) {}
+    private record Squad(ChatSessionIIAR chat, ActorRef<PromptQueue> queue, ActorRef<Timekeeper> keeper,
+                         List<String> checks) {}
 
+    /** A conversation whose answers the timekeeper finds to promise nothing. */
     private static Squad squad(IIActorSystem system, String chatId, Scripted provider) {
+        return squad(system, chatId, provider, prompt -> "NONE | nothing promised");
+    }
+
+    /** @param judge the model the timekeeper asks; what it was asked is kept in {@link Squad#checks} */
+    private static Squad squad(IIActorSystem system, String chatId, Scripted provider, Timekeeper.Judge judge) {
         ChatSessionIIAR iiar = new ChatSessionIIAR("project1/chat-" + chatId + ".chat", provider,
                 Optional.empty(), null, system);
         system.addIIActor(iiar);
@@ -81,7 +88,14 @@ class ReminderStepTest {
         queue.tellNow(q -> q.setSelf(queue)).join();
         ActorRef<Timekeeper> keeper = iiar.createChild("project1/chat-" + chatId + ".timekeeper",
                 new Timekeeper("project1/chat-" + chatId, iiar, queue, e -> { }, 600_000, 300_000));
-        return new Squad(iiar, queue, keeper);
+        ActorRef<Object> caller = iiar.createChild(keeper.getName() + ".call", new Object());
+        List<String> checks = new CopyOnWriteArrayList<>();
+        keeper.tellNow(k -> k.checksPromisesWith(prompt -> {
+            checks.add(prompt);
+            return judge.ask(prompt);
+        }, call -> caller.tellNow(o -> call.run()), keeper::tell,
+                new ReminderDecisionLog(system, "project1/chat-" + chatId, null))).join();
+        return new Squad(iiar, queue, keeper, checks);
     }
 
     private static void personTypes(Squad squad, String text) {
@@ -90,7 +104,9 @@ class ReminderStepTest {
     }
 
     private static String decisionOf(Squad squad) {
-        return squad.chat().askNow(a -> ((ChatSession) a).lastReminderDecision()).join();
+        String ofTheTurn = squad.chat().askNow(a -> ((ChatSession) a).lastReminderDecision()).join();
+        return ChatSession.PROMISE_CHECK_HANDED_OVER.equals(ofTheTurn)
+                ? squad.keeper().askNow(Timekeeper::lastPromiseDecision).join() : ofTheTurn;
     }
 
     private static String waitForDecision(Squad squad) throws Exception {
@@ -122,8 +138,8 @@ class ReminderStepTest {
     @Test
     void aPromiseWithNoStatedTimeRegistersTheDefaultTenMinutes() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-default");
-        Scripted model = new Scripted(false, 0, PROMISE, "REGISTER DEFAULT | \"I will report back when it is done.\"");
-        Squad one = squad(system, "01", model);
+        Scripted model = new Scripted(false, 0, PROMISE);
+        Squad one = squad(system, "01", model, p -> "REGISTER DEFAULT | \"I will report back when it is done.\"");
         personTypes(one, "run the survey");
 
         String decision = waitForDecision(one);
@@ -133,16 +149,16 @@ class ReminderStepTest {
         assertNull(p.get(0).requestId(), "a promise to the person is registered with no request, as expect_report on its own id is");
         assertNull(p.get(0).asker());
         assertDueInAbout(10, p.get(0).dueAt());
-        assertEquals(2, model.prompts.size(), "one answer, one small decision call");
-        assertTrue(model.prompts.get(1).contains("FINAL ANSWER:\n" + PROMISE), "the call shows the final answer");
+        assertEquals(1, model.prompts.size(), "the conversation's own model is asked for the answer only");
+        assertEquals(1, one.checks().size());
+        assertTrue(one.checks().get(0).contains("FINAL ANSWER:\n" + PROMISE), "the call shows the final answer");
     }
 
     @Test
     void aTimeTheAnswerStatesIsUsed() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-stated");
-        Scripted model = new Scripted(false, 0, "I will check again in 20 minutes.",
-                "REGISTER 20 | \"I will check again in 20 minutes.\"");
-        Squad one = squad(system, "01", model);
+        Scripted model = new Scripted(false, 0, "I will check again in 20 minutes.");
+        Squad one = squad(system, "01", model, p -> "REGISTER 20 | \"I will check again in 20 minutes.\"");
         personTypes(one, "watch it");
 
         assertTrue(waitForDecision(one).startsWith("REGISTERED 20 min"));
@@ -152,21 +168,21 @@ class ReminderStepTest {
     @Test
     void noneRegistersNothingAndIsLoggedWithItsReason() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-none");
-        Scripted model = new Scripted(false, 0, "Tokyo is the capital of Japan.", "NONE | the answer is complete");
-        Squad one = squad(system, "01", model);
+        Scripted model = new Scripted(false, 0, "Tokyo is the capital of Japan.");
+        Squad one = squad(system, "01", model, p -> "NONE | the answer is complete");
         personTypes(one, "capital?");
 
         String decision = waitForDecision(one);
         assertEquals("NONE | the answer is complete", decision);
         assertEquals(List.of(), pending(one));
-        assertEquals(2, model.prompts.size(), "NONE is still an explicit decision, asked for on every turn");
+        assertEquals(1, one.checks().size(), "NONE is still an explicit decision, asked for on every turn");
     }
 
     @Test
     void aPromiseTheAnswerDoesNotMakeIsNotRegistered() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-invented");
-        Scripted model = new Scripted(false, 0, "Tokyo is the capital of Japan.", "REGISTER DEFAULT | \"I will phone you\"");
-        Squad one = squad(system, "01", model);
+        Scripted model = new Scripted(false, 0, "Tokyo is the capital of Japan.");
+        Squad one = squad(system, "01", model, p -> "REGISTER DEFAULT | \"I will phone you\"");
         personTypes(one, "capital?");
 
         String decision = waitForDecision(one);
@@ -177,12 +193,77 @@ class ReminderStepTest {
     @Test
     void anUnreadableDecisionRegistersNothingAndSaysSo() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-unreadable");
-        Scripted model = new Scripted(false, 0, PROMISE, "Hmm, maybe a reminder would be good.");
-        Squad one = squad(system, "01", model);
+        Scripted model = new Scripted(false, 0, PROMISE);
+        Squad one = squad(system, "01", model, p -> "Hmm, maybe a reminder would be good.");
         personTypes(one, "run the survey");
 
         assertTrue(waitForDecision(one).startsWith("UNREADABLE"));
         assertEquals(List.of(), pending(one));
+    }
+
+    /**
+     * The next message in the queue does not wait for the check of the last answer: while the model that checks it is
+     * still working, the next turn starts and ends. The reminder is registered when the model is done, counted from the
+     * answer.
+     */
+    @Test
+    void theNextMessageInTheQueueDoesNotWaitForASlowCheck() throws Exception {
+        IIActorSystem system = new IIActorSystem("reminder-step-slow");
+        CompletableFuture<Void> checking = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        Scripted model = new Scripted(false, 0, PROMISE, "Tokyo.");
+        Squad one = squad(system, "01", model, p -> {
+            if (!p.contains(PROMISE)) return "NONE | complete";
+            checking.complete(null);
+            release.get(30, TimeUnit.SECONDS);
+            return "REGISTER 20 | \"I will report back when it is done.\"";
+        });
+        personTypes(one, "run the survey");
+        personTypes(one, "capital?");
+
+        Waits.join(checking, 10_000, "the check of the first answer");
+        Waits.until(25, 10_000, () -> model.prompts.size() >= 2 && !one.chat().isBusyDirect());
+        assertEquals(2, model.prompts.size(), "the second message was sent while the first answer was still being checked");
+        assertTrue(!one.chat().isBusyDirect(), "and its turn ended");
+        assertEquals(List.of(), pending(one), "the first answer's check is not done yet");
+        // The timekeeper itself is free meanwhile: its own mailbox answers.
+        assertEquals(10, one.keeper().ask(Timekeeper::urgentWaitMinutes).get(5, TimeUnit.SECONDS));
+
+        release.complete(null);
+        Waits.until(25, 10_000, () -> !pending(one).isEmpty());
+        assertDueInAbout(20, pending(one).get(0).dueAt());
+    }
+
+    /** A model that takes long to reply does not push the reminder back. */
+    @Test
+    void aStatedTimeCountsFromTheAnswerAndNotFromTheCheck() {
+        IIActorSystem system = new IIActorSystem("reminder-step-counted-from");
+        Squad one = squad(system, "01", new Scripted(false, 0, "x"), p -> "REGISTER 30 | \"in 30 minutes\"");
+        long answered = System.currentTimeMillis() - 12 * 60_000L;
+        one.keeper().tell(k -> k.checkPromise(new PromiseCheck("q", "The report comes in 30 minutes.", null, null, null,
+                new PromiseCheck.TurnStep(-1, 7, 2), answered)));
+        Waits.until(25, 10_000, () -> !pending(one).isEmpty());
+        assertEquals(answered + 30 * 60_000L, pending(one).get(0).dueAt());
+    }
+
+    /** The timekeeper's decision goes into the record of the turn it is about, whatever turn runs by then. */
+    @Test
+    void theDecisionIsRecordedInTheTurnItIsAbout(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        com.scivicslab.chatui.core.iolog.IoLogStore log = new com.scivicslab.chatui.core.iolog.IoLogStore();
+        log.useDatabaseAt(dir.resolve("reminder").toString());
+        try {
+            long session = log.ensureSession("project1/chat-01");
+            new ReminderDecisionLog(null, "project1/chat-01", log).write("Timekeeper",
+                    new PromiseCheck.TurnStep(session, 7, 3), "NONE | complete", "the question", "NONE | complete");
+            log.flush();
+            List<com.scivicslab.chatui.core.provider.PersistedLog.Entry> entries =
+                    new com.scivicslab.chatui.core.iolog.IoLogHistory(log).read("project1/chat-01", 10, Long.MAX_VALUE).entries();
+            assertEquals(1, entries.size(), entries.toString());
+            assertTrue(entries.get(0).toString().contains("turn7/step3/tool TOOL: reminder_decision"),
+                    entries.toString());
+        } finally {
+            log.store().close();
+        }
     }
 
     /** The turn ends, and answers, even when the decision call fails. */
@@ -190,9 +271,9 @@ class ReminderStepTest {
     void aFailedDecisionCallDoesNotKeepTheTurnFromEnding() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-failing");
         Scripted asker = new Scripted(false, 0, "noted");
-        Scripted worker = new Scripted(false, 2, "the answer", "unused");
+        Scripted worker = new Scripted(false, 0, "the answer");
         squad(system, "01", asker);
-        Squad two = squad(system, "02", worker);
+        Squad two = squad(system, "02", worker, p -> { throw new IllegalStateException("model unavailable"); });
 
         AskChatTool.send(system, "project1", "01", "02", "do it", "project1/chat-01:s1:t1:r1");
         String decision = waitForDecision(two);
@@ -207,10 +288,9 @@ class ReminderStepTest {
     void aPromiseToTheAskerIsRegisteredForTheRequest() throws Exception {
         IIActorSystem system = new IIActorSystem("reminder-step-asker");
         Scripted asker = new Scripted(false, 0, "noted");
-        Scripted worker = new Scripted(false, 0, "Started. I will send the full report in 30 minutes.",
-                "REGISTER 30 | \"I will send the full report in 30 minutes.\"");
+        Scripted worker = new Scripted(false, 0, "Started. I will send the full report in 30 minutes.");
         squad(system, "01", asker);
-        Squad two = squad(system, "02", worker);
+        Squad two = squad(system, "02", worker, p -> "REGISTER 30 | \"I will send the full report in 30 minutes.\"");
 
         AskChatTool.send(system, "project1", "01", "02", "do it", "project1/chat-01:s1:t1:r1");
         assertTrue(waitForDecision(two).startsWith("REGISTERED 30 min"));
@@ -227,7 +307,7 @@ class ReminderStepTest {
         IIActorSystem system = new IIActorSystem("reminder-step-covered");
         Scripted asker = new Scripted(false, 0, "noted");
         Scripted worker = new Scripted(false, 0, invoke("ask_chat", "chatId", "03", "prompt", "side job"),
-                "Delegated. I will report when chat-03 answers.", "REGISTER DEFAULT | \"I will report when chat-03 answers.\"");
+                "Delegated. I will report when chat-03 answers.");
         Scripted busy = new Scripted(true, 0, "ok");
         squad(system, "01", asker);
         Squad two = squad(system, "02", worker);
@@ -238,7 +318,8 @@ class ReminderStepTest {
         AskChatTool.send(system, "project1", "01", "02", "do the work", "project1/chat-01:s1:t1:r1");
         String decision = waitForDecision(two);
         assertTrue(decision.startsWith("COVERED | covered by child-reply watch"), decision);
-        assertEquals(2, worker.prompts.size(), "the request and the tool result: no third call for the decision");
+        assertEquals(2, worker.prompts.size(), "the request and the tool result");
+        assertEquals(List.of(), two.checks(), "no model call for the decision");
         assertEquals(List.of(), pending(two));
         busy.release.complete(null);
     }
@@ -280,7 +361,8 @@ class ReminderStepTest {
         assertTrue(decision.startsWith("COVERED | covered by child-reply watch"), "the request is counted as out: " + decision);
         assertEquals(1, one.chat().outstandingChildrenDirect().size());
         assertEquals("project1/chat-02", one.chat().outstandingChildrenDirect().get(0).target());
-        assertEquals(2, liaison.prompts.size(), "the covered turn made no decision call");
+        assertEquals(2, liaison.prompts.size());
+        assertEquals(List.of(), one.checks(), "the covered turn made no decision call");
 
         keeper.tick(System.currentTimeMillis() + 1);
         keeper.tick(System.currentTimeMillis() + 2);
