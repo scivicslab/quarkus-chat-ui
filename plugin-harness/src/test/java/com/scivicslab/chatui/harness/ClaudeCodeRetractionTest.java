@@ -40,4 +40,17 @@ class ClaudeCodeRetractionTest {
         assertEquals(List.of("delta", "retraction", "delta"), sent.stream().map(ChatEvent::type).toList(), sent.toString());
         assertEquals("u-a0,u-a", sent.get(1).content());
     }
+
+    @Test
+    void textWithdrawnByTheParserReachesTheConversationWithItsText() throws Exception {
+        Path dir = Files.createTempDirectory("provider-withdrawn-test");
+        ClaudeCodeProvider provider = new ClaudeCodeProvider(
+                new HarnessSettings("default", dir, 1, "sonnet", null, dir), "p", "c", dir,
+                com.scivicslab.chatui.agent.ToolSet.FULL);
+        List<ChatEvent> sent = new ArrayList<>();
+        provider.dispatch(StreamEvent.text(StreamEvent.TEXT_WITHDRAWN, "Hal"), sent::add, new boolean[1], new boolean[1]);
+
+        assertEquals("text_withdrawn", sent.get(0).type());
+        assertEquals("Hal", sent.get(0).content());
+    }
 }

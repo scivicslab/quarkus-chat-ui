@@ -127,4 +127,25 @@ class SseConnectionReplayTest {
             assertTrue(rig.open().events().isEmpty());
         }
     }
+
+    @Test
+    void aProvisionalAnswerCutShortWhileAwayIsReplayedAsItIsNow() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("Complete. Half an ans"));
+            rig.emit(ChatEvent.answerSnapshot("Complete. "));
+            rig.emit(ChatEvent.answerDelta("Whole."));
+
+            assertEquals("Complete. Whole.", rig.open().events().get(0).get("content").asText());
+        }
+    }
+
+    @Test
+    void aProvisionalAnswerWithdrawnWhollyIsNotReplayed() {
+        try (SseRig rig = new SseRig()) {
+            rig.emit(ChatEvent.answerDelta("Half an ans"));
+            rig.emit(ChatEvent.answerSnapshot(""));
+
+            assertTrue(rig.open().events().isEmpty());
+        }
+    }
 }

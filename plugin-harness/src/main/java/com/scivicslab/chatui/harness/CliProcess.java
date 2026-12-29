@@ -226,7 +226,9 @@ public class CliProcess {
                     line = stripAnsi(line).trim();
                     if (line.isEmpty() || !line.startsWith("{")) continue;
                     String logLine = line;
-                    logger.info(() -> "stdout: " + logLine);
+                    // An answer is hundreds of pieces, and its complete form is logged with the assistant line.
+                    logger.log(line.startsWith("{\"type\":\"stream_event\"") ? Level.FINE : Level.INFO,
+                            () -> "stdout: " + logLine);
                     for (StreamEvent event : parser.parse(line)) {
                         // Kept from the init event too, not only from a turn's result: a turn that is
                         // interrupted before its result would otherwise leave no session to resume, and
@@ -767,6 +769,8 @@ public class CliProcess {
         cmd.add("--input-format");
         cmd.add("stream-json");
         cmd.add("--verbose");
+        // Text and thinking come piece by piece as the model writes them (CodexOnAppServer_261229_oo01).
+        cmd.add("--include-partial-messages");
 
         // The window choice ("sonnet[200k]") is chat-ui's own and is not a model name: --model gets the model only.
         String cliModel = ClaudeModelChoice.parse(config.model()).cliModel();

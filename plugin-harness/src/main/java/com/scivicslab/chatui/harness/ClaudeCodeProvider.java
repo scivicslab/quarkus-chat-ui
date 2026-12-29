@@ -262,19 +262,29 @@ public class ClaudeCodeProvider implements LlmProvider {
      */
     static List<ChatEvent> asCommandAnswer(List<ChatEvent> produced) {
         List<ChatEvent> answer = new ArrayList<>();
+        // The text comes in pieces: what lies between two other events is one answer.
+        StringBuilder text = new StringBuilder();
         for (ChatEvent event : produced) {
             switch (event.type()) {
-                case "delta" -> {
-                    if (event.content() != null && !event.content().isBlank()) {
-                        answer.add(ChatEvent.info(event.content()));
-                    }
+                case "delta" -> { if (event.content() != null) text.append(event.content()); }
+                case "text_withdrawn" -> {
+                    if (text.toString().endsWith(event.content())) text.setLength(text.length() - event.content().length());
                 }
-                case "error" -> answer.add(event);
-                default -> { }
+                case "retraction" -> text.setLength(0);
+                default -> {
+                    addInfo(answer, text);
+                    if ("error".equals(event.type())) answer.add(event);
+                }
             }
         }
+        addInfo(answer, text);
         if (answer.isEmpty()) answer.add(ChatEvent.info("Done (the CLI printed nothing)."));
         return answer;
+    }
+
+    private static void addInfo(List<ChatEvent> answer, StringBuilder text) {
+        if (!text.toString().isBlank()) answer.add(ChatEvent.info(text.toString()));
+        text.setLength(0);
     }
 
     /** @return the conversation's tool set this provider was created for */
@@ -498,6 +508,7 @@ public class ClaudeCodeProvider implements LlmProvider {
                 }
                 emitter.accept(ChatEvent.toolUse(event.toolUseId(), event.toolName(), event.content()));
             }
+            case StreamEvent.TEXT_WITHDRAWN -> emitter.accept(ChatEvent.textWithdrawn(event.content()));
             case "retraction" -> emitter.accept(ChatEvent.retraction(event.content()));
             case "tool_result" -> {
                 if (pending.ask(p -> p.ownToolUseIds.remove(event.toolUseId()))) return;

@@ -1225,9 +1225,10 @@
                 showAnswer(event.content || "", false);
                 break;
             case "answer_snapshot":
-                // Sent when the stream is opened mid-step: replaces rather than appends, as
-                // thinking_snapshot does.
-                showAnswer(event.content || "", true);
+                // Sent when the stream is opened mid-step, and when the harness withdrew the end of the
+                // text: replaces rather than appends, as thinking_snapshot does.
+                if (event.content) showAnswer(event.content, true);
+                else dropAnswer();
                 break;
             case "answer_retract":
                 // The step turned out to call a tool: what was shown as the answer was the start

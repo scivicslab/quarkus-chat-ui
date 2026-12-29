@@ -18,10 +18,29 @@ import java.util.logging.Logger;
  * own event, so a tool call the harness makes is never lost behind the text that accompanied it.
  * The tool_use block's whole input and the tool_result block's whole content are kept: they are
  * what the conversation records to the I/O log.</p>
+ *
+ * <p>With {@code --include-partial-messages} the CLI also writes {@code stream_event} lines, which carry text and
+ * thinking piece by piece, and still writes the whole of each block in an {@code assistant} line when the block is
+ * complete. The pieces become the events, and the {@code assistant} line then gives only what no piece carried. For
+ * that the parser remembers the message being streamed, so one parser reads the output of one CLI, in order.</p>
  */
 public class StreamEventParser {
 
     private static final Logger logger = Logger.getLogger(StreamEventParser.class.getName());
+
+    /** One text or thinking block of the message being streamed: the pieces passed on, and whether it is complete. */
+    private static final class Block {
+        final int index;
+        final String kind;
+        final StringBuilder passedOn = new StringBuilder();
+        boolean complete;
+        Block(int index, String kind) { this.index = index; this.kind = kind; }
+    }
+
+    /** The id of the message being streamed, or {@code null} when none is. */
+    private String streamedId;
+    /** The text and thinking blocks of that message so far. */
+    private final List<Block> streamed = new ArrayList<>();
 
     /**
      * Parses a single JSON line from the CLI stream.
@@ -36,10 +55,18 @@ public class StreamEventParser {
             JSONObject json = new JSONObject(jsonLine);
             String type = json.optString("type", "unknown");
             return switch (type) {
-                case "system" -> List.of(parseSystem(json, jsonLine));
+                case "system" -> {
+                    // A process starts, or a turn does: nothing is being streamed.
+                    if ("init".equals(json.optString("subtype"))) forgetStreamed();
+                    yield List.of(parseSystem(json, jsonLine));
+                }
+                case "stream_event" -> parsePiece(json);
                 case "assistant" -> parseAssistant(json, jsonLine);
                 case "user" -> parseUser(json, jsonLine);
-                case "result" -> parseResult(json, jsonLine);
+                case "result" -> {
+                    forgetStreamed();   // an interrupted turn may leave a message without its end
+                    yield parseResult(json, jsonLine);
+                }
                 case "error" -> List.of(parseError(json, jsonLine));
                 // The CLI's answer to a control request, such as the interrupt at the end of a turn: nothing to show.
                 case "control_response" -> List.of();
@@ -52,6 +79,100 @@ public class StreamEventParser {
         } catch (Exception e) {
             return List.of(StreamEvent.error("Failed to parse JSON: " + e.getMessage()));
         }
+    }
+
+    /**
+     * One {@code stream_event} line: the model's own streaming event, as the CLI received it. A piece of text or
+     * thinking is an event at once. A subagent's pieces are not used: several subagents write at the same time, and
+     * their complete messages are passed on as they always were.
+     */
+    private List<StreamEvent> parsePiece(JSONObject json) {
+        JSONObject event = json.optJSONObject("event");
+        if (event == null || ofSubagent(json)) return List.of();
+        int index = event.optInt("index", 0);
+        switch (event.optString("type")) {
+            case "message_start" -> {
+                List<StreamEvent> withdrawn = withdrawFrom(firstIncomplete());
+                forgetStreamed();
+                JSONObject message = event.optJSONObject("message");
+                streamedId = message == null ? null : message.optString("id", null);
+                return withdrawn;
+            }
+            case "content_block_start" -> {
+                JSONObject block = event.optJSONObject("content_block");
+                String kind = block == null ? "" : block.optString("type");
+                if (!"text".equals(kind) && !"thinking".equals(kind)) return List.of();
+                streamed.add(new Block(index, kind));
+                return passOn(index, block.optString(kind, ""));
+            }
+            case "content_block_delta" -> {
+                JSONObject delta = event.optJSONObject("delta");
+                if (delta == null) return List.of();
+                return switch (delta.optString("type")) {
+                    case "text_delta" -> passOn(index, delta.optString("text", ""));
+                    case "thinking_delta" -> passOn(index, delta.optString("thinking", ""));
+                    default -> List.of();
+                };
+            }
+            case "message_stop" -> {
+                // The connection to the model broke: the blocks from this index on are not part of the answer.
+                JSONObject abandoned = json.optJSONObject("abandoned_blocks");
+                return abandoned == null ? List.of() : withdrawFrom(abandoned.optInt("from_block_index", 0));
+            }
+            default -> { return List.of(); }
+        }
+    }
+
+    private static boolean ofSubagent(JSONObject json) {
+        return !json.optString("parent_tool_use_id", "").isEmpty();
+    }
+
+    private void forgetStreamed() {
+        streamedId = null;
+        streamed.clear();
+    }
+
+    private List<StreamEvent> passOn(int index, String piece) {
+        if (piece.isEmpty()) return List.of();
+        for (Block block : streamed) {
+            if (block.index != index) continue;
+            block.passedOn.append(piece);
+            return List.of(StreamEvent.text("text".equals(block.kind) ? "assistant" : "thinking", piece));
+        }
+        return List.of();
+    }
+
+    /** @return the index of the first block whose complete form has not come, or a number above every index */
+    private int firstIncomplete() {
+        for (Block block : streamed) if (!block.complete) return block.index;
+        return Integer.MAX_VALUE;
+    }
+
+    /** Forgets the streamed blocks from {@code index} on; the text they had passed on is withdrawn. */
+    private List<StreamEvent> withdrawFrom(int index) {
+        StringBuilder text = new StringBuilder();
+        for (Block block : streamed) {
+            if (block.index >= index && "text".equals(block.kind)) text.append(block.passedOn);
+        }
+        streamed.removeIf(block -> block.index >= index);
+        return text.isEmpty() ? List.of() : List.of(StreamEvent.text(StreamEvent.TEXT_WITHDRAWN, text.toString()));
+    }
+
+    /**
+     * What a complete block of an {@code assistant} line adds to the pieces already passed on: nothing when they were
+     * its whole text, all of it when the block was not streamed.
+     */
+    private String notYetPassedOn(boolean ofStreamed, String kind, String whole) {
+        if (!ofStreamed) return whole;
+        for (Block block : streamed) {
+            if (block.complete || !block.kind.equals(kind)) continue;
+            block.complete = true;
+            String passed = block.passedOn.toString();
+            if (!whole.startsWith(passed)) return "";
+            block.passedOn.append(whole, passed.length(), whole.length());
+            return whole.substring(passed.length());
+        }
+        return whole;
     }
 
     private StreamEvent parseSystem(JSONObject json, String rawJson) {
@@ -123,6 +244,12 @@ public class StreamEventParser {
             return List.of(new StreamEvent("assistant", "", null, -1, -1, false, rawJson));
         }
 
+        boolean ofStreamed = !ofSubagent(json) && streamedId != null && streamedId.equals(message.optString("id"));
+        List<StreamEvent> withdrawn = List.of();
+        if (!ofSubagent(json) && !ofStreamed) {
+            // Another message in place of the one that was being streamed: its unfinished block is not coming.
+            withdrawn = withdrawFrom(firstIncomplete());
+        }
         StringBuilder textBuilder = new StringBuilder();
         StringBuilder thinkingBuilder = new StringBuilder();
         List<StreamEvent> toolEvents = new ArrayList<>();
@@ -131,8 +258,9 @@ public class StreamEventParser {
             JSONObject block = contentArray.optJSONObject(i);
             if (block == null) continue;
             switch (block.optString("type", "")) {
-                case "text" -> textBuilder.append(block.optString("text", ""));
-                case "thinking" -> thinkingBuilder.append(block.optString("thinking", ""));
+                case "text" -> textBuilder.append(notYetPassedOn(ofStreamed, "text", block.optString("text", "")));
+                case "thinking" -> thinkingBuilder.append(
+                        notYetPassedOn(ofStreamed, "thinking", block.optString("thinking", "")));
                 case "tool_use" -> {
                     String toolName = block.optString("name", "");
                     if ("AskUserQuestion".equals(toolName)) {
@@ -164,6 +292,7 @@ public class StreamEventParser {
         // The line's usage is the model request's, so it rides on the line's first event only.
         TokenUsage usage = readUsage(message.optJSONObject("usage"));
         if (usage != null) events.set(0, events.get(0).withUsage(usage));
+        events.addAll(0, withdrawn);
         return events;
     }
 
@@ -244,13 +373,13 @@ public class StreamEventParser {
     /**
      * Whether a {@code user} line is the CLI withdrawing the response it just streamed and asking the
      * model to answer again (seen in the CLI's own session record as a meta line naming the withdrawn
-     * messages in {@code retractedMessageUuids}, with {@link #RETRY_NOTICE} as its text). The withdrawn
+     * messages in {@code retractedMessageUuids}, with {@link #RETRY_NOTICE} as its text; the line it streams spells
+     * the field {@code retracted_message_uuids}). The withdrawn
      * response was already streamed as {@code assistant} lines, so only this line tells the reader to
      * forget it.
      */
     private static boolean isRetractionNotice(JSONObject json, JSONObject message) {
-        JSONArray named = json.optJSONArray("retractedMessageUuids");
-        if (named != null && !named.isEmpty()) return true;
+        if (retractedUuids(json) != null) return true;
         if (message == null) return false;
         Object content = message.opt("content");
         if (content instanceof String s) return s.stripLeading().startsWith(RETRY_NOTICE);
@@ -268,7 +397,8 @@ public class StreamEventParser {
 
     /** @return the withdrawn messages' ids, comma-separated, or {@code null} when the line names none */
     private static String retractedUuids(JSONObject json) {
-        JSONArray named = json.optJSONArray("retractedMessageUuids");
+        JSONArray named = json.optJSONArray("retracted_message_uuids");
+        if (named == null) named = json.optJSONArray("retractedMessageUuids");
         if (named == null || named.isEmpty()) return null;
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < named.length(); i++) ids.add(named.optString(i));

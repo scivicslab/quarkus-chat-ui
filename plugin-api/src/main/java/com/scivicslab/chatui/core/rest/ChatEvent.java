@@ -22,6 +22,8 @@ import java.util.List;
  *   <li>{@code answer_delta} / {@code answer_snapshot} / {@code answer_retract} - A step's text
  *       shown as a provisional answer while it streams: appended, replaced, or taken back when
  *       the step turns out to call a tool</li>
+ *   <li>{@code text_withdrawn} - The provider takes back the end of the text it sent in {@code delta}s, which is
+ *       {@code content}: the model never finished it. The conversation drops it; no pane is sent this</li>
  *   <li>{@code prompt} - Interactive prompt from the LLM (tool permission, yes/no, etc.)</li>
  *   <li>{@code heartbeat} - Keep-alive for SSE connection</li>
  *   <li>{@code log} - Server log entry (level, logger, message, timestamp)</li>
@@ -364,6 +366,18 @@ public record ChatEvent(
      */
     public static ChatEvent retraction(String retractedUuids) {
         return new ChatEvent("retraction", retractedUuids, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * Creates an event taking back the end of the text a provider's harness streamed: the connection to the model
+     * broke before that text was complete, and the harness asks the model again. What came before it stays. Only the
+     * conversation reads it; the pane never sees this type.
+     *
+     * @param text the text taken back, exactly as its {@code delta} events carried it
+     * @return a new text_withdrawn event
+     */
+    public static ChatEvent textWithdrawn(String text) {
+        return new ChatEvent("text_withdrawn", text, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     /**
