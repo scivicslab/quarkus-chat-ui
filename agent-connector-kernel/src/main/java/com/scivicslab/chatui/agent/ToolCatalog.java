@@ -194,9 +194,10 @@ public final class ToolCatalog {
                     new ToolParameter("node", "string", false, "")),
                 false);
         add(m, "list_references", """
-                follow the reference links an author declared between documents, starting from the "id" a
-                search_docs candidate printed. "direction": "forward" (default) returns the documents it refers
-                to, "backward" those that refer to it (at most 30, said when it stops). "relation" keeps one kind
+                follow the links to the next page an author declared between documents, starting from the "id" a
+                search_docs candidate printed. "direction": "forward" (default) returns the pages to read next
+                after it, "backward" those that name it as a next page (at most 30, said when it stops). What a
+                document requires you to know first, and its literature, are written in the document: read it. "relation" keeps one kind
                 of edge, any kind the author wrote; omit it for all. Not a search: it reaches a document whose
                 wording never matches the question. It returns candidates like search_docs, so read a path to
                 see what a document says. "node" as in search_docs.

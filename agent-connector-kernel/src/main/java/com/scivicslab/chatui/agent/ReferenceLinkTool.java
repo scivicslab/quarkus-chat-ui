@@ -14,8 +14,9 @@ import java.util.logging.Logger;
  *
  * <p>This is not a search. {@link DocSearchTool} returns documents that resemble a query, ranked by
  * similarity, and the ranking moves when the corpus or the query changes. This tool returns the
- * documents named in a document's own {@code ## 参考文献} section, or the documents that name it
- * there. That relation is written in the Markdown source, so the same id returns the same documents
+ * documents named under a document's own {@code ### 次に読むべきページ} heading, or the documents
+ * that name it there. What a document lists as required knowledge or literature is not returned: the
+ * model reads that in the document itself ({@code NextPages_261229_oo01}). That relation is written in the Markdown source, so the same id returns the same documents
  * until someone edits the source.</p>
  *
  * <p>Each edge carries a kind, written by the author as {@code data-relation}. The vocabulary is not
@@ -27,15 +28,15 @@ public final class ReferenceLinkTool {
 
     private static final Logger LOG = Logger.getLogger(ReferenceLinkTool.class.getName());
 
-    /** The documents this one refers to: its own {@code ## 参考文献} section. */
+    /** The pages to read after this one: its own {@code ### 次に読むべきページ} list. */
     static final String FORWARD = "forward";
-    /** The documents that refer to this one. */
+    /** The documents that name this one as a page to read next. */
     static final String BACKWARD = "backward";
 
     /**
      * Cap on the backward direction. A document's own section names as many as its author wrote, so
      * the forward direction is bounded by the source; the backward direction is not — a standard
-     * that many documents declare as their prerequisite has as many edges as there are documents.
+     * that many documents name as a next page has as many edges as there are documents.
      */
     static final int BACKWARD_LIMIT = 30;
 
@@ -138,8 +139,8 @@ public final class ReferenceLinkTool {
 
     private static String header(String which, String docId, int shown, boolean truncated) {
         String what = FORWARD.equals(which)
-                ? "Documents " + docId + " refers to (forward)."
-                : "Documents that refer to " + docId + " (backward).";
+                ? "Pages to read next after " + docId + " (forward)."
+                : "Documents that name " + docId + " as a next page (backward).";
         String tail = truncated
                 ? " Showing the first " + shown + "; more exist."
                 : " " + shown + (shown == 1 ? " document." : " documents.");
@@ -156,10 +157,10 @@ public final class ReferenceLinkTool {
     private static String nothingFound(String which, String docId, String wanted) {
         String scope = wanted.isEmpty() ? "" : " of kind \"" + wanted + "\"";
         return FORWARD.equals(which)
-                ? "No documents" + scope + " are listed in " + docId + "'s references. Either it"
+                ? "No documents" + scope + " are listed as next pages in " + docId + ". Either it"
                   + " declares none, its section is not in the form html-saurus can parse, or the id"
                   + " does not resolve — check the id against a search_docs candidate."
-                : "No documents" + scope + " refer to " + docId + ". Note this direction is answered"
+                : "No documents" + scope + " name " + docId + " as a next page. Note this direction is answered"
                   + " from a precomputed index, so a very recent edit may be missing.";
     }
 }

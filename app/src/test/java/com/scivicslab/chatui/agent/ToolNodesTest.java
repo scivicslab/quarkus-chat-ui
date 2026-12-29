@@ -56,7 +56,7 @@ class ToolNodesTest {
     static final String HITS_RELATED = "[{\"id\":\"Scheduler_261118_oo01\",\"title\":\"Scheduler\",\"path\":\"/proj/docs/sched\","
             + "\"srcPath\":\"/w/proj/docs/sched.md\",\"summary\":\"Ticks.\"}]";
     static final String EDGES = "[{\"id\":\"Mailbox_261118_oo01\",\"title\":\"Mailbox\",\"path\":\"/proj/docs/mailbox\","
-            + "\"srcPath\":\"/w/proj/docs/mailbox.md\",\"relation\":\"prerequisite\"}]";
+            + "\"srcPath\":\"/w/proj/docs/mailbox.md\",\"relation\":\"details\"}]";
     static final String OTHER_HITS = "[{\"id\":\"Other_261118_oo01\",\"title\":\"From the second portal\",\"path\":\"/x\","
             + "\"srcPath\":\"/w/x.md\",\"summary\":\"other\"}]";
     static final String INSTANCES = "[{\"name\":\"html-saurus\",\"port\":28001,\"url\":\"http://localhost:28001/\",\"state\":\"READY\",\"title\":\"\"},"
@@ -171,7 +171,7 @@ class ToolNodesTest {
         HttpServer list = http(listAnswers);
         HttpServer portalHttp = http(Map.of(
                 "/api/search", HITS_FULLTEXT, "/api/search-semantic", HITS_SEMANTIC, "/api/find-related", HITS_RELATED,
-                "/api/prerequisites", EDGES, "/api/prerequisite-of", "[]"));
+                "/api/next-pages", EDGES, "/api/next-page-of", "[]"));
         httpBase = "http://127.0.0.1:" + portalHttp.getAddress().getPort();
 
         remote = RemoteNodes.start(new IIActorSystem("tool-nodes-test"), "",
