@@ -2022,11 +2022,22 @@ public class ChatSession extends Interpreter {
                     cutOff[0] = true;
                     turnEmitter.accept(ChatEvent.thinking("\n→ the reply was cut off at the output limit after "
                             + event.content() + " chars\n"));
+                } else if ("text_withdrawn".equals(event.type())) {
+                    // The harness lost its connection to the model part-way through this text and asks again.
+                    if (!StepAnswerStream.endsWith(assistantBuf, event.content())) return;
+                    int kept = assistantBuf.length() - event.content().length();
+                    assistantBuf.setLength(kept);
+                    answerStream.discardFrom(kept);
+                    recordRetraction("the harness lost its connection to the model during this text and asked again",
+                            null, event.content());
+                    turnEmitter.accept(ChatEvent.thinking("\n→ the connection to the model broke; the unfinished text ("
+                            + event.content().length() + " chars) was dropped, and the model is asked again\n"));
                 } else if ("retraction".equals(event.type())) {
                     String dropped = assistantBuf.substring(responseStart[0]);
                     assistantBuf.setLength(responseStart[0]);
                     answerStream.discardFrom(responseStart[0]);
-                    recordRetraction(event, dropped);
+                    recordRetraction("the harness withdrew this response and asked the model to answer again",
+                            event.content(), dropped);
                     turnEmitter.accept(ChatEvent.thinking("\n→ the harness withdrew its last response ("
                             + dropped.length() + " chars) and asked the model to answer again\n"));
                 } else if ("tool_result".equals(event.type())) {
@@ -2833,14 +2844,15 @@ public class ChatSession extends Interpreter {
      * streamed, whole and untouched, and the ids of the messages it named. The step's own {@code llm} entry
      * holds only the answer to the retry, which is what was parsed for tool calls.
      *
-     * @param event   the retraction event
-     * @param dropped the text streamed for the withdrawn response
+     * @param reason   why the text was withdrawn
+     * @param messages the ids of the messages the harness named, or {@code null}
+     * @param dropped  the text streamed for the withdrawn response
      */
-    private void recordRetraction(ChatEvent event, String dropped) {
+    private void recordRetraction(String reason, String messages, String dropped) {
         if (ioLog == null || ioSession < 0) return;
         try {
-            String m = "RETRACTED: the harness withdrew this response and asked the model to answer again\n"
-                    + "MESSAGES: " + (event.content() == null ? "(none named)" : event.content())
+            String m = "RETRACTED: " + reason + "\n"
+                    + "MESSAGES: " + (messages == null ? "(none named)" : messages)
                     + "\nTEXT:\n" + dropped;
             ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/step" + stepCount + "/retraction", m);
             logToConversationSquad("INFO", "turn" + ioTurnNo + "/step" + stepCount + "/retraction: "
@@ -3729,25 +3741,12 @@ public class ChatSession extends Interpreter {
         // askNow runs the drain on its own virtual thread; this actor returns at once. The drain ends with a message to
         // this actor (onAutonomousComplete), whether it returned or threw.
         providerRef.askNow(p -> {
-            StringBuilder assistantBuf = new StringBuilder();
-            StringBuilder thinkingBuf = new StringBuilder();
-            Consumer<ChatEvent> wrapped = event -> {
-                if ("delta".equals(event.type()) && event.content() != null) {
-                    assistantBuf.append(event.content());
-                } else if ("thinking".equals(event.type()) && event.content() != null) {
-                    thinkingBuf.append(event.content());
-                } else if ("result".equals(event.type())) {
-                    String content = assistantBuf.toString();
-                    String thinking = thinkingBuf.toString();
-                    if (!content.isBlank()) {
-                        self.tell(b -> b.recordAutonomousTurn(ioSession, content, thinking));
-                    }
-                }
-                emitToSse(event);
-            };
+            AutonomousTurnText turn = new AutonomousTurnText(this::emitToSse,
+                    (content, thinking) -> self.tell(b -> b.recordAutonomousTurn(ioSession, content, thinking)));
             try {
-                return p.drainAutonomousActivity(wrapped);
+                return p.drainAutonomousActivity(turn);
             } finally {
+                turn.close();
                 self.tell(b -> b.onAutonomousComplete(self));
             }
         });
@@ -3761,10 +3760,11 @@ public class ChatSession extends Interpreter {
     public void onAutonomousComplete(ActorRef<ChatSession> self) {
         busy = false;
         publishStatus();
+        // Before the queue is told: the turn it starts says "busy", and that must reach the pane after this.
+        emitToSse(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), false));
         // A user prompt may have queued while we held the session — let the queue dispatch it now.
         ActorRef<PromptQueue> promptQueue = getPromptQueue();
         if (promptQueue != null) promptQueue.tell(q -> q.onPromptComplete(self));
-        emitToSse(ChatEvent.status(provider.getCurrentModel(), provider.getSessionId(), false));
     }
 
     /**

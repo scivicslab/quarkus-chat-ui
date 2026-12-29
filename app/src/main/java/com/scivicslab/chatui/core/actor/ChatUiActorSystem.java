@@ -1995,6 +1995,9 @@ public class ChatUiActorSystem implements ConversationControls {
         ActorRef<SseConnection> sseRef =
                 conversationSquadRef.createChild(conversationSquadRef.getName() + ".sse", new SseConnection(objectMapper));
         sseRef.tell(c -> c.setSelf(sseRef));
+        // A turn the provider starts by itself has no request whose handler could send its events to the pane, so the
+        // ChatSession sends them itself (ChatSession.pollAutonomousActivity).
+        chatSessionIIAR.tell(c -> ((ChatSession) c).setSseEmitter(event -> sseRef.tell(s -> s.emit(event))));
 
         // Timekeeper — this conversation's watch over time, deleted with it
         // (TimekeeperPausesATurnForAnUrgentRequest_261107_oo01).

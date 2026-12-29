@@ -158,4 +158,126 @@ class StreamEventParserTest {
                 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"A reminder from the system."}]}}""";
         for (StreamEvent e : parser.parse(line)) assertFalse("retraction".equals(e.type()), e.toString());
     }
+
+    // ---- Pieces (--include-partial-messages). The lines are modelled on Claude Code 2.1.358. ----
+
+    private static String piece(String event) {
+        return "{\"type\":\"stream_event\",\"event\":" + event + ",\"parent_tool_use_id\":null,\"session_id\":\"s1\"}";
+    }
+
+    private static String start(String id) {
+        return piece("{\"type\":\"message_start\",\"message\":{\"id\":\"" + id + "\",\"content\":[]}}");
+    }
+
+    private static String open(int index, String kind) {
+        return piece("{\"type\":\"content_block_start\",\"index\":" + index + ",\"content_block\":{\"type\":\"" + kind
+                + "\",\"" + kind + "\":\"\"}}");
+    }
+
+    private static String more(int index, String kind, String text) {
+        return piece("{\"type\":\"content_block_delta\",\"index\":" + index + ",\"delta\":{\"type\":\"" + kind
+                + "_delta\",\"" + kind + "\":\"" + text + "\"}}");
+    }
+
+    private static String whole(String id, String kind, String text) {
+        return "{\"type\":\"assistant\",\"message\":{\"id\":\"" + id + "\",\"role\":\"assistant\",\"content\":[{\"type\":\""
+                + kind + "\",\"" + kind + "\":\"" + text + "\"}],\"usage\":{\"input_tokens\":7,\"output_tokens\":3}},"
+                + "\"parent_tool_use_id\":null,\"session_id\":\"s1\"}";
+    }
+
+    private static String abandoned(String id, int from) {
+        return "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_stop\"},\"abandoned_blocks\":{\"api_message_id\":\""
+                + id + "\",\"from_block_index\":" + from + "},\"parent_tool_use_id\":null,\"session_id\":\"s1\"}";
+    }
+
+    /** The events with content, each as {@code type:content}. */
+    private List<String> read(String... lines) {
+        List<String> read = new java.util.ArrayList<>();
+        for (String line : lines) {
+            for (StreamEvent e : parser.parse(line)) {
+                if (e.content() != null && !e.content().isEmpty()) read.add(e.type() + ":" + e.content());
+            }
+        }
+        return read;
+    }
+
+    @Test
+    void pieces_areTheEventsAndTheWholeBlockAddsNothing() {
+        assertEquals(List.of("thinking:Let me ", "thinking:see.", "assistant:The ", "assistant:answer."),
+                read(start("m1"), open(0, "thinking"), more(0, "thinking", "Let me "), more(0, "thinking", "see."),
+                        whole("m1", "thinking", "Let me see."), open(1, "text"), more(1, "text", "The "),
+                        more(1, "text", "answer."), whole("m1", "text", "The answer.")));
+    }
+
+    @Test
+    void theWholeBlockGivesWhatNoPieceCarried() {
+        assertEquals(List.of("assistant:The ", "assistant:answer."),
+                read(start("m1"), open(0, "text"), more(0, "text", "The "), whole("m1", "text", "The answer.")));
+        assertEquals(List.of("thinking:Never streamed"),
+                read(start("m2"), open(0, "thinking"), whole("m2", "thinking", "Never streamed")));
+        assertEquals(List.of("assistant:Not streamed at all"), read(whole("m3", "text", "Not streamed at all")));
+    }
+
+    @Test
+    void theWholeBlockStillCarriesTheUsage() {
+        read(start("m1"), open(0, "text"), more(0, "text", "All."));
+        List<StreamEvent> events = parser.parse(whole("m1", "text", "All."));
+        assertEquals(1, events.stream().filter(e -> e.usage() != null).count(), events.toString());
+    }
+
+    @Test
+    void theSameTextInTwoMessagesIsPassedOnTwice() {
+        String[] once = {open(0, "text"), more(0, "text", "Again.")};
+        assertEquals(List.of("assistant:Again.", "assistant:Again."),
+                read(start("m1"), once[0], once[1], whole("m1", "text", "Again."),
+                        start("m2"), once[0], once[1], whole("m2", "text", "Again.")));
+    }
+
+    @Test
+    void anAbandonedMessagesTextIsWithdrawn() {
+        assertEquals(List.of("assistant:Half an ", "assistant:ans", "text_withdrawn:Half an ans", "assistant:Whole."),
+                read(start("m1"), open(0, "text"), more(0, "text", "Half an "), more(0, "text", "ans"), abandoned("m1", 0),
+                        start("m2"), open(0, "text"), more(0, "text", "Whole."), whole("m2", "text", "Whole.")));
+    }
+
+    @Test
+    void aCompleteBlockBeforeTheAbandonedOneStays() {
+        assertEquals(List.of("assistant:Complete. ", "assistant:Hal", "text_withdrawn:Hal"),
+                read(start("m1"), open(0, "text"), more(0, "text", "Complete. "), whole("m1", "text", "Complete. "),
+                        open(1, "text"), more(1, "text", "Hal"), abandoned("m1", 1), start("m2")));
+    }
+
+    @Test
+    void anUnfinishedMessageReplacedByAWholeOneIsWithdrawnFirst() {
+        assertEquals(List.of("assistant:Hal", "text_withdrawn:Hal", "assistant:Whole."),
+                read(start("m1"), open(0, "text"), more(0, "text", "Hal"), whole("m2", "text", "Whole.")));
+    }
+
+    @Test
+    void aTurnThatEndsMidMessageWithdrawsNothingFromTheNext() {
+        assertEquals(List.of("assistant:Hal", "assistant:Next."),
+                read(start("m1"), open(0, "text"), more(0, "text", "Hal"),
+                        "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}",
+                        start("m2"), open(0, "text"), more(0, "text", "Next.")).stream()
+                        .filter(e -> !e.startsWith("system:")).toList());
+    }
+
+    @Test
+    void aSubagentsPiecesAreNotUsedAndItsWholeTextIs() {
+        String of = "\"parent_tool_use_id\":\"toolu_9\"";
+        String none = "\"parent_tool_use_id\":null";
+        assertEquals(List.of("assistant:Mine", "assistant:Theirs", "assistant: too"),
+                read(start("m1"), open(0, "text"), more(0, "text", "Mine"),
+                        start("x1").replace(none, of), open(0, "text").replace(none, of),
+                        more(0, "text", "Theirs").replace(none, of), whole("x1", "text", "Theirs").replace(none, of),
+                        more(0, "text", " too"), whole("m1", "text", "Mine too")));
+    }
+
+    @Test
+    void parse_retractionAsTheCliStreamsIt_namesTheMessages() {
+        List<StreamEvent> events = parser.parse("""
+                {"type":"user","isSynthetic":true,"retracted_message_uuids":["u-1"],"message":{"role":"user","content":[{"type":"text","text":"The previous response failed to produce a valid tool call. Please retry the tool call now."}]}}""");
+        assertEquals("retraction", events.get(0).type());
+        assertEquals("u-1", events.get(0).content());
+    }
 }
