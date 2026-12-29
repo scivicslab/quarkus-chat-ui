@@ -139,6 +139,10 @@ public class SseConnection {
             case "answer_delta" -> {
                 if (event.content() != null) answer.append(event.content());
             }
+            case "answer_snapshot" -> {
+                answer.setLength(0);
+                if (event.content() != null) answer.append(event.content());
+            }
             case "answer_retract" -> {
                 // The pane moves the provisional text to its thinking trace; keep the same.
                 activity.append(answer);

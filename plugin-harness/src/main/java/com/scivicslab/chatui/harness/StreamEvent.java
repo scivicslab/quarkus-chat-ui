@@ -155,6 +155,12 @@ public record StreamEvent(
     /** The type of a {@link #parkedCall} event. */
     public static final String PARKED_CALL = "parked_call";
 
+    /**
+     * The type of the event that takes back text passed on piece by piece: the connection to the model broke before
+     * the text was complete. {@code content} is that text.
+     */
+    public static final String TEXT_WITHDRAWN = "text_withdrawn";
+
     public static StreamEvent retraction(String retractedUuids, String rawJson) {
         return new StreamEvent("retraction", retractedUuids, null, -1, -1, false, rawJson);
     }

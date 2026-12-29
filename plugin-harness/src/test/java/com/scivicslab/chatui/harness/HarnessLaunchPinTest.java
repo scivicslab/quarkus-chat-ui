@@ -27,7 +27,7 @@ class HarnessLaunchPinTest {
     @Test
     void claudeHarnessToolSet(@TempDir Path dir) {
         assertEquals(List.of("stdbuf", "-oL", "claude", "--output-format", "stream-json", "--input-format", "stream-json",
-                        "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions"),
+                        "--verbose", "--include-partial-messages", "--model", "sonnet", "--permission-mode", "bypassPermissions"),
                 new CliProcess("claude", claudeConfig(dir)).buildCommand());
     }
 
@@ -35,7 +35,7 @@ class HarnessLaunchPinTest {
     void claudeFullToolSetResumedWithEffort(@TempDir Path dir) {
         CliConfig config = claudeConfig(dir).withTools("").withSessionId("sess-1").withEffort("high");
         assertEquals(List.of("stdbuf", "-oL", "claude", "--output-format", "stream-json", "--input-format", "stream-json",
-                        "--verbose", "--model", "sonnet", "--effort", "high", "--resume", "sess-1",
+                        "--verbose", "--include-partial-messages", "--model", "sonnet", "--effort", "high", "--resume", "sess-1",
                         "--permission-mode", "bypassPermissions", "--tools", ""),
                 new CliProcess("claude", config).buildCommand());
     }

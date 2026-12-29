@@ -32,6 +32,7 @@ class StepAnswerStreamTest {
         for (ChatEvent e : events) {
             if (e.type().equals("answer_delta")) b.append(e.content());
             if (e.type().equals("answer_retract")) b.setLength(0);
+            if (e.type().equals("answer_snapshot")) { b.setLength(0); b.append(e.content()); }
         }
         return b.toString();
     }
@@ -43,6 +44,7 @@ class StepAnswerStreamTest {
         for (ChatEvent e : events) {
             if (e.type().equals("answer_delta")) shown.append(e.content());
             if (e.type().equals("answer_retract")) { b.append(shown); shown.setLength(0); }
+            if (e.type().equals("answer_snapshot")) { shown.setLength(0); shown.append(e.content()); }
             if (e.type().equals("thinking")) b.append(e.content());
         }
         return b.toString();
@@ -192,11 +194,12 @@ class StepAnswerStreamTest {
         stream.accept("Some prose that looked like the answer.");
         assertEquals("Some prose that looked like the answer.", provisional());
         stream.discardFrom(0);
+        assertEquals("", provisional());
         stream.accept("The retried answer.");
         stream.finish(false);
 
         assertEquals("The retried answer.", provisional());
-        assertEquals(1, events.stream().filter(e -> e.type().equals("answer_retract")).count());
+        assertEquals("", trace(), "the withdrawn text is not part of the trace either");
     }
 
     @Test
@@ -218,6 +221,7 @@ class StepAnswerStreamTest {
         stream.finish(false);
 
         assertEquals("Earlier response. Retry.", provisional());
+        assertEquals("", trace(), "the withdrawn text is in the trace neither");
     }
 
     @Test

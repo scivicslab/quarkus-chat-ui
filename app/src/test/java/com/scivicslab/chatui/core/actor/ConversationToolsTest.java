@@ -291,6 +291,43 @@ class ConversationToolsTest {
         assertEquals(1, caller.prompts.get(1).split("Tool result \\(create_chat\\)", -1).length - 1, caller.prompts.get(1));
     }
 
+    /** Streams a call in pieces, breaks off in the middle of a second one, and asks the model again. */
+    private static final class BreakingOff extends Scripted {
+        BreakingOff() { super(List.of("done"), List.of()); }
+        @Override
+        public void sendPrompt(String prompt, String m, Consumer<ChatEvent> emitter, ProviderContext ctx) {
+            prompts.add(prompt);
+            if (prompts.size() == 1) {
+                String unfinished = invoke("create_chat", "reason", "first draft");
+                emitter.accept(ChatEvent.delta("Making it.\n\n"));
+                emitter.accept(ChatEvent.delta(unfinished));
+                emitter.accept(ChatEvent.textWithdrawn(unfinished));
+                emitter.accept(ChatEvent.delta(invoke("create_chat", "reason", "second draft")));
+            } else {
+                emitter.accept(ChatEvent.delta("done"));
+            }
+            emitter.accept(ChatEvent.result(null, 0, 0));
+        }
+    }
+
+    @Test
+    void textWithdrawnWhenTheConnectionBrokeIsNotParsedForToolCalls() {
+        FakeControls controls = new FakeControls();
+        IIActorSystem system = new IIActorSystem("conversation-tools-withdrawn");
+        BreakingOff caller = new BreakingOff();
+        ChatSessionIIAR one = chat(system, "01", caller, controls);
+        ActorRef<ChatSession> ref = one.asChatSessionRef();
+        List<ChatEvent> sent = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        ref.tellNow(c -> {
+            c.start("go", null, sent::add, ref, new CompletableFuture<>(), null, false);
+            c.runUntilEnd();
+        }).join();
+
+        assertEquals(List.of("project1"), controls.created, "only the call of the second attempt ran");
+        assertEquals(2, caller.prompts.size(), "one tool result went back to the model");
+        assertTrue(sent.stream().noneMatch(e -> "text_withdrawn".equals(e.type())), "the pane is not sent the event itself");
+    }
+
     private static final List<LlmProvider.ModelEntry> ROLE_MODELS = List.of(
             new LlmProvider.ModelEntry("opus", "fake", null),
             new LlmProvider.ModelEntry("google/gemma-4-26B-A4B-it", "fake", null));

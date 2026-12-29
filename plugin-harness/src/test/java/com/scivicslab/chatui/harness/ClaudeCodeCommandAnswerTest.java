@@ -85,4 +85,16 @@ class ClaudeCodeCommandAnswerTest {
         assertEquals("info", answer.get(0).type());
         assertTrue(answer.get(0).content().startsWith("Done"), answer.get(0).content());
     }
+
+    @Test
+    @DisplayName("分割されて届いた本文は、1 つの info になる")
+    void asCommandAnswer_joinsThePiecesAndLeavesOutWhatWasWithdrawn() {
+        List<ChatEvent> answer = ClaudeCodeProvider.asCommandAnswer(List.of(
+                ChatEvent.delta("Hal"), ChatEvent.textWithdrawn("Hal"),
+                ChatEvent.delta("## Context "), ChatEvent.delta("Usage"),
+                ChatEvent.result("s1", 0.0, 10L, "sonnet", false)));
+
+        assertEquals(1, answer.size(), answer.toString());
+        assertEquals("## Context Usage", answer.get(0).content());
+    }
 }

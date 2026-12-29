@@ -71,8 +71,8 @@ final class StepAnswerStream {
 
     /**
      * Forgets the text received from {@code offset} on: the harness withdrew that response and the model
-     * answers again. If the pane was shown any of it, the provisional answer is taken back and the text
-     * before {@code offset} is shown again.
+     * answers again. If the pane was shown any of it, the provisional answer is replaced by the text before
+     * {@code offset}: the withdrawn text is part of neither the answer nor the thinking trace.
      *
      * @param offset how much of the step's text stays; the same count of characters the caller keeps
      */
@@ -82,18 +82,18 @@ final class StepAnswerStream {
         text.setLength(offset);
         toolCall = markerFrom(0) >= 0;
         if (showed) {
-            emitter.accept(ChatEvent.answerRetract());
+            // Text was shown, so no call had begun in it, and what is left of it holds none either.
             shown = 0;
-            if (!toolCall && offset > 0) {
-                int safe = offset - heldBack();
-                if (safe > 0) {
-                    emitter.accept(ChatEvent.answerDelta(text.substring(0, safe)));
-                    shown = safe;
-                }
-            }
-        } else if (shown > offset) {
-            shown = offset;
+            int safe = offset - heldBack();
+            emitter.accept(ChatEvent.answerSnapshot(text.substring(0, safe)));
+            shown = safe;
         }
+    }
+
+    /** @return whether {@code text} ends with {@code end}, which is neither null nor empty */
+    static boolean endsWith(CharSequence text, String end) {
+        return end != null && !end.isEmpty() && text.length() >= end.length()
+                && end.contentEquals(text.subSequence(text.length() - end.length(), text.length()));
     }
 
     private void becomeToolCall() {
