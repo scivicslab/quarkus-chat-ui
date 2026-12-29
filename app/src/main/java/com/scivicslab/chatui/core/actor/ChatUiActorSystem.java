@@ -9,6 +9,7 @@ import com.scivicslab.chatui.core.iolog.IoLogStore;
 import com.scivicslab.chatui.core.plugin.OpenAiCompatProviderFactory;
 import com.scivicslab.chatui.core.plugin.PluginRegistry;
 import com.scivicslab.chatui.plugin.LlmProviderFactory;
+import com.scivicslab.chatui.plugin.ProviderUnavailableException;
 import com.scivicslab.chatui.plugin.ProviderCreationContext;
 import com.scivicslab.chatui.core.iolog.IoLogView;
 import com.scivicslab.chatui.core.provider.LlmProvider;
@@ -1463,6 +1464,7 @@ public class ChatUiActorSystem implements ConversationControls {
      * @param helper whether the Helper model is set, rather than the Default model
      * @param choice {@code provider/model}; blank for Auto
      * @return {@code "ok: ..."}, or {@code "error: ..."} when the choice cannot be taken, and then nothing is changed
+     * @throws ProviderUnavailableException when its provider cannot be used on this machine now; nothing is changed
      */
     public String setProjectModel(String projectId, boolean helper, String choice) {
         ActorRef<Project> projectRef = projects.get(projectId);
@@ -1471,7 +1473,9 @@ public class ChatUiActorSystem implements ConversationControls {
         try {
             ModelChoice c = ModelChoice.parse(choice);
             if (c != null) {
-                if (pluginRegistry.factory(c.kind()).isEmpty()) return "error: unknown provider: " + c.kind();
+                Optional<LlmProviderFactory> factory = pluginRegistry.factory(c.kind());
+                if (factory.isEmpty()) return "error: unknown provider: " + c.kind();
+                factory.get().requireUsable();
                 ActorRef<LlmProvider> provider = helperProvider(c.kind());
                 if (helper && !provider.askNow(LlmProvider::answersOneOffs).get(10, TimeUnit.SECONDS)) {
                     return "error: " + c.kind() + " cannot do the helpers' work";
@@ -1485,6 +1489,8 @@ public class ChatUiActorSystem implements ConversationControls {
                 else p.setDefaultModel(c);
             }).get(10, TimeUnit.SECONDS);
             return "ok: " + what + " set to " + (c == null ? "Auto" : c);
+        } catch (ProviderUnavailableException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             return "error: " + e.getMessage();
         } catch (Exception e) {
@@ -1857,9 +1863,32 @@ public class ChatUiActorSystem implements ConversationControls {
             return;
         }
         if (!OpenAiCompatProviderFactory.KIND.equals(choice.kind())) {
-            setProvider(projectId, chatId, choice.kind(), factory.get().defaultToolSet());
+            try {
+                setProvider(projectId, chatId, choice.kind(), factory.get().defaultToolSet());
+            } catch (ProviderUnavailableException e) {
+                LOG.warning("The Default model of " + projectId + " is " + choice + ", which cannot be used now; "
+                        + chatActorName(projectId, chatId) + " starts on the local LLM: " + e.getMessage());
+                return;
+            }
         }
         setModel(projectId, chatId, choice.model());
+    }
+
+    /**
+     * Why a conversation added to the project now does not start on the project's Default model
+     * ({@code MissingCliError_261229_oo01}).
+     *
+     * @return what is missing on this machine, or empty when the Default model can be used or is Auto
+     */
+    public Optional<ProviderUnavailableException> defaultModelProblem(String projectId) {
+        ModelChoice choice = defaultModel(projectId);
+        if (choice == null) return Optional.empty();
+        try {
+            pluginRegistry.factory(choice.kind()).ifPresent(LlmProviderFactory::requireUsable);
+            return Optional.empty();
+        } catch (ProviderUnavailableException e) {
+            return Optional.of(e);
+        }
     }
 
     /**
@@ -2906,6 +2935,9 @@ public class ChatUiActorSystem implements ConversationControls {
         String qualifiedName = chatActorName(projectId, chatId);
         ChatSessionIIAR chatSessionIIAR = chatSessions.get(qualifiedName);
         String providerName = chatSessionIIAR.getName() + PROVIDER_SUFFIX;
+        // A provider someone chooses has to be usable now. A restored one is kept as it was: the command may be back by
+        // the next prompt, and if it is not, that prompt says so (MissingCliError_261229_oo01).
+        if (record) pluginRegistry.factory(kind).ifPresent(LlmProviderFactory::requireUsable);
         LlmProvider provider = newProvider(kind, toolSet, projectId, chatId);
 
         ActorRef<LlmProvider> old = actorSystem.getActor(providerName);

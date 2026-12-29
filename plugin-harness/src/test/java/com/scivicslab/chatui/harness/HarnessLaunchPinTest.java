@@ -28,7 +28,7 @@ class HarnessLaunchPinTest {
     void claudeHarnessToolSet(@TempDir Path dir) {
         assertEquals(List.of("stdbuf", "-oL", "claude", "--output-format", "stream-json", "--input-format", "stream-json",
                         "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions"),
-                new CliProcess("claude", "ANTHROPIC_API_KEY", claudeConfig(dir)).buildCommand());
+                new CliProcess("claude", claudeConfig(dir)).buildCommand());
     }
 
     @Test
@@ -37,7 +37,7 @@ class HarnessLaunchPinTest {
         assertEquals(List.of("stdbuf", "-oL", "claude", "--output-format", "stream-json", "--input-format", "stream-json",
                         "--verbose", "--model", "sonnet", "--effort", "high", "--resume", "sess-1",
                         "--permission-mode", "bypassPermissions", "--tools", ""),
-                new CliProcess("claude", "ANTHROPIC_API_KEY", config).buildCommand());
+                new CliProcess("claude", config).buildCommand());
     }
 
     @Test
@@ -49,8 +49,8 @@ class HarnessLaunchPinTest {
     }
 
     /**
-     * The environment and working directory the CLI process starts with: the API key under its variable when one is
-     * set, Claude Code's own nesting variables removed, and the conversation's working directory.
+     * The environment and working directory the CLI process starts with: Claude Code's own nesting variables removed,
+     * and the conversation's working directory.
      */
     @Test
     void claudeEnvironmentAndWorkingDirectory(@TempDir Path dir) throws Exception {
@@ -62,13 +62,11 @@ class HarnessLaunchPinTest {
                 + "echo '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\",\"session_id\":\"s\"}'\n"
                 + "exit 0\n");
         assertTrue(script.toFile().setExecutable(true));
-        CliProcess process = new CliProcess(script.toString(), "ANTHROPIC_API_KEY",
+        CliProcess process = new CliProcess(script.toString(),
                 CliConfig.defaults(null).withWorkingDir(dir.toString()));
-        process.setApiKey("pinned-key");
         process.sendPrompt("hello", new CopyOnWriteArrayList<>()::add);
         String env = Files.readString(seen);
         assertTrue(env.contains("cwd=" + dir.toRealPath()), env);
-        assertTrue(env.contains("\nANTHROPIC_API_KEY=pinned-key\n"), env);
         assertFalse(env.contains("\nCLAUDECODE="), env);
         assertFalse(env.contains("\nCLAUDE_CODE_ENTRYPOINT="), env);
     }

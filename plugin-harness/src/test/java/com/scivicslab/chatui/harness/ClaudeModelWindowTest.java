@@ -53,21 +53,21 @@ class ClaudeModelWindowTest {
 
     @Test
     void theCommandLineNeverCarriesTheSuffix(@TempDir Path dir) {
-        List<String> cmd = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet[200k]")).buildCommand();
+        List<String> cmd = new CliProcess("claude", CliConfig.defaults("sonnet[200k]")).buildCommand();
         assertEquals("sonnet", cmd.get(cmd.indexOf("--model") + 1));
         assertFalse(String.join(" ", cmd).contains("[200k]"));
-        List<String> oneM = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet[1m]")).buildCommand();
+        List<String> oneM = new CliProcess("claude", CliConfig.defaults("sonnet[1m]")).buildCommand();
         assertEquals("sonnet[1m]", oneM.get(oneM.indexOf("--model") + 1));
     }
 
     @Test
     void theEnvironmentTurnsOneMillionOffForTheConversationThatChoseTwoHundredK() {
-        CliProcess chosen = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet[200k]"));
+        CliProcess chosen = new CliProcess("claude", CliConfig.defaults("sonnet[200k]"));
         HarnessLaunchView a = new HarnessLaunchView(chosen);
         assertEquals("1", a.added.get(ClaudeModelChoice.DISABLE_1M_ENV));
         assertFalse(a.removed.contains(ClaudeModelChoice.DISABLE_1M_ENV));
 
-        CliProcess standard = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet"));
+        CliProcess standard = new CliProcess("claude", CliConfig.defaults("sonnet"));
         HarnessLaunchView b = new HarnessLaunchView(standard);
         assertFalse(b.added.containsKey(ClaudeModelChoice.DISABLE_1M_ENV));
         assertTrue(b.removed.contains(ClaudeModelChoice.DISABLE_1M_ENV),
@@ -96,7 +96,7 @@ class ClaudeModelWindowTest {
                 + "  echo '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\",\"session_id\":\"s1\"}'\n"
                 + "done\n");
         assertTrue(script.toFile().setExecutable(true));
-        CliProcess process = new CliProcess(script.toString(), "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet").withWorkingDir(dir.toString()));
+        CliProcess process = new CliProcess(script.toString(), CliConfig.defaults("sonnet").withWorkingDir(dir.toString()));
         try {
             process.sendPrompt("one", new CopyOnWriteArrayList<>(), event -> { });
             process.sendPrompt("two", new CopyOnWriteArrayList<>(), event -> { });

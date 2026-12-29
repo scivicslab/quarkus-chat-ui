@@ -25,6 +25,7 @@ import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.plugin.LlmProviderFactory;
 import com.scivicslab.chatui.plugin.ProviderChoice;
 import com.scivicslab.chatui.plugin.ProviderCreationContext;
+import com.scivicslab.chatui.plugin.ProviderUnavailableException;
 import com.scivicslab.turingworkflow.workflow.IIActorSystem;
 
 /**
@@ -38,6 +39,8 @@ class ProjectModelsTest {
         final String kind;
         final boolean helps;
         final List<String> asked = new CopyOnWriteArrayList<>();
+        /** Whether the kind's command is on this machine. */
+        volatile boolean installed = true;
 
         Kind(String kind, boolean helps) {
             this.kind = kind;
@@ -49,6 +52,9 @@ class ProjectModelsTest {
             return List.of(new ProviderChoice(kind, ToolSet.HARNESS, "The " + kind));
         }
         @Override public ToolSet defaultToolSet() { return ToolSet.HARNESS; }
+        @Override public void requireUsable() {
+            if (!installed) throw new ProviderUnavailableException("The " + kind + " is not installed", "Install it.");
+        }
         @Override public LlmProvider create(ProviderCreationContext ctx) {
             return new LlmProvider() {
                 private volatile String model = "small";
@@ -176,6 +182,47 @@ class ProjectModelsTest {
             ChatUiActorSystem second = systems.start(this::addKinds);
             assertTrue(on(second, "project1", before).startsWith("openai-compat/"), on(second, "project1", before));
             assertEquals("kind-b/large", on(second, "project1", after));
+        }
+    }
+
+    @Test
+    void aProviderThatIsNotInstalledIsRefused_andTheConversationStaysWhereItWas() throws Exception {
+        ChatUiActorSystem system = new ChatUiActorSystem();
+        addKinds(system);
+        system.init();
+        system.setProjectModel("project1", false, "kind-a/small");
+        b.installed = false;
+        String told = "The kind-b is not installed. Install it.";
+
+        assertEquals(told, assertThrows(ProviderUnavailableException.class,
+                () -> system.setProvider("project1", "01", "kind-b", ToolSet.HARNESS)).getMessage());
+        assertTrue(on(system, "project1", "01").startsWith("openai-compat/"));
+        for (boolean helper : new boolean[] {false, true}) {
+            assertEquals(told, assertThrows(ProviderUnavailableException.class,
+                    () -> system.setProjectModel("project1", helper, "kind-b/small")).getMessage());
+        }
+        assertEquals("kind-a/small", system.defaultModel("project1").toString());
+        assertNull(system.helperModel("project1"));
+
+        IIActorSystem actors = (IIActorSystem) system.getChatSession("project1", "01").system();
+        var made = CreateChatTool.made(actors, system, "project1", null, "kind-b", null, "none", null);
+        assertEquals("error: create_chat failed: " + told + " (no conversation was created)", made.message());
+    }
+
+    @Test
+    void withItsDefaultModelNotInstalledAProjectsNewConversationIsOnTheLocalModel(@TempDir Path dir) throws Exception {
+        try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("log"))) {
+            ChatUiActorSystem first = systems.start(this::addKinds);
+            first.setProjectModel("project1", false, "kind-b/large");
+            String before = first.createChat("project1");
+            assertTrue(first.defaultModelProblem("project1").isEmpty());
+            b.installed = false;
+            String after = first.createChat("project1");
+            assertTrue(on(first, "project1", after).startsWith("openai-compat/"), on(first, "project1", after));
+            assertEquals("The kind-b is not installed", first.defaultModelProblem("project1").orElseThrow().title());
+
+            ChatUiActorSystem second = systems.start(this::addKinds);
+            assertEquals("kind-b/large", on(second, "project1", before), "a restart keeps the provider of a conversation");
         }
     }
 

@@ -1256,6 +1256,11 @@
                 clearThinking();
                 setBusy(false);
                 break;
+            case "dialog":
+                // Something the person has to do on the machine; the "error" event that follows ends the turn and
+                // leaves the same text in the conversation (MissingCliError_261229_oo01).
+                window.chatUiShowDialog(event.title || "", event.content || "");
+                break;
             case "user":
                 window.ChatPins.dropPending();
                 lastUserDiv = appendMessage("user", event.content || "", event.images, event.origin);
@@ -1463,7 +1468,9 @@
             }).then(function (r) { return r.json(); })
               .then(function (result) {
                   if (forChat !== PROJECT_ID + "/" + CHAT_ID) return;
-                  if (result && result.type === "error") {
+                  if (result && result.type === "error" && result.title) {
+                      window.chatUiShowDialog(result.title, result.detail);
+                  } else if (result && result.type === "error") {
                       notify(result.message || "could not change the provider", true);
                   } else {
                       notify("Provider: " + result.provider + " (tools: " + result.tools + ")");

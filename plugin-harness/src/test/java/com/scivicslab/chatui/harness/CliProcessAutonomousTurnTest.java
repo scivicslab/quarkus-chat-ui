@@ -35,7 +35,7 @@ class CliProcessAutonomousTurnTest {
 
     @Test
     void promptWrittenDuringAnAutonomousTurn_isAnsweredByItsOwnTurn() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+        CliProcess process = new CliProcess("claude", null);
 
         process.routeEvent(StreamEvent.text("assistant", "reply to the notification, first half"));
         process.beginTurn();
@@ -49,7 +49,7 @@ class CliProcessAutonomousTurnTest {
 
     @Test
     void theAutonomousTurnsRemainingEvents_stayAvailableToTheIdleMonitor() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+        CliProcess process = new CliProcess("claude", null);
 
         process.routeEvent(StreamEvent.text("assistant", "reply to the notification, first half"));
         process.beginTurn();
@@ -64,7 +64,7 @@ class CliProcessAutonomousTurnTest {
 
     @Test
     void promptWrittenWhileIdle_isStillAnsweredByItsOwnTurn() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+        CliProcess process = new CliProcess("claude", null);
 
         process.routeEvent(StreamEvent.text("assistant", "reply to a finished notification"));
         process.routeEvent(StreamEvent.result("s1", 0, 0));
@@ -97,7 +97,7 @@ class CliProcessAutonomousTurnTest {
 
     @Test
     void noticeWhileIdle_doesNotSwallowTheNextAnswer(@TempDir Path dir) throws Exception {
-        CliProcess process = new CliProcess(fakeCliWithNoticeBetweenTurns(dir).toString(), "UNUSED_KEY",
+        CliProcess process = new CliProcess(fakeCliWithNoticeBetweenTurns(dir).toString(),
                 CliConfig.defaults(null));
         try {
             assertEquals(0, process.sendPrompt("prompt 1", event -> { }));
@@ -119,7 +119,7 @@ class CliProcessAutonomousTurnTest {
 
     @Test
     void rateLimitWhileIdle_doesNotSwallowTheNextAnswer() throws Exception {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", null);
+        CliProcess process = new CliProcess("claude", null);
 
         process.routeEvent(new StreamEvent("rate_limit_event", null, null, -1, -1, false, "{}"));
         process.beginTurn();
