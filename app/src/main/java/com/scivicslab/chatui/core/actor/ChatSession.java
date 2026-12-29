@@ -2085,7 +2085,7 @@ public class ChatSession extends Interpreter {
         answerStream.finish(cutOff[0] || failed || !calls.isEmpty() || analysis.broken());
         logSaidSince(assistantBuf, saidUpTo);
         recordStepIo(promptToSend, sentBody[0], text, thinkingBuf.toString(), calls, stepUsage[0]);
-        recordModelLimits(stepModelUsage[0], provider.getEffort());
+        recordModelLimits(stepModelUsage[0], provider.getEffort(), provider.id());
         turnTranscript.append("You wrote:\n").append(text).append("\n\n");
         return new LlmStepOutcome(text, calls, cutOff[0], analysis, failed);
     }
@@ -3959,12 +3959,12 @@ public class ChatSession extends Interpreter {
      * ({@code turnN/model-limits}, an entry of its own: the turn's {@code llm} entry keeps its shape), with the effort
      * the conversation ran with. No-op when the provider reported none, or logging is off.
      */
-    private void recordModelLimits(ModelUsage usage, String effort) {
+    private void recordModelLimits(ModelUsage usage, String effort, String providerId) {
         if (ioLog == null || ioSession < 0 || usage == null || usage.model() == null || usage.model().isBlank()) return;
         try {
             ioLog.record(ioSession, "agent", "turn" + ioTurnNo + "/model-limits",
                     new com.scivicslab.chatui.core.iolog.IoLogView.ModelLimits(ioTurnNo, usage.model(),
-                            usage.contextWindow(), usage.maxOutputTokens(), effort).toMessage());
+                            usage.contextWindow(), usage.maxOutputTokens(), effort, providerId).toMessage());
         } catch (Exception e) {
             logger.log(Level.WARNING, "I/O log model limits record failed", e);
         }

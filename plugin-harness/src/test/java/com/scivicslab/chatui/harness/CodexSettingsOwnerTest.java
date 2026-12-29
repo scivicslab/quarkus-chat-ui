@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.harness;
 
+import com.scivicslab.chatui.core.provider.ProviderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,8 +25,10 @@ class CodexSettingsOwnerTest {
     }
 
     @Test
-    void aWriteFromAnotherThreadIsReadByTheNextCommandAndByTheModelShownToAPage(@TempDir Path dir) throws Exception {
-        CodexProvider provider = provider(dir);
+    void aWriteFromAnotherThreadIsReadByTheNextTurnAndByTheModelShownToAPage(@TempDir Path dir) throws Exception {
+        FakeCodex fake = new FakeCodex(dir);
+        HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 1, "sonnet", null, dir);
+        CodexProvider provider = new CodexProvider(settings, "project", "chat", dir, List.of(fake.write().toString()));
         CompletableFuture.runAsync(() -> {
             provider.setModel("gpt-6-luna");
             provider.handleCommand("/effort low");
@@ -33,10 +36,11 @@ class CodexSettingsOwnerTest {
         }, command -> Thread.ofVirtual().start(command)).get(5, TimeUnit.SECONDS);
 
         assertEquals("gpt-6-luna", provider.getCurrentModel());
-        List<String> command = provider.buildCommand();
-        assertEquals("gpt-6-luna", command.get(command.indexOf("-m") + 1));
-        assertTrue(command.contains("model_reasoning_effort=\"low\""));
-        assertTrue(String.join(" ", command).contains("be brief"), "the developer instructions are in the command: " + command);
+        provider.sendPrompt("hello", null, event -> { }, ProviderContext.simple(null));
+        assertEquals("gpt-6-luna", fake.received("turn/start").get(0).path("model").asText());
+        assertEquals("low", fake.received("turn/start").get(0).path("effort").asText());
+        assertEquals("be brief", fake.received("thread/start").get(0).path("developerInstructions").asText());
+        provider.cancel();
     }
 
     @Test

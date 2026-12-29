@@ -45,8 +45,7 @@ class HarnessLaunchPinTest {
         HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 18090, "sonnet",
                 "gpt-5.5", dir.resolve("claude-projects"));
         CodexProvider codex = new CodexProvider(settings, "project1", "01", dir);
-        assertEquals(List.of("codex", "exec", "--json", "--skip-git-repo-check", "-c", "sandbox_mode=\"workspace-write\"",
-                "-m", "gpt-5.5", "-"), codex.buildCommand());
+        assertEquals(List.of("codex", "app-server", "--listen", "stdio://"), codex.buildCommand());
     }
 
     /**

@@ -54,7 +54,7 @@ public class ModelLimitsResource {
         long sessionId = ioLog.sessionIdOf(id);
         IoLogView.ModelLimits limits = sessionId < 0 ? null : ioLogView.modelLimits(sessionId);
         // The record is of the provider that wrote it: a conversation switched to another provider since has none to show.
-        boolean known = limits != null && "claude".equals(session.getProviderIdDirect());
+        boolean known = limits != null && limits.provider().equals(session.getProviderIdDirect());
         out.put("known", known);
         if (known) {
             out.put("model", limits.model());

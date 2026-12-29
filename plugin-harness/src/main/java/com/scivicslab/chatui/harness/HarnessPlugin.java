@@ -18,7 +18,8 @@ import java.util.List;
  * <p>The settings every harness provider shares are read from the body's configuration through
  * the creation context, under the keys {@code CliHarnessProvider_260912_oo01} defined:
  * {@code chat-ui.harness.permission-mode}, {@code chat-ui.harness.session-dir},
- * {@code chat-ui.harness.claude-model}, {@code chat-ui.harness.codex-model}, and
+ * {@code chat-ui.harness.claude-model}, {@code chat-ui.harness.codex-model},
+ * {@code chat-ui.harness.codex-sandbox} ({@code CodexOnAppServer_261229_oo01}), and
  * {@code chat-ui.harness.claude-projects-dir} ({@code GetChatLogReadsPersistedHistory_261119_oo01}).</p>
  */
 public class HarnessPlugin implements ChatUiPlugin {
@@ -38,7 +39,8 @@ public class HarnessPlugin implements ChatUiPlugin {
                 ctx.httpPort(),
                 required(ctx, "chat-ui.harness.claude-model"),
                 ctx.configOr("chat-ui.harness.codex-model", null),
-                Path.of(required(ctx, "chat-ui.harness.claude-projects-dir")));
+                Path.of(required(ctx, "chat-ui.harness.claude-projects-dir")),
+                required(ctx, "chat-ui.harness.codex-sandbox"));
     }
 
     private static String required(ProviderCreationContext ctx, String option) {

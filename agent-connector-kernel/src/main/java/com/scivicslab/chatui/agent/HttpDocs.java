@@ -26,7 +26,7 @@ record HttpDocs(String baseUrl) implements DocsSource {
 
     @Override
     public List<JsonNode> references(String id, boolean forward) {
-        return DocSearchTool.hitsFrom(baseUrl + "/api/" + (forward ? "prerequisites" : "prerequisite-of") + "?id="
+        return DocSearchTool.hitsFrom(baseUrl + "/api/" + (forward ? "next-pages" : "next-page-of") + "?id="
                 + URLEncoder.encode(id, StandardCharsets.UTF_8), "list_references/" + (forward ? "forward" : "backward"), id);
     }
 

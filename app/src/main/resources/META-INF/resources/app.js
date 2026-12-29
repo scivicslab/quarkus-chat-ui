@@ -1594,7 +1594,7 @@
                 var hint = el("model-window-hint");
                 if (hint) hint.style.display = m && m.provider === "claude" ? "" : "none";
                 if (!m || !m.known) {
-                    var unknown = m && m.provider && m.provider !== "claude" ? "not reported by this provider" : "not yet known";
+                    var unknown = m && m.provider && ["claude", "codex"].indexOf(m.provider) < 0 ? "not reported by this provider" : "not yet known";
                     ["resolved-model-id", "resolved-window", "resolved-maxout", "resolved-effort"].forEach(function (id) { show(id, unknown); });
                     return;
                 }

@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Pure unit test for the reference-following tool's arguments and for the list shape it shares with
  * {@code search_docs} ({@code ReferenceLinkTool_260904_oo01}). No html-saurus is contacted: the
- * hit objects are built here in the shape {@code /api/prerequisites} returns.
+ * hit objects are built here in the shape {@code /api/next-pages} returns.
  *
  * <p>The shape matters as much as the values. The tool returns the same kind of candidate list the
  * search tool does, so that a conversation which has learned to call {@code read} on a candidate's
@@ -23,7 +23,7 @@ class ReferenceLinkToolTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** One hit in the shape html-saurus's /api/prerequisites returns. */
+    /** One hit in the shape html-saurus's /api/next-pages returns. */
     private static JsonNode hit(String id, String title, String srcPath, String summary) {
         return MAPPER.createObjectNode()
                 .put("id", id)

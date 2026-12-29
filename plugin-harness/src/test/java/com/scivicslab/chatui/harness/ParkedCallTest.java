@@ -140,27 +140,19 @@ class ParkedCallTest {
     @Test
     void codexParksACallAndGoesOnWithItsResult(@TempDir Path dir) throws Exception {
         Path answer = dir.resolve("answer");
-        Path cli = script(dir, "fake-codex", "cat > /dev/null\n"
-                + "echo '{\"type\":\"thread.started\",\"thread_id\":\"t1\"}'\n"
-                + waitForFile(answer)
-                + "echo \"{\\\"type\\\":\\\"item.completed\\\",\\\"item\\\":{\\\"id\\\":\\\"i1\\\",\\\"type\\\":\\\"agent_message\\\","
-                + "\\\"text\\\":\\\"got $(cat '" + answer + "')\\\"}}\"\n"
-                + "echo '{\"type\":\"turn.completed\"}'\n");
+        FakeCodex fake = new FakeCodex(dir).on("turn/start", "begin; say WORKING\n" + waitForFile(answer)
+                + "say \"got $(cat '" + answer + "')\"; finish");
         HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 18090, "sonnet",
                 null, dir.resolve("claude-projects"));
         ConversationMcp mcp = new ConversationMcp("http://127.0.0.1:9/mcp", "project1/chat-01", "k");
-        CodexProvider codex = new CodexProvider(settings, "project1", "01", dir, mcp, cli.toString());
+        CodexProvider codex = new CodexProvider(settings, "project1", "01", dir, mcp, fake.write().toString());
         assertTrue(codex.parksToolCalls() && codex.callsToolsByDefinition());
         List<ChatEvent> events = new CopyOnWriteArrayList<>();
         ProviderContext ctx = new ProviderContext(null, List.of(), false, () -> {}, body -> {}, true);
 
         CompletableFuture<Void> first = CompletableFuture.runAsync(() -> codex.sendPrompt("compute", null, events::add, ctx),
                 r -> Thread.ofVirtual().start(r));
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (!"t1".equals(codex.getSessionId())) {
-            assertTrue(System.currentTimeMillis() < deadline, "codex never started its thread");
-            Thread.sleep(20);
-        }
+        Waits.await(10_000, "the turn's first text", () -> events.stream().anyMatch(e -> "delta".equals(e.type())));
         CompletableFuture<String> call = codex.parkToolCall("calc", "{\"expression\":\"23*47\"}");
         first.get(10, TimeUnit.SECONDS);
         ChatEvent parked = events.stream().filter(e -> "tool_call".equals(e.type())).findFirst().orElseThrow();
@@ -170,12 +162,42 @@ class ParkedCallTest {
         codex.addToolResults(List.of(new LlmProvider.ToolCallResult(parked.toolUseId(), "calc", "1081")));
         Files.writeString(answer, call.get(1, TimeUnit.SECONDS));
         codex.sendPrompt("", null, events::add, ctx);
-        assertTrue(events.stream().anyMatch(e -> "delta".equals(e.type()) && "got 1081".equals(e.content())), events.toString());
+        assertTrue(events.stream().anyMatch(e -> "delta".equals(e.type()) && e.content().endsWith("got 1081")), events.toString());
         assertTrue(events.stream().anyMatch(e -> "result".equals(e.type())));
+        codex.cancel();
     }
 
     @Test
-    void codexIsHandedTheMcpServerAndTheSystemMessage(@TempDir Path dir) {
+    void theEndOfTheTurnAnswersCodexsParkedCallAndInterruptsIt(@TempDir Path dir) throws Exception {
+        FakeCodex fake = new FakeCodex(dir).on("turn/start", "begin; say \"T$turn\"; [[ $line == *blue* ]] && finish");
+        HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 18090, "sonnet",
+                null, dir.resolve("claude-projects"));
+        CodexProvider codex = new CodexProvider(settings, "project1", "01", dir,
+                new ConversationMcp("http://127.0.0.1:9/mcp", "project1/chat-01", "k"), fake.write().toString());
+        List<ChatEvent> events = new CopyOnWriteArrayList<>();
+        ProviderContext ctx = new ProviderContext(null, List.of(), false, () -> {}, body -> {}, true);
+        CompletableFuture<Void> first = CompletableFuture.runAsync(() -> codex.sendPrompt("ask", null, events::add, ctx),
+                r -> Thread.ofVirtual().start(r));
+        Waits.await(10_000, "the turn's first text", () -> events.stream().anyMatch(e -> "delta".equals(e.type())));
+        CompletableFuture<String> call = codex.parkToolCall("ask_person", "{\"question\":\"which?\"}");
+        first.get(10, TimeUnit.SECONDS);
+
+        codex.endTurn();
+        assertEquals(CliProcess.TURN_ENDED, call.get(1, TimeUnit.SECONDS));
+
+        List<ChatEvent> next = new CopyOnWriteArrayList<>();
+        codex.sendPrompt("blue", null, next::add, ctx);
+        assertEquals("turn-1", fake.received("turn/interrupt").get(0).path("turnId").asText());
+        assertEquals("thread-1", fake.received("thread/resume").get(0).path("threadId").asText());
+        assertEquals(List.of("T1"), next.stream().filter(e -> "delta".equals(e.type())).map(ChatEvent::content).toList());
+        assertTrue(next.stream().noneMatch(e -> "error".equals(e.type())), next.toString());
+        codex.endTurn();
+        assertTrue(codex.processAlive(), "a process with no turn going stays for the next prompt");
+        codex.cancel();
+    }
+
+    @Test
+    void codexIsHandedTheMcpServerAndNoSecretOnItsCommandLine(@TempDir Path dir) {
         HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 18090, "sonnet",
                 "gpt-5.5", dir.resolve("claude-projects"));
         CodexProvider codex = new CodexProvider(settings, "project1", "01", dir,
@@ -186,7 +208,7 @@ class ParkedCallTest {
         assertTrue(cmd.contains("mcp_servers.chat-ui.bearer_token_env_var=\"CHAT_UI_MCP_KEY\""), cmd.toString());
         assertTrue(cmd.contains("mcp_servers.chat-ui.http_headers={\"X-Agent-Connector-Scope\"=\"project1/chat-01\"}"),
                 cmd.toString());
-        assertTrue(cmd.contains("developer_instructions=\"line \\\"one\\\"\\nline two\""), cmd.toString());
+        assertFalse(String.join(" ", cmd).contains("line two"), "the system message goes in the thread's request");
         assertFalse(String.join(" ", cmd).contains("secret-key"), "the key is not on the command line");
         assertEquals("secret-key", codex.launch(cmd, null).addedEnv().get("CHAT_UI_MCP_KEY"));
     }
