@@ -1,5 +1,6 @@
 package com.scivicslab.chatui.harness;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,7 +34,7 @@ class CliEndedWithoutResultTest {
 
     @Test
     void sendPrompt_processEndsWithoutAResult_failsWithTheExitCodeAtOnce(@TempDir Path dir) throws Exception {
-        CliProcess process = new CliProcess(fakeCli(dir, "exit 143").toString(), "UNUSED_KEY", CliConfig.defaults(null));
+        CliProcess process = new CliProcess(fakeCli(dir, "exit 143").toString(), CliConfig.defaults(null));
         List<StreamEvent> events = new CopyOnWriteArrayList<>();
         long started = System.currentTimeMillis();
 
@@ -44,5 +45,19 @@ class CliEndedWithoutResultTest {
         assertTrue(System.currentTimeMillis() - started < 30_000,
                 "noticed when the output closed, not after the 60-second poll");
         assertTrue(events.stream().anyMatch(e -> "assistant".equals(e.type())), "what it wrote still reached the caller: " + events);
+    }
+
+    /** A CLI that ends at once: the prompt's writing fails, or its output closes, whichever comes first. */
+    @Test
+    void aCliThatEndsAtOnceLeavesNoTurnToWaitFor(@TempDir Path dir) throws Exception {
+        Path script = dir.resolve("fake-claude");
+        Files.writeString(script, "#!/bin/bash\nexit 127\n");
+        assertTrue(script.toFile().setExecutable(true));
+        String longPrompt = "x".repeat(1_000_000);   // more than a pipe holds, so the writing itself fails
+        for (String prompt : List.of("hello", longPrompt, "hello", longPrompt)) {
+            CliProcess process = new CliProcess(script.toString(), CliConfig.defaults(null));
+            assertThrows(java.io.IOException.class, () -> process.sendPrompt(prompt, e -> { }));
+            assertFalse(process.isTurnActive(), "endTurn would wait 30 seconds for a result that cannot come");
+        }
     }
 }

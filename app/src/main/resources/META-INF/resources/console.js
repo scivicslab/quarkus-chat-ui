@@ -1626,6 +1626,7 @@
             .then(function (res) {
                 projectPropStatus(res.ok ? "saved" : "error");
                 if (!res.ok) projectPropLoadModels();   // back to what the project still has
+                if (res.body.title) extShowDialog(res.body.title, res.body.detail);
                 if (outcome) outcome.textContent = res.body.message || "";
             })
             .catch(function (err) { projectPropStatus("error: " + err.message); });
@@ -1682,6 +1683,8 @@
                 if (body.chatId && window.chatUiSwitchChat) {
                     window.chatUiSwitchChat(perspectiveProjectId, body.chatId);
                 }
+                // The Default model cannot be used now, so the conversation is on the local LLM.
+                if (body.title) extShowDialog(body.title, body.detail);
             })
             .catch(function (err) { projectPropStatus("error: " + err.message); });
     }
@@ -4051,8 +4054,9 @@
 
     // ── Narrate turn tab (TurnNarration_261221_oo01) ─────────────────────────
     // One press asks the server to have the Local LLM read the steps the conversation's latest turn has recorded and
-    // say what it is doing. The explanations are kept per conversation while the page is open, newest first; the
-    // record of each stays in the I/O log under the label "narration".
+    // say what it is doing. The explanations are kept per conversation while the page is open, newest first,
+    // up to NARR_KEPT of them; the record of each stays in the I/O log under the label "narration".
+    var NARR_KEPT = 20;     // explanations kept per conversation; the oldest goes when one more is made
     var narrEntries = {};   // "projectId/chatId" -> [{at, state, text, turn, modelSteps, toolCalls, model, message}]
     var narrBusy = {};      // "projectId/chatId" -> true while an explanation is being written
 
@@ -4097,7 +4101,9 @@
         var url = activeChatUrl("/narrate/stream");
         if (!key || !url || narrBusy[key]) return;
         var entry = { at: new Date(), state: "pending", text: "" };
-        (narrEntries[key] = narrEntries[key] || []).unshift(entry);
+        var kept = narrEntries[key] = narrEntries[key] || [];
+        kept.unshift(entry);
+        if (kept.length > NARR_KEPT) kept.length = NARR_KEPT;
         narrBusy[key] = true;
         narrDraw();
         function handle(ev) {
@@ -4764,6 +4770,8 @@
         b.textContent = body;
         overlay.style.display = "flex";
     }
+    // app.js shows a provider that cannot be used in the same dialog.
+    window.chatUiShowDialog = extShowDialog;
 
     function extRenderSkills() {
         extSetContent(extMessage("Loading…"));

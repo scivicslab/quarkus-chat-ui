@@ -1124,7 +1124,7 @@ table.io-sessions td.tk-calculated { color: var(--text-secondary); font-style: i
     #queue-area { max-height: 25dvh; }
     #prompt-input { max-height: 40dvh; }
     /* iOS enlarges the page when a box with smaller text is pressed. */
-    #app-body input, #app-body select, #app-body textarea, #app-header select, dialog input, #api-key-input { font-size: 16px; }
+    #app-body input, #app-body select, #app-body textarea, #app-header select, dialog input { font-size: 16px; }
 
     #btw-overlay { right: 8px; width: calc(100vw - 16px); max-width: none; }
     #ext-dialog { width: calc(100vw - 16px); max-height: 92dvh; }

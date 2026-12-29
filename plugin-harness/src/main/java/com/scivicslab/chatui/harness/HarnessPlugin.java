@@ -52,6 +52,7 @@ public class HarnessPlugin implements ChatUiPlugin {
     /** {@code claude}: with its own tools (harness set), or with them switched off (full set). */
     static final class ClaudeCodeFactory implements LlmProviderFactory {
         @Override public String kind() { return ClaudeCodeProvider.ID; }
+        @Override public void requireUsable() { HarnessCli.CLAUDE.requireInstalled(); }
 
         @Override
         public List<ProviderChoice> choices() {
@@ -70,6 +71,7 @@ public class HarnessPlugin implements ChatUiPlugin {
     /** {@code codex}: always with its own tools (harness set), since Codex cannot disable them. */
     static final class CodexFactory implements LlmProviderFactory {
         @Override public String kind() { return CodexProvider.ID; }
+        @Override public void requireUsable() { HarnessCli.CODEX.requireInstalled(); }
 
         @Override
         public List<ProviderChoice> choices() {

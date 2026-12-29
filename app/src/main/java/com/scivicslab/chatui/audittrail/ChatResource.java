@@ -12,6 +12,7 @@ import com.scivicslab.chatui.core.provider.LlmProvider;
 import com.scivicslab.chatui.core.rest.ChatEvent;
 import com.scivicslab.chatui.logging.RecentEntriesAccumulator;
 import com.scivicslab.pojoactor.core.ActorRef;
+import com.scivicslab.chatui.plugin.ProviderUnavailableException;
 import io.smallrye.mutiny.Multi;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -535,14 +536,21 @@ public class ChatResource {
      * caller that already knows which conversation it means.
      *
      * @param projectId the project to add a conversation to
-     * @return {@code {"chatId": "02"}}, or 400 with the reason
+     * @return {@code {"chatId": "02"}}, with the {@code title} and {@code detail} of a notice when the project's Default
+     *         model cannot be used now and the conversation is on the local LLM instead; or 400 with the reason
      */
     @POST
     @Path("/{projectId}/chats")
     @Produces(MediaType.APPLICATION_JSON)
     public Response addChat(@PathParam("projectId") String projectId) {
         try {
-            return Response.ok(Map.of("chatId", actorSystem.createChat(projectId))).build();
+            Map<String, String> made = new java.util.LinkedHashMap<>();
+            made.put("chatId", actorSystem.createChat(projectId));
+            actorSystem.defaultModelProblem(projectId).ifPresent(p -> {
+                made.put("title", p.title());
+                made.put("detail", p.detail());
+            });
+            return Response.ok(made).build();
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();
         }
@@ -599,7 +607,7 @@ public class ChatResource {
     @Consumes(MediaType.TEXT_PLAIN)
     @Produces(MediaType.APPLICATION_JSON)
     public Response setDefaultModel(@PathParam("projectId") String projectId, String choice) {
-        return outcomeOf(actorSystem.setProjectModel(projectId, false, choice));
+        return setProjectModel(projectId, false, choice);
     }
 
     /** Sets the model that translates, narrates, suggests and checks promises; as {@link #setDefaultModel}. */
@@ -608,13 +616,24 @@ public class ChatResource {
     @Consumes(MediaType.TEXT_PLAIN)
     @Produces(MediaType.APPLICATION_JSON)
     public Response setHelperModel(@PathParam("projectId") String projectId, String choice) {
-        return outcomeOf(actorSystem.setProjectModel(projectId, true, choice));
+        return setProjectModel(projectId, true, choice);
     }
 
-    private static Response outcomeOf(String outcome) {
-        boolean refused = outcome.startsWith("error:");
-        return Response.status(refused ? 400 : 200)
-                .entity(Map.of("type", refused ? "error" : "ok", "message", outcome)).build();
+    private Response setProjectModel(String projectId, boolean helper, String choice) {
+        try {
+            String outcome = actorSystem.setProjectModel(projectId, helper, choice);
+            boolean refused = outcome.startsWith("error:");
+            return Response.status(refused ? 400 : 200)
+                    .entity(Map.of("type", refused ? "error" : "ok", "message", outcome)).build();
+        } catch (ProviderUnavailableException e) {
+            return unavailable(e);
+        }
+    }
+
+    /** The refusal of a provider that is not there: the screen shows the title and the detail in a dialog. */
+    private static Response unavailable(ProviderUnavailableException e) {
+        return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage(),
+                "title", e.title(), "detail", e.detail())).build();
     }
 
     /**
@@ -1254,6 +1273,8 @@ public class ChatResource {
             ToolSet toolSet = ToolSet.parse(tools);
             actorSystem.setProvider(projectId, chatId, kind, toolSet);
             return Response.ok(Map.of("type", "accepted", "provider", kind, "tools", toolSet.id())).build();
+        } catch (ProviderUnavailableException e) {
+            return unavailable(e);
         } catch (IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("type", "error", "message", e.getMessage())).build();
         }

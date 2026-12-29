@@ -141,6 +141,19 @@ public class TurnNarrationCheck {
             check(unknown.contains("UNKNOWN_LANGUAGE") && !unknown.contains("NARRATION-OK"),
                     "an unknown language is refused without asking the model: " + unknown);
 
+            // 6. The list keeps the newest 20 explanations of a conversation (MissingCliError_261229_oo01).
+            for (int n = 4; n < 20; n++) explain(page, n);
+            page.evaluate("() => { document.querySelector('#narrate-list .narrate-item:nth-last-child(2)').id = 'second-oldest'; }");
+            String oldest = page.locator("#narrate-list .narrate-item").last().textContent();
+            String secondOldest = page.locator("#narrate-list .narrate-item").nth(18).textContent();
+            page.click("#narrate-btn");
+            page.waitForFunction("() => !document.getElementById('second-oldest') && !document.getElementById('narrate-btn').disabled",
+                    null, new Page.WaitForFunctionOptions().setTimeout(120_000));
+            check(page.locator("#narrate-list .narrate-item").count() == 20, "after 21 presses 20 explanations are listed: "
+                    + page.locator("#narrate-list .narrate-item").count());
+            String last = page.locator("#narrate-list .narrate-item").last().textContent();
+            check(last.equals(secondOldest) && !last.equals(oldest), "the oldest one is gone: " + last);
+
             check(errors.isEmpty(), "no page errors: " + errors);
             browser.close();
         }

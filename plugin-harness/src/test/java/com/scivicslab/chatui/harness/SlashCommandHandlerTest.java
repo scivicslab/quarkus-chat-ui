@@ -28,7 +28,7 @@ class SlashCommandHandlerTest {
         private String stubLastSessionId;
 
         StubCliProcess(CliConfig config, String lastSessionId) {
-            super("stub-binary", "STUB_API_KEY", config);
+            super("stub-binary", config);
             this.stubLastSessionId = lastSessionId;
         }
 

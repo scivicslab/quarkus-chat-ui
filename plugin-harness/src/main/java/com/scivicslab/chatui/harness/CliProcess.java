@@ -21,9 +21,7 @@ import java.util.regex.Pattern;
 /**
  * Manages a CLI LLM subprocess (claude, codex, etc.) using stream-json I/O.
  *
- * <p>The binary name and API key environment variable are supplied at construction
- * time, making this class usable by both Claude and Codex providers without
- * duplication.</p>
+ * <p>The CLI logs in by itself: chat-ui hands it no API key.</p>
  *
  * <p>With {@code --input-format stream-json}, the process stays alive across turns.
  * {@link #sendPrompt} writes to stdin and reads stdout until a result event arrives.</p>
@@ -37,7 +35,6 @@ public class CliProcess {
     );
 
     private final String binary;
-    private final String apiKeyEnvVar;
     private final StreamEventParser parser = new StreamEventParser();
 
     /**
@@ -138,18 +135,15 @@ public class CliProcess {
     private String mcpConfigJson;
     /** {@code --append-system-prompt}'s value, or {@code null} for none. */
     private String appendSystemPrompt;
-    private String apiKey;
 
     /**
      * Creates a new CLI process manager.
      *
-     * @param binary       the CLI binary name (e.g. "claude", "codex")
-     * @param apiKeyEnvVar the environment variable name used to pass the API key to the process
-     * @param config       the initial configuration for the subprocess
+     * @param binary the CLI's command (e.g. "claude")
+     * @param config the initial configuration for the subprocess
      */
-    public CliProcess(String binary, String apiKeyEnvVar, CliConfig config) {
+    public CliProcess(String binary, CliConfig config) {
         this.binary = binary;
-        this.apiKeyEnvVar = apiKeyEnvVar;
         state.run(s -> s.config = config);
     }
 
@@ -173,12 +167,8 @@ public class CliProcess {
      */
     public void updateConfig(java.util.function.UnaryOperator<CliConfig> change) { state.run(s -> s.config = change.apply(s.config)); }
 
-    /**
-     * Sets the API key to be passed to the subprocess via its environment variable.
-     *
-     * @param key the API key value
-     */
-    public void setApiKey(String key) { this.apiKey = key; }
+    /** @return the CLI's command */
+    String binary() { return binary; }
 
     /**
      * Returns the session ID from the most recent result event, or {@code null} if none.
@@ -317,7 +307,13 @@ public class CliProcess {
 
         // Mark the turn active before writing so the reader routes the response to turnQueue.
         beginTurn();
-        writeUserMessage(prompt, imageDataUrls);
+        try {
+            writeUserMessage(prompt, imageDataUrls);
+        } catch (IOException e) {
+            // The prompt did not reach the CLI, so no result will come: endTurn must not wait for one.
+            state.run(CliState::forgetTurn);
+            throw e;
+        }
         return readTurn(callback);
     }
 
@@ -696,12 +692,11 @@ public class CliProcess {
 
     /**
      * @param cmd the command line {@link #buildCommand()} made
-     * @return how the CLI process is started: Claude Code's own nesting variables removed, the API key under its
-     *         variable when one is set, and the configured working directory
+     * @return how the CLI process is started: Claude Code's own nesting variables removed, in the configured working
+     *         directory
      */
     HarnessLaunch launch(List<String> cmd) {
         java.util.Map<String, String> added = new java.util.HashMap<>();
-        if (apiKey != null && !apiKey.isBlank()) added.put(apiKeyEnvVar, apiKey);
         // A call to chat-ui's tools waits while the conversation runs it as a step of its own; Claude Code must not
         // give up on it first (https://code.claude.com/docs/en/mcp, MCP_TOOL_TIMEOUT).
         if (mcpConfigJson != null) added.put("MCP_TOOL_TIMEOUT", String.valueOf(MCP_TOOL_TIMEOUT_MS));

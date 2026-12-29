@@ -12,6 +12,8 @@ import java.util.List;
  *   <li>{@code delta} - Partial text content from the LLM</li>
  *   <li>{@code result} - Final result with session ID and cost info</li>
  *   <li>{@code error} - Error message</li>
+ *   <li>{@code dialog} - A message the pane shows in a dialog that stays until it is closed: {@code title}, and the
+ *       text in {@code content}. The conversation does not record it; an {@code error} says the same there</li>
  *   <li>{@code info} - Informational message (e.g., model changed)</li>
  *   <li>{@code mcp_user} - User message received via MCP (displayed like a user message with MCP attribution)</li>
  *   <li>{@code status} - Status update (model, session, busy state)</li>
@@ -65,8 +67,21 @@ public record ChatEvent(
     /** The tokens the request used, on {@code result} events of a provider that reports them; otherwise {@code null}. */
     TokenUsage usage,
     /** The resolved model and its limits, on {@code result} events of a provider that reports them; otherwise {@code null}. */
-    ModelUsage modelUsage
+    ModelUsage modelUsage,
+    /** The dialog's title, on {@code dialog} events; otherwise {@code null}. */
+    String title
 ) {
+
+    /** Every event made before dialogs existed: it has no title. */
+    public ChatEvent(String type, String content, String sessionId, Double costUsd, Long durationMs, String model,
+                     Boolean busy, String promptId, String promptType, List<String> options, String logLevel,
+                     String loggerName, Long timestamp, List<String> images, String toolName, String toolUseId,
+                     Boolean isError, String origin, String turnId, String requestId, TokenUsage usage,
+                     ModelUsage modelUsage) {
+        this(type, content, sessionId, costUsd, durationMs, model, busy, promptId, promptType, options, logLevel,
+                loggerName, timestamp, images, toolName, toolUseId, isError, origin, turnId, requestId, usage, modelUsage,
+                null);
+    }
 
     /** Every event made before the resolved model's limits were reported: they are not set. */
     public ChatEvent(String type, String content, String sessionId, Double costUsd, Long durationMs, String model,
@@ -111,7 +126,7 @@ public record ChatEvent(
     public ChatEvent withTurn(String turnId, String requestId) {
         return new ChatEvent(type, content, sessionId, costUsd, durationMs, model, busy, promptId, promptType, options,
                 logLevel, loggerName, timestamp, images, toolName, toolUseId, isError, origin, turnId, requestId, usage,
-                modelUsage);
+                modelUsage, title);
     }
 
     /**
@@ -165,14 +180,14 @@ public record ChatEvent(
     public ChatEvent withUsage(TokenUsage usage) {
         return new ChatEvent(type, content, sessionId, costUsd, durationMs, model, busy, promptId, promptType, options,
                 logLevel, loggerName, timestamp, images, toolName, toolUseId, isError, origin, turnId, requestId, usage,
-                modelUsage);
+                modelUsage, title);
     }
 
     /** @return this event with the resolved model and its limits */
     public ChatEvent withModelUsage(ModelUsage modelUsage) {
         return new ChatEvent(type, content, sessionId, costUsd, durationMs, model, busy, promptId, promptType, options,
                 logLevel, loggerName, timestamp, images, toolName, toolUseId, isError, origin, turnId, requestId, usage,
-                modelUsage);
+                modelUsage, title);
     }
 
     /**
@@ -183,6 +198,18 @@ public record ChatEvent(
      */
     public static ChatEvent error(String content) {
         return new ChatEvent("error", content, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * Creates an event the pane shows in a dialog ({@code MissingCliError_261229_oo01}).
+     *
+     * @param title   the dialog's title
+     * @param content the dialog's text
+     * @return a new dialog event
+     */
+    public static ChatEvent dialog(String title, String content) {
+        return new ChatEvent("dialog", content, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, title);
     }
 
     /**

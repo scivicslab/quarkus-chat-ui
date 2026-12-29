@@ -23,7 +23,7 @@ class CliProcessStateTest {
 
     @Test
     void anEventToldWhileNoTurnRunsIsAutonomousAndOneToldDuringATurnIsTheTurns() throws Exception {
-        CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults(null));
         process.routeEvent(StreamEvent.text("assistant", "by itself"));
         assertTrue(process.hasAutonomousEvent());
         assertEquals("by itself", process.pollAutonomousEvent(0).content());
@@ -38,7 +38,7 @@ class CliProcessStateTest {
 
     @Test
     void theResultEndsTheTurnForTheEventsAfterIt() throws Exception {
-        CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults(null));
         process.beginTurn();
         process.routeEvent(StreamEvent.text("result", null));
         assertTrue(!process.isTurnActive(), "the result is the turn boundary");
@@ -48,7 +48,7 @@ class CliProcessStateTest {
 
     @Test
     void aParkedCallFromAnotherThreadIsAnsweredThroughTheOwner() throws Exception {
-        CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults(null));
         process.beginTurn();
         CompletableFuture<String> call = CompletableFuture.supplyAsync(() -> process.park("calc", "{}"),
                 command -> Thread.ofVirtual().start(command)).get(5, TimeUnit.SECONDS);
@@ -60,7 +60,7 @@ class CliProcessStateTest {
 
     @Test
     void aCallParkedWhenNoTurnRunsIsAnsweredAtOnceWithAnError() throws Exception {
-        CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults(null));
         String answer = process.park("calc", "{}").get(5, TimeUnit.SECONDS);
         assertTrue(answer.startsWith("error: no turn"), answer);
     }
@@ -70,7 +70,7 @@ class CliProcessStateTest {
         Path script = dir.resolve("fake-claude");
         Files.writeString(script, "#!/bin/bash\nread line\nsleep 60\n");
         assertTrue(script.toFile().setExecutable(true));
-        CliProcess process = new CliProcess(script.toString(), "K", CliConfig.defaults(null));
+        CliProcess process = new CliProcess(script.toString(), CliConfig.defaults(null));
         CompletableFuture<Integer> turn = CompletableFuture.supplyAsync(() -> {
             try {
                 return process.sendPrompt("hello", e -> { });
@@ -100,7 +100,7 @@ class CliProcessStateTest {
         Files.writeString(script, "#!/bin/bash\nread line\nsleep 30\n");
         assertTrue(script.toFile().setExecutable(true));
         for (int round = 0; round < 200; round++) {
-            CliProcess process = new CliProcess(script.toString(), "K", CliConfig.defaults(null));
+            CliProcess process = new CliProcess(script.toString(), CliConfig.defaults(null));
             java.util.concurrent.CountDownLatch began = new java.util.concurrent.CountDownLatch(1);
             process.startBegan = began::countDown;
             Thread[] promptThread = new Thread[1];
@@ -134,7 +134,7 @@ class CliProcessStateTest {
     @Test
     void twoThreadsUpdatingTheOptionsLoseNeitherUpdate() throws Exception {
         for (int round = 0; round < 200; round++) {
-            CliProcess process = new CliProcess("claude", "K", CliConfig.defaults(null));
+            CliProcess process = new CliProcess("claude", CliConfig.defaults(null));
             CompletableFuture<Void> a = CompletableFuture.runAsync(() -> process.updateConfig(c -> c.withModel("m")),
                     command -> Thread.ofVirtual().start(command));
             CompletableFuture<Void> b = CompletableFuture.runAsync(() -> process.updateConfig(c -> c.withSessionId("s")),
