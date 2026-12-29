@@ -17,6 +17,9 @@ import java.nio.file.Path;
  * @param claudeProjectsDir the directory Claude Code keeps its session transcripts under, one
  *                        subdirectory per working directory; only read, by {@code get_chat_log}
  *                        ({@code GetChatLogReadsPersistedHistory_261119_oo01})
+ * @param codexSandbox    Codex's sandbox for the commands it runs: {@code danger-full-access} (none),
+ *                        {@code workspace-write} (writes only in the working directory, no network) or
+ *                        {@code read-only}
  */
 public record HarnessSettings(
     String permissionMode,
@@ -24,8 +27,18 @@ public record HarnessSettings(
     int httpPort,
     String claudeModel,
     String codexModel,
-    Path claudeProjectsDir
+    Path claudeProjectsDir,
+    String codexSandbox
 ) {
+
+    /** What Codex's commands may touch when nothing is configured: everything this program itself may. */
+    public static final String DEFAULT_CODEX_SANDBOX = "danger-full-access";
+
+    /** Settings with Codex's default sandbox. */
+    public HarnessSettings(String permissionMode, Path sessionDir, int httpPort, String claudeModel, String codexModel,
+                           Path claudeProjectsDir) {
+        this(permissionMode, sessionDir, httpPort, claudeModel, codexModel, claudeProjectsDir, DEFAULT_CODEX_SANDBOX);
+    }
 
     /** @return the session file for one conversation and harness */
     public Path sessionFile(String projectId, String chatId, String harnessId) {

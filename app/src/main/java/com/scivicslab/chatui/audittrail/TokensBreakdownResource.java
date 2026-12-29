@@ -74,9 +74,9 @@ public class TokensBreakdownResource {
             readLatest(sessionId, TokenBreakdown.openAiCollector(reqs), notes);
             notes.add("Each row is estimated from the request body as it was sent; the input is what the server reported."
                     + " The server's /tokenize is not reachable through the configured server (the broker), so no count is exact.");
-        } else if ("claude".equals(provider)) {
+        } else if ("claude".equals(provider) || "codex".equals(provider)) {
             readLatest(sessionId, TokenBreakdown.cliCollector(headTokens(id), reqs), notes);
-            notes.add("Claude Code keeps its own prompt, tools and history; chat-ui sees only its own prompts, the answers and the"
+            notes.add(displayName(provider) + " keeps its own prompt, tools and history; chat-ui sees only its own prompts, the answers and the"
                     + " head-block files, so the rows are estimates from those and the rest is in the residual.");
         } else {
             readLatest(sessionId, TokenBreakdown.cliCollector(headTokens(id), reqs), notes);
@@ -86,18 +86,20 @@ public class TokensBreakdownResource {
             }
             notes.add("This provider reports no token usage, so the input is not measured and the residual is not shown.");
         }
-        // The window, best source first: what the provider reported for this conversation's resolved model (Claude Code's
-        // modelUsage, recorded in the I/O log), then what the server reports (a local LLM), then the table, which only the
+        // The window, best source first: what the provider reported for this conversation's resolved model (Claude Code and
+        // Codex do, recorded in the I/O log), then what the server reports (a local LLM), then the table, which only the
         // model's name decides and so is shown as an estimate.
         Integer limit = null;
         String limitSource = "not set (add the model to chat-ui.window-limits)";
         String windowBasis = "measured";
-        IoLogView.ModelLimits recorded = sessionId < 0 || !"claude".equals(provider) ? null : ioLogView.modelLimits(sessionId);
+        IoLogView.ModelLimits recorded = sessionId < 0 ? null : ioLogView.modelLimits(sessionId);
+        // Another provider's record says nothing about this one's model.
+        if (recorded != null && !recorded.provider().equals(provider)) recorded = null;
         int fromServer = recorded != null && recorded.contextWindow() > 0 ? -1 : windowOfProvider(id);
         if (recorded != null && recorded.contextWindow() > 0) {
             limit = recorded.contextWindow();
-            limitSource = "the context window Claude Code reported for " + recorded.model()
-                    + " (modelUsage.contextWindow of its result in turn " + recorded.turn() + ")";
+            limitSource = "the context window " + displayName(provider) + " reported for " + recorded.model()
+                    + " (at the end of turn " + recorded.turn() + ")";
         } else if (fromServer > 0) {
             limit = fromServer;
             limitSource = "the server's own value";
@@ -111,6 +113,10 @@ public class TokensBreakdownResource {
             }
         }
         return Response.ok(TokenBreakdown.table(provider, model, limit, limitSource, windowBasis, reqs, basis, notes)).build();
+    }
+
+    private static String displayName(String provider) {
+        return "codex".equals(provider) ? "Codex" : "Claude Code";
     }
 
     private static Response notFound(String id) {

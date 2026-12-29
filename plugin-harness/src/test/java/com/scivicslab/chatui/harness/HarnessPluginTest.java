@@ -30,6 +30,7 @@ class HarnessPluginTest {
                         "chat-ui.harness.session-dir", dir.toString(),
                         "chat-ui.harness.claude-projects-dir", dir.toString(),
                         "chat-ui.harness.permission-mode", "bypassPermissions",
+                        "chat-ui.harness.codex-sandbox", "workspace-write",
                         "chat-ui.harness.claude-model", "sonnet").get(key)), null);
     }
 

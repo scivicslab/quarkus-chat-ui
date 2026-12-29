@@ -116,6 +116,7 @@ Claude Code and Codex, when `chat-ui.plugins` lists `quarkus-chat-ui-plugin-harn
 |---|---|---|
 | `chat-ui.harness.claude-model` | the model a new conversation with Claude Code starts with | `sonnet` |
 | `chat-ui.harness.codex-model` | the model a new conversation with Codex starts with | the model Codex chooses |
+| `chat-ui.harness.codex-sandbox` | what the commands Codex runs may touch: `danger-full-access`, everything; `workspace-write`, writing only in the working directory and no network; `read-only` | `danger-full-access` |
 | `chat-ui.harness.permission-mode` | Claude Code's permission mode | `bypassPermissions` |
 | `chat-ui.harness.session-dir` | where the files that resume a conversation after a restart are kept | `~/.chat-ui-with-audit-trail/harness-sessions` |
 | `chat-ui.harness.claude-projects-dir` | where Claude Code keeps its own transcripts | `~/.claude/projects` |

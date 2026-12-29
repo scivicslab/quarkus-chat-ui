@@ -25,7 +25,7 @@ public record ProviderCapabilities(
     public static final ProviderCapabilities CLI = new ProviderCapabilities(
             true, true, true, false, false, true);
 
-    /** Non-interactive Codex exec supports resume and images, but no mid-turn approval dialog. */
+    /** Codex over its app-server: sessions, images and slash commands, but no mid-turn approval dialog. */
     public static final ProviderCapabilities CODEX_CLI = new ProviderCapabilities(
             false, true, true, true, false, true);
 

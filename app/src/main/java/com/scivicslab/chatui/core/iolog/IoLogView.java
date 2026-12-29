@@ -129,7 +129,7 @@ public class IoLogView {
     /**
      * What a turn's {@code turnN/model-limits} entry holds: the model the provider resolved the conversation's model to,
      * the limits it reported for it, and the effort the conversation ran with. Written once a turn ends, by a provider
-     * that reports them (Claude Code, in the {@code modelUsage} of its {@code result} line).
+     * that reports them (Claude Code, in the {@code modelUsage} of its {@code result} line; Codex, with its token counts).
      *
      * @param turn            the turn the entry belongs to
      * @param model           the resolved model id
@@ -137,13 +137,22 @@ public class IoLogView {
      * @param maxOutputTokens the most tokens one answer can have; {@code 0} when not reported
      * @param effort          the effort the conversation was set to (what chat-ui passed as {@code --effort}); empty
      *                        when it left the harness on its own default, which the CLI does not report
+     * @param provider        the id of the provider that reported them; an entry written before this was recorded is
+     *                        Claude Code's, the only one that reported them then
      */
-    public record ModelLimits(int turn, String model, int contextWindow, int maxOutputTokens, String effort) {
+    public record ModelLimits(int turn, String model, int contextWindow, int maxOutputTokens, String effort, String provider) {
+
+        static final String FIRST_PROVIDER = "claude";
+
+        /** Limits reported by Claude Code. */
+        public ModelLimits(int turn, String model, int contextWindow, int maxOutputTokens, String effort) {
+            this(turn, model, contextWindow, maxOutputTokens, effort, FIRST_PROVIDER);
+        }
 
         /** @return the text of the entry: one {@code KEY: value} line per field */
         public String toMessage() {
             return "MODEL: " + model + "\nCONTEXT_WINDOW: " + contextWindow + "\nMAX_OUTPUT_TOKENS: " + maxOutputTokens
-                    + "\nEFFORT: " + (effort == null ? "" : effort);
+                    + "\nEFFORT: " + (effort == null ? "" : effort) + "\nPROVIDER: " + provider;
         }
     }
 
@@ -168,7 +177,7 @@ public class IoLogView {
             if (!m.matches()) continue;
             int turn = Integer.parseInt(m.group(1));
             if (latest != null && (turn < latest.turn() || (turn == latest.turn() && e.getId() < latestId))) continue;
-            String model = "", effort = "";
+            String model = "", effort = "", provider = ModelLimits.FIRST_PROVIDER;
             int window = 0, maxOut = 0;
             for (String line : nz(e.getMessage()).split("\n")) {
                 int colon = line.indexOf(": ");
@@ -179,11 +188,12 @@ public class IoLogView {
                     case "CONTEXT_WINDOW" -> window = positiveInt(value);
                     case "MAX_OUTPUT_TOKENS" -> maxOut = positiveInt(value);
                     case "EFFORT" -> effort = value;
+                    case "PROVIDER" -> provider = value;
                     default -> { }
                 }
             }
             if (model.isEmpty()) continue;
-            latest = new ModelLimits(turn, model, window, maxOut, effort);
+            latest = new ModelLimits(turn, model, window, maxOut, effort, provider);
             latestId = e.getId();
         }
         return latest;

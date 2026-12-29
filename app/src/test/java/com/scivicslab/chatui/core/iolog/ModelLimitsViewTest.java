@@ -52,6 +52,13 @@ class ModelLimitsViewTest {
     }
 
     @Test
+    void theEntryNamesItsProvider_andOneWrittenBeforeItDidIsClaudes() {
+        IoLogView.ModelLimits codex = new IoLogView.ModelLimits(2, "gpt-6-luna", 258_400, 0, "low", "codex");
+        assertEquals(codex, IoLogView.modelLimitsOf(List.of(entry(1, "turn2/model-limits", codex.toMessage()))));
+        assertEquals("claude", IoLogView.modelLimitsOf(List.of(entry(1, "turn1/model-limits", "MODEL: m\nEFFORT: low"))).provider());
+    }
+
+    @Test
     void theTurnCounterStillSeesTheEntry() {
         assertEquals(4, IoLogView.lastTurnNumberOf(List.of(entry(1, "turn4/model-limits", "MODEL: m"))));
     }

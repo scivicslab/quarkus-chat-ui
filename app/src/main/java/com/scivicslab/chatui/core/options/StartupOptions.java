@@ -58,6 +58,7 @@ public final class StartupOptions {
         // Claude Code and Codex, read by plugin-harness
         add("chat-ui.harness.claude-model", "sonnet");
         add("chat-ui.harness.codex-model", null);   // the model Codex chooses
+        add("chat-ui.harness.codex-sandbox", "danger-full-access"); // none, as with Claude Code
         add("chat-ui.harness.permission-mode", "bypassPermissions");
         add("chat-ui.harness.session-dir", "${user.home}/.chat-ui-with-audit-trail/harness-sessions");
         add("chat-ui.harness.claude-projects-dir", "${user.home}/.claude/projects");
