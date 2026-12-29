@@ -23,7 +23,7 @@ import java.util.logging.Logger;
  * Markdown-ish text; a PDF is extracted to text with PDFBox; anything else (e.g. JSON from an API)
  * is returned as-is.
  *
- * <p>Logic reused from the existing {@code plugin-web} {@code FetchActor} / mcp-gateway {@code FetchTool};
+ * <p>Logic reused from the existing {@code plugin-web} {@code FetchActor};
  * only jsoup is needed (already a dependency). Note: pages whose content is rendered by JavaScript return
  * only their static HTML skeleton here — for those, fetch a data/JSON endpoint instead (e.g. the JMA
  * forecast API for weather).</p>
