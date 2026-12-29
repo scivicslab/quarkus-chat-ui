@@ -1,5 +1,7 @@
 package com.scivicslab.chatui.harness;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.scivicslab.chatui.core.provider.ProviderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9,7 +11,6 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CodexModelCatalogTest {
@@ -36,27 +37,21 @@ class CodexModelCatalogTest {
     }
 
     @Test
-    void noConfiguredModelLeavesSelectionToCodex(@TempDir Path dir) {
-        HarnessSettings settings = new HarnessSettings("bypassPermissions", dir, 1,
-                "sonnet", null, dir);
-        CodexProvider provider = new CodexProvider(settings, "p", "c", dir);
-
-        List<String> command = provider.buildCommand();
-
-        assertFalse(command.contains("-m"), command.toString());
-        assertEquals("-", command.getLast());
+    void noConfiguredModelLeavesSelectionToCodex(@TempDir Path dir) throws Exception {
+        assertTrue(modelOfTheFirstTurn(dir, null).isMissingNode());
     }
 
     @Test
-    void explicitlyConfiguredModelIsStillPassedToCodex(@TempDir Path dir) {
-        HarnessSettings settings = new HarnessSettings("bypassPermissions", dir, 1,
-                "sonnet", "chosen-model", dir);
-        CodexProvider provider = new CodexProvider(settings, "p", "c", dir);
+    void explicitlyConfiguredModelIsStillPassedToCodex(@TempDir Path dir) throws Exception {
+        assertEquals("chosen-model", modelOfTheFirstTurn(dir, "chosen-model").asText());
+    }
 
-        List<String> command = provider.buildCommand();
-
-        int modelOption = command.indexOf("-m");
-        assertTrue(modelOption >= 0, command.toString());
-        assertEquals("chosen-model", command.get(modelOption + 1));
+    private static JsonNode modelOfTheFirstTurn(Path dir, String configured) throws Exception {
+        FakeCodex fake = new FakeCodex(dir);
+        HarnessSettings settings = new HarnessSettings("bypassPermissions", dir.resolve("sessions"), 1, "sonnet", configured, dir);
+        CodexProvider provider = new CodexProvider(settings, "p", "c", dir, List.of(fake.write().toString()));
+        provider.sendPrompt("hello", null, event -> { }, ProviderContext.simple(null));
+        provider.cancel();
+        return fake.received("turn/start").getFirst().path("model");
     }
 }
