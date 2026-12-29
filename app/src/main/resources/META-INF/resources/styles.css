@@ -1209,60 +1209,6 @@ footer {
     border-radius: var(--radius-sm);
 }
 
-/* Auth overlay / API key dialog */
-#auth-overlay {
-    position: fixed;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background: var(--backdrop);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal);
-}
-#auth-dialog {
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    padding: 32px;
-    max-width: 450px;
-    width: 90%;
-    color: var(--text-primary);
-}
-#auth-dialog h2 {
-    margin-top: 0;
-    color: var(--accent-blue);
-}
-#auth-dialog p {
-    color: var(--text-secondary);
-    line-height: 1.5;
-}
-#api-key-input {
-    width: 100%;
-    padding: 10px;
-    margin: 12px 0;
-    border: 1px solid var(--control-border);
-    border-radius: var(--radius);
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
-    font-size: 14px;
-    box-sizing: border-box;
-}
-#auth-submit-btn {
-    background: var(--accent-blue);
-    color: var(--on-accent);
-    border: none;
-    padding: 10px 24px;
-    border-radius: var(--radius);
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: bold;
-}
-#auth-submit-btn:hover {
-    background: var(--text-primary);
-    color: var(--bg-primary);
-}
-
 /* Notification bar for task-notification messages */
 #notification-bar {
     display: none;
@@ -1575,7 +1521,7 @@ footer {
 
 /* Type roles: body = Inter, display = Space Grotesk, code = JetBrains Mono */
 body { font-family: var(--font-body); }
-#app-title, header h1, #login-title, #auth-dialog h2 {
+#app-title, header h1, #login-title {
     font-family: var(--font-display);
     letter-spacing: var(--tracking-tight);
     font-weight: 600;
@@ -1590,13 +1536,13 @@ body { font-family: var(--font-body); }
 }
 
 /* Controls: 6px radius, hairline borders */
-#prompt-input, .prompt-text-input, #api-key-input,
+#prompt-input, .prompt-text-input,
 #model-select, #theme-select, #logs-level {
     border-radius: var(--radius);
 }
 
 /* CTA pair: filled cobalt primary, outlined secondary (Send / Cancel) */
-#send-btn, #cancel-btn, #auth-submit-btn, .prompt-option-btn {
+#send-btn, #cancel-btn, .prompt-option-btn {
     border-radius: var(--radius);
     font-family: var(--font-body);
     font-weight: 500;
@@ -1605,7 +1551,7 @@ body { font-family: var(--font-body); }
 #cancel-btn { color: var(--on-accent); }
 
 /* Surfaces: 8px cards, hairline rules */
-#auth-dialog, .ext-panel, #ext-dialog, #btw-overlay {
+.ext-panel, #ext-dialog, #btw-overlay {
     border-radius: var(--radius-lg);
     border-color: var(--border-color);
 }

@@ -46,7 +46,7 @@ final class ClaudeOneOff {
         List<String> command = List.of(binary, "-p", "--output-format", "text",
                 "--model", ClaudeModelChoice.parse(model).cliModel(), "--no-session-persistence", "--tools", "",
                 "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SYSTEM_PROMPT);
-        return new CliProcess(binary, "ANTHROPIC_API_KEY", config).launch(command);
+        return new CliProcess(binary, config).launch(command);
     }
 
     /** @return the model's answer, or {@code null} when the process failed; the log says how */

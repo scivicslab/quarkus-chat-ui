@@ -63,7 +63,7 @@ class ParkedCallTest {
         Path answer = dir.resolve("answer");
         Path cli = script(dir, "fake-claude", "read line\n" + INIT + waitForFile(answer)
                 + assistant("got $(cat '" + answer + "')") + RESULT + "read line\n");
-        CliProcess process = new CliProcess(cli.toString(), "UNUSED_KEY", CliConfig.defaults(null));
+        CliProcess process = new CliProcess(cli.toString(), CliConfig.defaults(null));
         List<StreamEvent> events = new CopyOnWriteArrayList<>();
 
         CompletableFuture<Integer> first = CompletableFuture.supplyAsync(() -> {
@@ -99,7 +99,7 @@ class ParkedCallTest {
         Path cli = script(dir, "fake-claude", "read line\n" + INIT
                 + "read ctl\necho \"$ctl\" > '" + control + "'\n" + INTERRUPTED_RESULT
                 + "read line\n" + assistant("second") + RESULT + "read line\n");
-        CliProcess process = new CliProcess(cli.toString(), "UNUSED_KEY", CliConfig.defaults(null));
+        CliProcess process = new CliProcess(cli.toString(), CliConfig.defaults(null));
         List<StreamEvent> events = new CopyOnWriteArrayList<>();
 
         CompletableFuture<Integer> first = CompletableFuture.supplyAsync(() -> {
@@ -132,7 +132,7 @@ class ParkedCallTest {
 
     @Test
     void aCallWithNoTurnRunningIsRefused(@TempDir Path dir) throws Exception {
-        CliProcess process = new CliProcess(script(dir, "fake-claude", "read line\n").toString(), "UNUSED_KEY",
+        CliProcess process = new CliProcess(script(dir, "fake-claude", "read line\n").toString(),
                 CliConfig.defaults(null));
         assertTrue(process.park("calc", "{}").get(1, TimeUnit.SECONDS).startsWith("error: no turn"));
     }
@@ -210,7 +210,7 @@ class ParkedCallTest {
                 cmd.toString());
         assertFalse(String.join(" ", cmd).contains("line two"), "the system message goes in the thread's request");
         assertFalse(String.join(" ", cmd).contains("secret-key"), "the key is not on the command line");
-        assertEquals("secret-key", codex.launch(cmd, null).addedEnv().get("CHAT_UI_MCP_KEY"));
+        assertEquals("secret-key", codex.launch(cmd).addedEnv().get("CHAT_UI_MCP_KEY"));
     }
 
     @Test

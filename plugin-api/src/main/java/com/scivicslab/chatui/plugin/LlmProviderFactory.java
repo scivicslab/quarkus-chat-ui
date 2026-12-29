@@ -33,6 +33,14 @@ public interface LlmProviderFactory {
      */
     LlmProvider create(ProviderCreationContext ctx);
 
+    /**
+     * Checks that this kind can be used on this machine now, before a person or a conversation chooses it. A conversation
+     * restored at a restart keeps its provider without this check: its next prompt tells what is missing.
+     *
+     * @throws ProviderUnavailableException when it cannot, saying what is missing and what to do
+     */
+    default void requireUsable() { }
+
     /** @return the tool set used when the REST body names none */
     default ToolSet defaultToolSet() {
         return choices().get(0).toolSet();

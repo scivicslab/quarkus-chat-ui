@@ -6,6 +6,7 @@ import com.scivicslab.chatui.core.provider.OneOffCall;
 import com.scivicslab.chatui.core.provider.OneOffRequest;
 import com.scivicslab.chatui.kernel.StateOwner;
 import com.scivicslab.chatui.plugin.ConversationMcp;
+import com.scivicslab.chatui.plugin.ProviderUnavailableException;
 import com.scivicslab.chatui.core.provider.ProviderCapabilities;
 import com.scivicslab.chatui.core.provider.ProviderContext;
 import com.scivicslab.chatui.core.rest.ChatEvent;
@@ -99,7 +100,7 @@ public class ClaudeCodeProvider implements LlmProvider {
         this.sessionFile = settings.sessionFile(projectId, chatId, ID);
         this.transcriptLog = new ClaudeTranscriptLog(sessionFile, settings.claudeProjectsDir(),
                 ClaudeTranscriptLog.DEFAULT_TAIL_BYTES);
-        this.oneOff = new ClaudeOneOff("claude", settings.sessionDir());
+        this.oneOff = new ClaudeOneOff(HarnessCli.CLAUDE.command(), settings.sessionDir());
         CliConfig config = CliConfig.defaults(settings.claudeModel());
         if (settings.permissionMode() != null && !settings.permissionMode().isBlank()) {
             config = config.withPermissionMode(settings.permissionMode().trim());
@@ -107,7 +108,7 @@ public class ClaudeCodeProvider implements LlmProvider {
         if (workingDir != null) config = config.withWorkingDir(workingDir.toString());
         if (toolSet == ToolSet.FULL) config = config.withTools("");
         config = restoreSession(config);
-        this.cliProcess = new CliProcess("claude", "ANTHROPIC_API_KEY", config);
+        this.cliProcess = new CliProcess(HarnessCli.CLAUDE.command(), config);
         this.commandHandler = new SlashCommandHandler(cliProcess);
         if (mcp != null) cliProcess.setMcpConfig(writeMcpConfig(sessionFile, mcp).toString());
     }
@@ -395,12 +396,10 @@ public class ClaudeCodeProvider implements LlmProvider {
 
     @Override public String getEffort() { return cliProcess.getConfig().effort(); }
     @Override public String getSessionId() { return cliProcess.getLastSessionId(); }
-    @Override public String detectEnvApiKey() { return System.getenv("ANTHROPIC_API_KEY"); }
     @Override public void cancel() { cliProcess.cancel(); }
 
     @Override
     public void sendPrompt(String prompt, String model, Consumer<ChatEvent> emitter, ProviderContext ctx) {
-        if (ctx.apiKey() != null) cliProcess.setApiKey(ctx.apiKey());
         if (model != null && !model.equals(cliProcess.getConfig().model())) {
             cliProcess.updateConfig(c -> c.withModel(model));
         }
@@ -427,10 +426,17 @@ public class ClaudeCodeProvider implements LlmProvider {
             // A session the CLI cannot find ends the process too; that one is retried below with a new session.
             // Any other end is the prompt's failure, reported with the exit code: the turn fails, and the asker is
             // told why (TurnWithoutAnAnswerTellsTheAsker_261119_oo01).
-            if (!staleSession[0]) throw new IllegalStateException(e.getMessage(), e);
+            // The shell that starts the CLI ends this way too when there is no CLI to start.
+            if (!staleSession[0]) {
+                if (HarnessCli.CLAUDE.missing(cliProcess.binary(), System.getenv("PATH")) == null) {
+                    throw new IllegalStateException(e.getMessage(), e);
+                }
+                tellFailure("claude CLI error: ", e, emitter);
+                return;
+            }
         } catch (IOException e) {
             logger.log(Level.WARNING, "claude CLI failed", e);
-            emitter.accept(ChatEvent.error("claude CLI error: " + e.getMessage()));
+            tellFailure("claude CLI error: ", e, emitter);
             return;
         }
 
@@ -449,9 +455,16 @@ public class ClaudeCodeProvider implements LlmProvider {
             } catch (CliProcess.EndedWithoutResult e) {
                 throw new IllegalStateException(e.getMessage(), e);
             } catch (IOException e) {
-                emitter.accept(ChatEvent.error("claude CLI error on retry: " + e.getMessage()));
+                tellFailure("claude CLI error on retry: ", e, emitter);
             }
         }
+    }
+
+    /** Tells why the CLI could not be run: when it is not installed, in a dialog too, with what to do. */
+    private void tellFailure(String what, IOException e, Consumer<ChatEvent> emitter) {
+        ProviderUnavailableException missing = HarnessCli.CLAUDE.missing(cliProcess.binary(), System.getenv("PATH"));
+        if (missing != null) emitter.accept(ChatEvent.dialog(missing.title(), missing.detail()));
+        emitter.accept(ChatEvent.error(missing != null ? missing.getMessage() : what + e.getMessage()));
     }
 
     /**

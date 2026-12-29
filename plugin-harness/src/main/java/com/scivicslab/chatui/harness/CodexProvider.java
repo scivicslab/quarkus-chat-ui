@@ -14,6 +14,7 @@ import com.scivicslab.chatui.core.rest.TokenUsage;
 import com.scivicslab.chatui.kernel.EventQueue;
 import com.scivicslab.chatui.kernel.StateOwner;
 import com.scivicslab.chatui.plugin.ConversationMcp;
+import com.scivicslab.chatui.plugin.ProviderUnavailableException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -107,8 +108,7 @@ public class CodexProvider implements LlmProvider {
         long runId;
         /** The process is being ended, so no turn may start on it. */
         boolean stopping;
-        /** The API key and the instructions the process and its thread were opened with: others need another process. */
-        String startedWithKey;
+        /** The instructions the thread was opened with: others need another process. */
         String startedWithInstructions;
         /** The thread open in the process, or {@code null} before one is. */
         String openThread;
@@ -129,16 +129,14 @@ public class CodexProvider implements LlmProvider {
         String effort;
         String threadId;
         String developerInstructions;
-        /** The API key of the last prompt, which {@code /compact} uses too. */
-        String lastApiKey;
         /** The turn's image files, kept while the turn goes on, also while it is parked on calls; the cancel closes them too. */
         PreparedImages heldImages;
 
         boolean inTurn() { return awaitingTurn || turnId != null; }
 
         /** Whether the process can take the next turn of this conversation, or open its thread. */
-        boolean usable(String apiKey) {
-            return server != null && server.isAlive() && !stopping && Objects.equals(startedWithKey, apiKey)
+        boolean usable() {
+            return server != null && server.isAlive() && !stopping
                     && (openThread == null
                     || openThread.equals(threadId) && Objects.equals(startedWithInstructions, developerInstructions));
         }
@@ -347,12 +345,11 @@ public class CodexProvider implements LlmProvider {
     /** The window Codex reported with its last answer; {@code -1} before the first answer of the model. */
     @Override public int contextWindowTokens() { return state.ask(s -> s.window); }
     @Override public String getSessionId() { return state.ask(s -> s.threadId); }
-    @Override public String detectEnvApiKey() { return System.getenv("OPENAI_API_KEY"); }
 
     /** The conversation's history as Codex keeps it, read with a process of its own. */
     @Override
     public PersistedLog persistedLog(int limit, long before) {
-        return new CodexThreadLog(sessionFile, launch(plainCommand(), null)).read(limit, before);
+        return new CodexThreadLog(sessionFile, launch(plainCommand())).read(limit, before);
     }
 
     @Override
@@ -457,7 +454,6 @@ public class CodexProvider implements LlmProvider {
         }).join();
         beginAnswer();
         if (startBegan != null) startBegan.run();
-        state.run(s -> s.lastApiKey = ctx.apiKey());
         boolean mayRetrySession = threadId() != null;
         boolean mayRetryModel = model() != null;
         closeImages();
@@ -470,7 +466,7 @@ public class CodexProvider implements LlmProvider {
             return;
         }
         while (true) {
-            TurnEnd end = runTurn(ctx.apiKey(), "turn/start", server -> turnParams(server, prompt), emitter, ctx.onActivity());
+            TurnEnd end = runTurn("turn/start", server -> turnParams(server, prompt), emitter, ctx.onActivity());
             if (end == null) return; // parked: the turn goes on in a later call of this method
             if (!isCancelled() && mayRetryModel && end.isUnsupportedModel()) {
                 logger.warning("Selected Codex model is unavailable; retrying with Codex's default model");
@@ -512,11 +508,11 @@ public class CodexProvider implements LlmProvider {
      * @param method the request that starts the turn; Codex answers it at once and runs the turn after
      * @return how the turn ended, or {@code null} when it is parked on calls to the conversation's tools
      */
-    private TurnEnd runTurn(String apiKey, String method, Params params, Consumer<ChatEvent> emitter, Runnable onActivity) {
+    private TurnEnd runTurn(String method, Params params, Consumer<ChatEvent> emitter, Runnable onActivity) {
         turnErrors.clear();
         modelRefused = false;
         try {
-            CodexAppServer server = openThread(apiKey);
+            CodexAppServer server = openThread();
             ObjectNode request = params.of(server);
             state.run(CodexState::beginTurn);
             server.call(method, request, ANSWER_MS);
@@ -525,6 +521,10 @@ public class CodexProvider implements LlmProvider {
             return TurnEnd.failed(e.getMessage());
         } catch (IOException e) {
             logger.log(Level.WARNING, "codex could not run " + method, e);
+            if (e.getCause() instanceof ProviderUnavailableException missing) {
+                emitter.accept(ChatEvent.dialog(missing.title(), missing.detail()));
+                return TurnEnd.failed(missing.getMessage());
+            }
             return failure(e.getMessage());
         }
         return readTurn(emitter, onActivity);
@@ -542,10 +542,10 @@ public class CodexProvider implements LlmProvider {
     }
 
     /** @return the conversation's process with its thread open in it; both are started when there are none to go on with */
-    private CodexAppServer openThread(String apiKey) throws IOException {
+    private CodexAppServer openThread() throws IOException {
         long cancels = turnCancels;
-        CodexAppServer server = state.ask(s -> s.usable(apiKey) && s.cancels == cancels ? s.server : null);
-        if (server == null) server = startProcess(apiKey);
+        CodexAppServer server = state.ask(s -> s.usable() && s.cancels == cancels ? s.server : null);
+        if (server == null) server = startProcess();
         if (state.ask(s -> s.openThread) != null) return server;
 
         record Opening(String threadId, String model, String instructions) { }
@@ -575,7 +575,7 @@ public class CodexProvider implements LlmProvider {
     }
 
     /** Ends the process there is, waits for that, and starts another; a cancel that came meanwhile stops the new one. */
-    private CodexAppServer startProcess(String apiKey) throws IOException {
+    private CodexAppServer startProcess() throws IOException {
         CodexAppServer old = state.ask(s -> s.server);
         if (old != null) {
             stopProcess();
@@ -591,10 +591,11 @@ public class CodexProvider implements LlmProvider {
         logger.fine(() -> "Starting codex: " + String.join(" ", cmd));
         CodexAppServer server;
         try {
-            server = CodexAppServer.start(launch(cmd, apiKey), n -> state.tell(s -> s.receive(run, n)),
+            server = CodexAppServer.start(launch(cmd), n -> state.tell(s -> s.receive(run, n)),
                     () -> state.tell(s -> s.closed(run)));
         } catch (IOException e) {
-            throw new IOException("codex could not be started: " + e.getMessage(), e);
+            ProviderUnavailableException missing = HarnessCli.CODEX.missing(cmd.get(0), System.getenv("PATH"));
+            throw new IOException("codex could not be started: " + e.getMessage(), missing != null ? missing : e);
         }
         // The process is the owner's from now on. A cancel that came while it was being started is not lost: the owner counts
         // cancels, and a start that began before one stops the process here instead of keeping it.
@@ -603,7 +604,6 @@ public class CodexProvider implements LlmProvider {
         boolean kept = state.ask(s -> {
             if (s.cancels != cancels) return false;
             s.server = started;
-            s.startedWithKey = apiKey;
             return true;
         });
         if (!kept) {
@@ -777,14 +777,12 @@ public class CodexProvider implements LlmProvider {
     static final String MCP_KEY_VARIABLE = "CHAT_UI_MCP_KEY";
 
     /**
-     * @param cmd    the command line {@link #buildCommand()} made
-     * @param apiKey the conversation's API key, or {@code null}
-     * @return how the conversation's codex process is started: {@code OPENAI_API_KEY} when a key is set, the conversation's
-     *         MCP key when it has chat-ui's MCP server, and the conversation's working directory
+     * @param cmd the command line {@link #buildCommand()} made
+     * @return how the conversation's codex process is started: with the conversation's MCP key when it has chat-ui's MCP
+     *         server, in the conversation's working directory
      */
-    HarnessLaunch launch(List<String> cmd, String apiKey) {
+    HarnessLaunch launch(List<String> cmd) {
         java.util.Map<String, String> added = new java.util.HashMap<>();
-        if (apiKey != null && !apiKey.isBlank()) added.put("OPENAI_API_KEY", apiKey);
         if (mcp != null) added.put(MCP_KEY_VARIABLE, mcp.key());
         return new HarnessLaunch(cmd, List.of(), added, workingDir);
     }
@@ -906,7 +904,7 @@ public class CodexProvider implements LlmProvider {
         try {
             if (threadId() == null) return List.of(ChatEvent.info("No active session."));
             beginAnswer();
-            TurnEnd end = runTurn(state.ask(s -> s.lastApiKey), "thread/compact/start",
+            TurnEnd end = runTurn("thread/compact/start",
                     server -> MAPPER.createObjectNode().put("threadId", threadId()), event -> { }, () -> { });
             if (isCancelled()) return List.of(ChatEvent.info("Compaction stopped."));
             // A parked end cannot happen: a compaction calls no tool.

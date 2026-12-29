@@ -18,7 +18,7 @@ class CliProcessMcpEntryTest {
 
     @Test
     void claudeIsHandedTheMcpEntryOnlyWhenGivenOne(@TempDir Path dir) {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY",
+        CliProcess process = new CliProcess("claude",
                 CliConfig.defaults("sonnet").withWorkingDir(dir.toString()));
         assertFalse(process.buildCommand().contains("--mcp-config"));
         process.setMcpEntry(new HarnessLaunch.McpEntry("http://127.0.0.1:41234/mcp", "s1", "k1"));

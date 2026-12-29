@@ -13,14 +13,14 @@ class ClaudeCacheTtlTest {
 
     @Test
     void theProcessIsStartedWithAOneHourPromptCache() {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet"));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults("sonnet"));
         var launch = process.launch(process.buildCommand());
         assertEquals("1h", launch.addedEnv().get("CLAUDE_CODE_PROMPT_CACHE_TTL"));
     }
 
     @Test
     void theOneHourCacheDoesNotDependOnTheWindowChoice() {
-        CliProcess process = new CliProcess("claude", "ANTHROPIC_API_KEY", CliConfig.defaults("sonnet[200k]"));
+        CliProcess process = new CliProcess("claude", CliConfig.defaults("sonnet[200k]"));
         var launch = process.launch(process.buildCommand());
         assertEquals("1h", launch.addedEnv().get("CLAUDE_CODE_PROMPT_CACHE_TTL"));
     }
