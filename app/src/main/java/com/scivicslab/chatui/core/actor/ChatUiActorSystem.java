@@ -1419,7 +1419,8 @@ public class ChatUiActorSystem implements ConversationControls {
 
     /** How the helpers ask a model; the providers they ask are the housekeeper's children {@code helper-<kind>}. */
     private final HelperModels helpers = new HelperModels(OpenAiCompatProviderFactory.KIND,
-            () -> pluginRegistry.kinds(), this::helperProvider);
+            () -> pluginRegistry.kinds(), this::helperProvider,
+            new WorkspaceHelperModel(configValue("chat-ui.workspace-url").orElse(null)));
 
     /** The helper provider of each kind asked so far; read and changed only inside {@link #inStructure}. */
     private final Map<String, ActorRef<LlmProvider>> helperProviders = new java.util.HashMap<>();

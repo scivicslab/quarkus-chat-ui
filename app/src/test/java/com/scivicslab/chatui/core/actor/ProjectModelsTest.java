@@ -137,6 +137,51 @@ class ProjectModelsTest {
     }
 
     @Test
+    void autoFollowsTheModelTheWorkspaceNames_andAProjectsOwnChoiceStaysFirst(@TempDir Path dir) throws Exception {
+        // One server plays both: the AI-workspace's setting and an LLM server that offers two models.
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        List<String> asked = new CopyOnWriteArrayList<>();
+        answer(server, "/api/settings/translation-model", body -> "{\"model\":\"named\"}");
+        answer(server, "/v1/models", body -> "{\"data\":[{\"id\":\"first\"},{\"id\":\"named\"}]}");
+        answer(server, "/v1/chat/completions", body -> {
+            asked.add(new org.json.JSONObject(body).getString("model"));
+            return "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"bonjour\"},\"finish_reason\":\"stop\"}]}";
+        });
+        server.start();
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        System.setProperty("chat-ui.workspace-url", url);
+        try (SystemsOnOneLog systems = new SystemsOnOneLog(dir.resolve("log"))) {
+            ChatUiActorSystem system = systems.start(s -> {
+                addKinds(s);
+                s.servers = List.of(url);
+                s.defaultModel = "first";
+            });
+            assertEquals("Local LLM: named", system.projectModels("project1").helperAuto());
+            system.translate("project1", "01", "Hello", "fr");
+            assertEquals(List.of("named"), asked);
+
+            assertTrue(system.setProjectModel("project1", true, "openai-compat/first").startsWith("ok:"));
+            system.translate("project1", "01", "Hello", "fr");
+            assertEquals(List.of("named", "first"), asked);
+        } finally {
+            System.clearProperty("chat-ui.workspace-url");
+            server.stop(0);
+        }
+    }
+
+    private static void answer(com.sun.net.httpserver.HttpServer server, String path,
+                               java.util.function.UnaryOperator<String> reply) {
+        server.createContext(path, ex -> {
+            byte[] out = reply.apply(new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, out.length);
+            ex.getResponseBody().write(out);
+            ex.close();
+        });
+    }
+
+    @Test
     void aChoiceThatCannotBeUsedIsRefusedAndTheOldOneStays() {
         ChatUiActorSystem system = new ChatUiActorSystem();
         addKinds(system);
