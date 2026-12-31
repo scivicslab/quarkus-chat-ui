@@ -154,6 +154,16 @@ For tests only:
 API keys are not options: pass them in the environment variables `LLM_API_KEY`, `ANTHROPIC_API_KEY` and
 `OPENAI_API_KEY`.
 
+## Voice input
+
+Beside the message box there is a microphone button when one of `chat-ui.servers` is a
+[quarkus-gpu-broker](https://github.com/scivicslab/quarkus-gpu-broker) that lists the queue `dictation-whisper`. Press it,
+speak, and press it again: what you said is put into the message box, where you can correct it before you send it. One
+recording is up to two minutes long.
+
+Browsers allow the microphone only on `localhost` and over HTTPS, so open the screen at `http://localhost:<port>` or behind
+an HTTPS proxy.
+
 ## Screens that can be replaced while it runs
 
 A screen of the right pane can live in a jar of its own. `chat-ui.panels` lists them as

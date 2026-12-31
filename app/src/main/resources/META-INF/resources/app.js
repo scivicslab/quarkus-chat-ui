@@ -1357,6 +1357,7 @@
     // Send button decides, and sending does not change it. A message typed on this screen carries its own answer and the
     // conversation's no-think setting does not apply to it.
     function sendPrompt(thinkMode) {
+        if (window.ChatMic.busy()) return;   // a part of the message is still being spoken or written down
         var box = el("send-think-check");
         var think = thinkMode === true || (box != null && box.checked);
         var text = promptInput.value.trim();
@@ -1691,6 +1692,7 @@
     function switchChat(projectId, chatId) {
         if (projectId === PROJECT_ID && chatId === CHAT_ID) return;
         if (eventSource) { eventSource.close(); eventSource = null; }
+        window.ChatMic.drop();
         keepDraft();
         PROJECT_ID = projectId;
         CHAT_ID = chatId;
