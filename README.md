@@ -140,7 +140,7 @@ Other instances:
 
 | option | what it decides | default |
 |---|---|---|
-| `chat-ui.workspace-url` | URL of the quarkus-AI-workspace that knows the running instances | none: not connected |
+| `chat-ui.workspace-url` | URL of the quarkus-AI-workspace that knows the running instances. Its Settings' translation model does the helpers' work of every project whose Helper model is Auto | none: not connected |
 | `chat-ui.peers` | instances to connect to without it, as `name=host:port` or a URL (several allowed) | none |
 | `chat-ui.node-name` | the name other instances know this one by | `chat-ui-<port>` |
 | `chat-ui.actor-port` | the port other instances reach this one at | the port plus 1000 |
