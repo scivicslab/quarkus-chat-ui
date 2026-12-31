@@ -12,7 +12,7 @@
     var MAX_SECONDS = 120;
     var IDLE_TITLE = "Dictate in English or Japanese; press again to stop";
 
-    var btn, input, blocked;
+    var btn, input, note, blocked;
     // idle > asking (for the microphone) > recording > writing > idle
     var state = "idle";
     var take = null;   // the recording being made or written down; one that was dropped is no longer this one
@@ -22,17 +22,21 @@
         btn.disabled = state === "asking" || state === "writing";
         btn.classList.toggle("recording", state === "recording");
         btn.classList.toggle("writing", state === "writing");
-        btn.textContent = state === "recording" ? "Stop 0:00" : state === "writing" ? "Transcribing…" : "🎤";
-        btn.title = state === "recording" ? "Stop and write it down" : IDLE_TITLE;
+        btn.textContent = state === "recording" ? "Stop 0:00" : state === "writing" ? "Writing…" : "🎤";
+        btn.title = state === "recording" ? "Stop and write it down" : state === "writing" ? "Writing down what you said" : IDLE_TITLE;
         blocked.forEach(function (b) { b.disabled = state !== "idle"; });
     }
 
-    function notify(text, isError) { window.chatUiNotify(text, isError); }
+    // A line of its own above the buttons, until the next press or the next key.
+    function notify(text, isError) {
+        note.textContent = text;
+        note.classList.toggle("error", isError === true);
+    }
 
     function end(text, isError) {
         take = null;
         show("idle");
-        if (text) { notify(text, isError); }
+        notify(text, isError);
     }
 
     function whyNoMicrophone(e) {
@@ -44,6 +48,7 @@
     }
 
     function start() {
+        notify("");
         if (!window.isSecureContext) {
             notify("The browser allows the microphone only on localhost or https. Open this screen at http://localhost:"
                 + (location.port || "80") + " or over https.", true);
@@ -140,7 +145,7 @@
         busy: function () { return state !== "idle"; },
         /** Throws the recording away: its text belongs to a conversation that is no longer shown. */
         drop: function () {
-            if (state === "idle") { return; }
+            if (state === "idle") { notify(""); return; }
             var dropped = take;
             end("The recording was discarded: another conversation is shown.");
             stop(dropped);
@@ -150,8 +155,10 @@
     document.addEventListener("DOMContentLoaded", function () {
         btn = document.getElementById("mic-btn");
         input = document.getElementById("prompt-input");
+        note = document.getElementById("mic-note");
         blocked = [document.getElementById("send-btn"), document.getElementById("queue-btn")];
         show("idle");
+        input.addEventListener("input", function () { notify(""); });
         btn.addEventListener("click", function () { if (state === "recording") { stop(take); } else { start(); } });
         // A server without the dictation queue cannot write anything down: the button stays hidden.
         fetch("api/dictation").then(function (r) { return r.json(); })

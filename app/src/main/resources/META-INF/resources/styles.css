@@ -991,7 +991,9 @@ footer {
 
 #input-toolbar-left {
     display: flex;
+    align-items: center;
     gap: 6px;
+    flex: 1 0 auto;
 }
 
 .icon-btn {
@@ -1011,14 +1013,16 @@ footer {
     background: var(--border-color);
 }
 
-/* Mic: wide while it says how long it has been recording, or that the text is being written. */
+/* Mic: wider, and as wide in both states, while it records and while the text is being written. */
 #mic-btn.recording, #mic-btn.writing {
-    width: auto;
-    padding: 0 10px;
+    width: 76px;
     font-size: 12px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
+#mic-note { font-size: 12px; color: var(--text-secondary); padding-bottom: 6px; }
+#mic-note:empty { display: none; }
+#mic-note.error { color: var(--accent-red); }
 #mic-btn.recording { color: var(--accent-red); box-shadow: inset 0 0 0 1px var(--accent-red); }
 #mic-btn.writing { cursor: default; color: var(--text-secondary); }
 #send-btn:disabled, #queue-btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -1032,15 +1036,17 @@ footer {
 #send-cancel-slot {
     display: flex;
     gap: 4px;
+    min-width: 0;   /* a phone's row is a little too narrow while Mic is wide */
 }
 
 #send-cancel-slot > button {
     width: 100px;
+    min-width: 0;
 }
 
 /* The Send button with its think box inside: one box the width of the other buttons. A control cannot sit inside a
    <button>, so the checkbox is laid over the button's right end; the button leaves room for it. */
-#send-group { position: relative; display: flex; width: 100px; }
+#send-group { position: relative; display: flex; width: 100px; min-width: 78px; }
 #send-group > #send-btn { flex: 1; padding-right: 34px; }
 #send-group > #send-think-check {
     position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
@@ -1060,6 +1066,12 @@ footer {
 #send-btn {
     background: var(--accent-blue);
     color: var(--on-accent);
+}
+
+@media (max-width: 699px) {
+    #mic-btn.recording ~ #activity-label, #mic-btn.writing ~ #activity-label { display: none; }
+    #send-cancel-slot > #cancel-btn { padding: 8px 4px; }
+    #send-group > #send-btn { padding-left: 8px; }
 }
 
 #send-btn:hover {

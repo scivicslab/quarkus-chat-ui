@@ -2034,7 +2034,6 @@
     // Exposed for console.js's Actors-tree click handler (ActorTreeTabSwitcher_260826_oo01) —
     // clicking a conversation actor's name calls window.chatUiSwitchChat(projectId, chatId).
     window.chatUiSwitchChat = switchChat;
-    window.chatUiNotify = notify;   // mic.js
     // Which conversation this pane shows, so console.js can move it off a project it deletes.
     window.chatUiCurrentProjectId = function () { return PROJECT_ID; };
     window.chatUiCurrentChatId = function () { return CHAT_ID; };
