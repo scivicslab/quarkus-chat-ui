@@ -1011,6 +1011,18 @@ footer {
     background: var(--border-color);
 }
 
+/* Mic: wide while it says how long it has been recording, or that the text is being written. */
+#mic-btn.recording, #mic-btn.writing {
+    width: auto;
+    padding: 0 10px;
+    font-size: 12px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+#mic-btn.recording { color: var(--accent-red); box-shadow: inset 0 0 0 1px var(--accent-red); }
+#mic-btn.writing { cursor: default; color: var(--text-secondary); }
+#send-btn:disabled, #queue-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
 /* Send and Cancel sit side by side, both always on screen. They used to share one
    cell and swap by visibility, and the swap read as a trap: mid-turn, a click aimed
    at Send landed on the Cancel occupying its place and stopped the running turn.
