@@ -24,12 +24,13 @@ import java.util.concurrent.Executors;
  *
  * <pre>
  * java -cp playwright.jar ScriptedModelServer.java 28978 &amp;
- * java -cp playwright.jar HelperModelCheck.java &lt;port of this server&gt; 28978 &lt;port of the instance&gt; [queue|jobs|screen|auto]
+ * java -cp playwright.jar HelperModelCheck.java &lt;port of this server&gt; 28978 &lt;port of the instance&gt; [queue|jobs|screen|auto|workspace]
  * </pre>
  *
  * The instance is started after this program, with {@code -Dchat-ui.servers=http://127.0.0.1:<port of this server>
  * -Dchat-ui.default-model=main} and the harness plugin; {@code auto} expects one with no reachable server and a
- * {@code claude} on its PATH that prints CLAUDE-ANSWER.
+ * {@code claude} on its PATH that prints CLAUDE-ANSWER. This program also plays the AI-workspace's Settings for
+ * {@code workspace}, which expects {@code -Dchat-ui.workspace-url=http://127.0.0.1:<port of this server>}.
  */
 public class HelperModelCheck {
 
@@ -39,6 +40,8 @@ public class HelperModelCheck {
     static final HttpClient http = HttpClient.newHttpClient();
     static final List<Call> calls = new CopyOnWriteArrayList<>();
     static String base;
+    /** The translation model on the AI-workspace's Settings screen; {@code null} while the workspace does not answer. */
+    static volatile String named = "";
     static int failures = 0;
 
     static void check(boolean ok, String what) {
@@ -93,6 +96,12 @@ public class HelperModelCheck {
                     ex.getResponseBody().write(out);
                     return;
                 }
+                if (path.equals("/api/settings/translation-model") && named != null) {
+                    byte[] out = ("{\"model\":\"" + named + "\"}").getBytes();
+                    ex.sendResponseHeaders(200, out.length);
+                    ex.getResponseBody().write(out);
+                    return;
+                }
                 if (!path.endsWith("/chat/completions")) {
                     ex.sendResponseHeaders(404, -1);
                     return;
@@ -134,33 +143,66 @@ public class HelperModelCheck {
         Thread.sleep(4500);   // the last check's own 4 s
     }
 
+    /** Has each of the five helper jobs done once, and checks that every one asked {@code model}. */
+    static void fiveJobs(String model) throws Exception {
+        calls.clear();
+        json("POST", CHAT + "/chat", "{\"text\":\"a message for " + model + "\"}");
+        check(waitFor(10, () -> count("promise check") >= 1), "the answer was checked for a promise");
+        JsonNode t = json("POST", CHAT + "/translate", "{\"text\":\"TRANSLATE-ME\",\"language\":\"ja\"}");
+        check(t.path("model").asText().equals(model), "translate says which model it used: " + t);
+        String narrated = rest("GET", CHAT + "/narrate/stream?lang=en", "text/plain", null);
+        if (count("narrate") == 0) narrated = rest("POST", CHAT + "/narrate/stream?lang=en", "application/json", "{}");
+        check(narrated.contains("NARRATION-OK"), "narrate answered: " + tail(narrated));
+        JsonNode q = json("POST", CHAT + "/suggest-question", "{}");
+        check(count("suggest prompt") >= 1, "suggest prompt asked: " + tail(q.toString()));
+        JsonNode a = json("POST", CHAT + "/suggest-frame/analyze", "{}");
+        check(waitFor(15, () -> count("work frame") >= 1), "the work frame was updated: " + a);
+        Set<String> asked = new TreeSet<>();
+        for (Call c : calls) if (!c.job().equals("turn")) asked.add(c.job() + "=" + c.model());
+        check(asked.equals(new TreeSet<>(List.of("narrate=" + model, "promise check=" + model, "suggest prompt=" + model,
+                "translate=" + model, "work frame=" + model))), "every helper job asked " + model + ": " + asked);
+        check(calls.stream().filter(c -> c.job().equals("turn")).allMatch(c -> c.model().equals("main")),
+                "the conversation itself stayed on main");
+        Thread.sleep(4500);
+    }
+
     static void jobs() throws Exception {
         for (String model : List.of("helper-a", "helper-b")) {
             JsonNode saved = set("helper-model", "openai-compat/" + model);
             check(saved.get("type").asText().equals("ok"), saved.toString());
-            calls.clear();
-            json("POST", CHAT + "/chat", "{\"text\":\"a message for " + model + "\"}");
-            check(waitFor(10, () -> count("promise check") >= 1), "the answer was checked for a promise");
-            JsonNode t = json("POST", CHAT + "/translate", "{\"text\":\"TRANSLATE-ME\",\"language\":\"ja\"}");
-            check(t.path("model").asText().equals(model), "translate says which model it used: " + t);
-            String narrated = rest("GET", CHAT + "/narrate/stream?lang=en", "text/plain", null);
-            if (count("narrate") == 0) narrated = rest("POST", CHAT + "/narrate/stream?lang=en", "application/json", "{}");
-            check(narrated.contains("NARRATION-OK"), "narrate answered: " + tail(narrated));
-            JsonNode q = json("POST", CHAT + "/suggest-question", "{}");
-            check(count("suggest prompt") >= 1, "suggest prompt asked: " + tail(q.toString()));
-            JsonNode a = json("POST", CHAT + "/suggest-frame/analyze", "{}");
-            check(waitFor(15, () -> count("work frame") >= 1), "the work frame was updated: " + a);
-            Set<String> asked = new TreeSet<>();
-            for (Call c : calls) if (!c.job().equals("turn")) asked.add(c.job() + "=" + c.model());
-            check(asked.equals(new TreeSet<>(List.of("narrate=" + model, "promise check=" + model, "suggest prompt=" + model,
-                    "translate=" + model, "work frame=" + model))), "every helper job asked " + model + ": " + asked);
-            check(calls.stream().filter(c -> c.job().equals("turn")).allMatch(c -> c.model().equals("main")),
-                    "the conversation itself stayed on main");
-            Thread.sleep(4500);
+            fiveJobs(model);
         }
         check(waitFor(5, () -> json("GET", CHAT + "/status", null) != null), "the instance still answers");
         JsonNode wrong = set("helper-model", "openai-compat/none");
         check(wrong.get("type").asText().equals("error"), "a model that is not there is refused: " + wrong);
+    }
+
+    static String translatedBy() throws Exception {
+        return json("POST", CHAT + "/translate", "{\"text\":\"TRANSLATE-ME\",\"language\":\"ja\"}").path("model").asText();
+    }
+
+    /** Auto follows the AI-workspace's Settings while the instance runs; a project's own choice does not move. */
+    static void workspace() throws Exception {
+        set("helper-model", "");
+        for (String model : List.of("helper-a", "helper-b")) {
+            named = model;
+            Thread.sleep(5500);   // one reading of the setting is used for 5 s
+            String auto = json("GET", "/api/projects/project1/models", null).path("helperAuto").asText();
+            check(auto.equals("Local LLM: " + model), "Settings name " + model + ", Auto shows: " + auto);
+            fiveJobs(model);
+        }
+        set("helper-model", "openai-compat/helper-a");
+        check(translatedBy().equals("helper-a"), "the project's own choice comes before the Settings");
+        set("helper-model", "");
+        named = null;
+        Thread.sleep(5500);
+        check(translatedBy().equals("helper-b"), "the last value stays while the workspace does not answer");
+        named = "not-offered";
+        Thread.sleep(5500);
+        check(translatedBy().equals("main"), "a model no server offers leaves Auto as it was");
+        named = "";
+        Thread.sleep(5500);
+        check(translatedBy().equals("main"), "a blank setting leaves Auto as it was");
     }
 
     static String tail(String s) {
@@ -252,7 +294,7 @@ public class HelperModelCheck {
         });
         check(up, "the instance is up");
         for (String part : args[3].split(",")) Map.<String, Part>of("queue", HelperModelCheck::queue, "jobs", HelperModelCheck::jobs,
-                "screen", HelperModelCheck::screen, "auto", HelperModelCheck::auto).get(part).run();
+                "screen", HelperModelCheck::screen, "auto", HelperModelCheck::auto, "workspace", HelperModelCheck::workspace).get(part).run();
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
