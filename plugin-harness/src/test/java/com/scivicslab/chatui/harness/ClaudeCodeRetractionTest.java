@@ -41,6 +41,29 @@ class ClaudeCodeRetractionTest {
         assertEquals("u-a0,u-a", sent.get(1).content());
     }
 
+    /** The lines are those of Claude Code 2.1.358 with a Stop hook that refuses the first answer. */
+    @Test
+    void anAnswerRefusedByAStopHookIsWithdrawnBeforeTheRewrittenOne() throws Exception {
+        String refused = """
+                {"type":"assistant","message":{"id":"msg_A","role":"assistant","content":[{"type":"text","text":"Shall I go on?"}]},"uuid":"u-a","session_id":"s1"}""";
+        String feedback = """
+                {"type":"user","message":{"role":"user","content":[{"type":"text","text":"Stop hook feedback:\\nWrite the same reply once more, in full."}]},"parent_tool_use_id":null,"session_id":"s1","uuid":"u-f","isSynthetic":true,"hook_feedback":{"event":"Stop","text_at":20}}""";
+        String rewritten = """
+                {"type":"assistant","message":{"id":"msg_B","role":"assistant","content":[{"type":"text","text":"Shall I go on? (rewritten)"}]},"uuid":"u-b","session_id":"s1"}""";
+        Path dir = Files.createTempDirectory("provider-stop-hook-test");
+        ClaudeCodeProvider provider = new ClaudeCodeProvider(
+                new HarnessSettings("default", dir, 1, "sonnet", null, dir), "p", "c", dir,
+                com.scivicslab.chatui.agent.ToolSet.FULL);
+        StreamEventParser parser = new StreamEventParser();
+        List<ChatEvent> sent = new ArrayList<>();
+        for (String line : List.of(refused, feedback, rewritten)) {
+            for (StreamEvent e : parser.parse(line)) provider.dispatch(e, sent::add, new boolean[1], new boolean[1]);
+        }
+
+        assertEquals(List.of("delta", "retraction", "delta"), sent.stream().map(ChatEvent::type).toList(), sent.toString());
+        assertEquals("Shall I go on? (rewritten)", sent.get(2).content());
+    }
+
     @Test
     void textWithdrawnByTheParserReachesTheConversationWithItsText() throws Exception {
         Path dir = Files.createTempDirectory("provider-withdrawn-test");
