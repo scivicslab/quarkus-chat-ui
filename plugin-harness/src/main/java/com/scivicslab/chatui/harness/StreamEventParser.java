@@ -376,10 +376,11 @@ public class StreamEventParser {
      * messages in {@code retractedMessageUuids}, with {@link #RETRY_NOTICE} as its text; the line it streams spells
      * the field {@code retracted_message_uuids}). The withdrawn
      * response was already streamed as {@code assistant} lines, so only this line tells the reader to
-     * forget it.
+     * forget it. The feedback of a Stop hook is such a line too: the hook refused the answer that had just
+     * ended, and the model writes its answer again.
      */
     private static boolean isRetractionNotice(JSONObject json, JSONObject message) {
-        if (retractedUuids(json) != null) return true;
+        if (retractedUuids(json) != null || isStopHookFeedback(json)) return true;
         if (message == null) return false;
         Object content = message.opt("content");
         if (content instanceof String s) return s.stripLeading().startsWith(RETRY_NOTICE);
@@ -393,6 +394,16 @@ public class StreamEventParser {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the line is what a Stop hook told the model ({@code hook_feedback} in the lines the CLI streams,
+     * {@code hookFeedback} in its session record). A subagent's line says nothing about this conversation's answer.
+     */
+    private static boolean isStopHookFeedback(JSONObject json) {
+        JSONObject feedback = json.optJSONObject("hook_feedback");
+        if (feedback == null) feedback = json.optJSONObject("hookFeedback");
+        return feedback != null && "Stop".equals(feedback.optString("event")) && !ofSubagent(json);
     }
 
     /** @return the withdrawn messages' ids, comma-separated, or {@code null} when the line names none */

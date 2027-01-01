@@ -280,4 +280,30 @@ class StreamEventParserTest {
         assertEquals("retraction", events.get(0).type());
         assertEquals("u-1", events.get(0).content());
     }
+
+    /** The line Claude Code 2.1.358 streams when a hook of {@code event} sends the model back to work. */
+    private static String hookFeedback(String field, String event) {
+        return "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":"
+                + "\"" + event + " hook feedback:\\nWrite the same reply once more, in full.\"}]},\"parent_tool_use_id\":null,"
+                + "\"session_id\":\"s1\",\"isSynthetic\":true,\"" + field + "\":{\"event\":\"" + event + "\",\"text_at\":20}}";
+    }
+
+    @Test
+    void parse_feedbackOfAStopHook_withdrawsTheResponseItRefused() {
+        for (String field : List.of("hook_feedback", "hookFeedback")) {
+            List<StreamEvent> events = parser.parse(hookFeedback(field, "Stop"));
+            assertEquals(1, events.size(), events.toString());
+            assertEquals("retraction", events.get(0).type(), field);
+            assertNull(events.get(0).content(), field);
+        }
+    }
+
+    @Test
+    void parse_feedbackOfAnotherHookOrOfASubagent_isNotARetraction() {
+        String ofSubagent = hookFeedback("hook_feedback", "Stop")
+                .replace("\"parent_tool_use_id\":null", "\"parent_tool_use_id\":\"toolu_1\"");
+        for (String line : List.of(hookFeedback("hook_feedback", "PostToolUse"), ofSubagent)) {
+            for (StreamEvent e : parser.parse(line)) assertFalse("retraction".equals(e.type()), e.toString());
+        }
+    }
 }
